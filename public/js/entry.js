@@ -427,16 +427,17 @@ async function taxInvoice(t) {
   const sst = l => facInfo(l.loc).state || S.state || '', sameOf = l => !t.bstate || !sst(l) || t.bstate.trim().toLowerCase() === sst(l).trim().toLowerCase();
   const locs = [...new Set((t.lines || []).map(l => l.loc))], F = locs.length === 1 ? facInfo(locs[0]) : {}, selSt = F.state || S.state || '', ownG = !!(F.state && F.gstin); // all lines from one facility with its own GSTIN: print that one
   let no; try { no = await invNoOf(t); } catch (e) { return toast(e.code ? failMsg(e) : 'Could not make the invoice number. Try again.'); }
-  let tot = { tx: 0, c: 0, s: 0, i: 0, amt: 0 }; const rows = (t.lines || []).map((l, i) => { const same = sameOf(l), p = D.products[l.pid] || {}, g = gstOf(p, +l.rate || 0, incl), amt = (+l.rate || 0) * l.qty, tx = incl ? amt / (1 + g / 100) : amt, tax = tx * g / 100;
-    tot.tx += tx; tot.amt += tx + tax; if (same) { tot.c += tax / 2; tot.s += tax / 2; } else tot.i += tax;
-    return [i + 1, (p.name || '') + ' (' + skuCode(p, l.size) + ')', p.hsn || '', l.qty, r2(incl ? (+l.rate || 0) / (1 + g / 100) : +l.rate || 0), r2(tx), g + '%', r2(same ? tax / 2 : 0), r2(same ? tax / 2 : 0), r2(same ? 0 : tax), r2(tx + tax)]; });
-  const grand = Math.round(tot.amt), ro = r2(grand - tot.amt);
+  let tot = { tx: 0, c: 0, s: 0, i: 0, amt: 0 }; const rows = (t.lines || []).map((l, i) => { const same = sameOf(l), p = D.products[l.pid] || {}, g = gstOf(p, +l.rate || 0, incl), amt = (+l.rate || 0) * l.qty, tx0 = incl ? amt / (1 + g / 100) : amt, tax0 = tx0 * g / 100;
+    const tx = r2(tx0), tax = r2(tax0), cg = same ? r2(tax / 2) : 0, sg = same ? r2(tax - cg) : 0, ig = same ? 0 : tax, lt = r2(tx + tax); // paise: each line rounded once, the footer adds the rounded lines
+    tot.tx = r2(tot.tx + tx); tot.c = r2(tot.c + cg); tot.s = r2(tot.s + sg); tot.i = r2(tot.i + ig); tot.amt = r2(tot.amt + lt);
+    return [i + 1, (p.name || '') + ' (' + skuCode(p, l.size) + ')', p.hsn || '', l.qty, r2(incl ? (+l.rate || 0) / (1 + g / 100) : +l.rate || 0), tx, g + '%', cg, sg, ig, lt]; });
+  const extra = r2(Math.max(0, +t.extra || 0)), payable = r2(tot.amt + extra), grand = Math.round(payable), ro = r2(grand - payable);
   const sellerMissing = !S.company || !(ownG ? F.gstin : S.gstin); // the printed seller name / GSTIN was a placeholder when Settings were empty
   if (sellerMissing || !t.bstate) toast((sellerMissing ? 'Company name or GSTIN is empty in Settings: fill them in before you give this invoice. ' : '') + (!t.bstate ? 'Customer state is empty: CGST + SGST is used. Edit the dispatch and fill the customer state for an IGST sale.' : ''));
   doPdf({ title: 'TAX INVOICE  ' + no, h: ['#', 'Item', 'HSN', 'Qty', 'Rate', 'Taxable', 'GST', 'CGST', 'SGST', 'IGST', 'Total'], rows,
     foot: ['', 'Total', '', (t.lines || []).reduce((a, l) => a + l.qty, 0), '', r2(tot.tx), '', r2(tot.c), r2(tot.s), r2(tot.i), r2(tot.amt)] },
     [`${S.company || ''}   GSTIN: ${(ownG ? F.gstin : S.gstin) || '-'}`, `${(ownG && F.addr ? F.addr : S.addr) || ''}${selSt ? '   State: ' + selSt : ''}`, `Bill to: ${t.party || '-'}   GSTIN: ${t.bgst || '-'}   Place of supply: ${t.bstate || ((selSt || '-') + ' (not entered, same state assumed)')}`, `Invoice no: ${no}   Invoice date: ${fD(t.date)}   Order ref: ${t.ref || '-'}   Challan: ${t.no}`],
-    { tail: [`Round off: ${ro >= 0 ? '+' : ''}${ro.toFixed(2)}    Invoice total: ${grand.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, `Amount in words: ${rupeesWords(grand)}`, incl ? 'Rates include GST.' : 'Rates exclude GST.', 'This is a computer-generated invoice.'], sign: true, portrait: false });
+    { tail: [...(extra ? [`Other charges (not taxed): ${extra.toFixed(2)}`] : []), `Round off: ${ro >= 0 ? '+' : ''}${ro.toFixed(2)}    Invoice total: ${grand.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, `Amount in words: ${rupeesWords(grand)}`, incl ? 'Rates include GST.' : 'Rates exclude GST.', 'This is a computer-generated invoice.'], sign: true, portrait: false });
 }
 HOOKS.push(() => { if ($('vDlg').open && vRef) { const e = $('vErr').textContent, t = vRef.kind ? D[vRef.kind][vRef.id] : D.txns[vRef.id]; if (!t) return $('vDlg').close();
   // a sync redraw keeps the opened Piece IDs list and the action button that had the focus

@@ -15,11 +15,15 @@ function linesIn([a, b], fac, types) {
 function salesOf(rg, fac) {
   const L = linesIn(rg, fac, ['out', 'sret']); let units = 0, value = 0, cost = 0, ret = 0, retV = 0, n = new Set(); const by = {};
   L.forEach(x => { const s = x.t.type === 'out' ? 1 : -1, c = x.c = saleCost(x.t, x.i, x.l); // buy cost as it was on the day of the sale / return
-    if (s > 0) { units += x.q; n.add(x.t.id); } else { ret += x.q; retV += x.q * x.rate; }
-    value += s * x.q * x.rate; cost += s * x.q * c; const o = by[x.k] = by[x.k] || { k: x.k, p: x.p, s: x.l.size, q: 0, v: 0, c: 0, r: 0 }; o.q += s * x.q; o.v += s * x.q * x.rate; o.c += s * x.q * c; if (s < 0) o.r += x.q; });
+    const tr = taxRateOf(x);
+    if (s > 0) { units += x.q; n.add(x.t.id); } else { ret += x.q; retV += x.q * tr; }
+    value += s * x.q * tr; cost += s * x.q * c; const o = by[x.k] = by[x.k] || { k: x.k, p: x.p, s: x.l.size, q: 0, v: 0, c: 0, r: 0 }; o.q += s * x.q; o.v += s * x.q * tr; o.c += s * x.q * c; if (s < 0) o.r += x.q; });
   return { L, units, value, cost, profit: value - cost, ret, retV, net: units - ret, n: n.size, by };
 }
-const buysOf = (rg, fac) => { const L = linesIn(rg, fac, ['in']).filter(x => !isOpening(x.t.party)); /* P18: opening stock is not a purchase */ return { L, units: L.reduce((a, x) => a + x.q, 0), value: L.reduce((a, x) => a + x.q * x.rate, 0), n: new Set(L.map(x => x.t.id)).size }; };
+const sgnOf = x => x.t.type === 'pret' ? -1 : 1; // a purchase return is taken off the purchases
+const buysOf = (rg, fac) => { const L = linesIn(rg, fac, ['in', 'pret']).filter(x => !isOpening(x.t.party)); /* P18: opening stock is not a purchase */ return { L, units: L.reduce((a, x) => a + sgnOf(x) * x.q, 0), value: L.reduce((a, x) => a + sgnOf(x) * x.q * x.rate, 0), n: new Set(L.map(x => x.t.id)).size }; };
+// the sale rate without GST (when rates include GST), so profit is on the taxable value
+const taxRateOf = x => { const S = SET(); if (S.incl === false) return x.rate; return x.rate / (1 + gstOf(x.p, x.rate, true) / 100); };
 /* v1211v: a SKU's stock: all facilities, or only a staff member's own */
 const vtOf = k => myFacs ? myFacs.reduce((a, f) => a + (V.stock[k + '|' + f] || 0), 0) : V.vt[k] || 0;
 const sumStock = fac => { let u = 0, v = 0; V.skus.forEach(o => { const q = fac ? V.stock[o.k + '|' + fac] || 0 : myFacs ? myFacs.reduce((x, f) => x + (V.stock[o.k + '|' + f] || 0), 0) : V.vt[o.k] || 0; if (q > 0) { u += q; v += q * unitCost(o.pid, o.s); } }); return { u, v }; };

@@ -842,8 +842,8 @@ async function doPdf(x, head, o = {}) {
   doc.autoTable({ head: [x.h.map(pdfTxt)], body, showFoot: 'lastPage', /* N63: total once, at the end */ didDrawPage: () => { doc.setFontSize(8); doc.text('Page ' + doc.internal.getNumberOfPages() + ' of {pages}', W - 14, doc.internal.pageSize.getHeight() - 6, { align: 'right' }); }, /* N67 */ foot: x.foot ? [x.foot.map(pc)] : undefined, startY: y + 1, styles: { fontSize: 8 }, headStyles: { fillColor: [79, 70, 229] }, footStyles: { fillColor: [238, 240, 255], textColor: 20 } });
   if (typeof doc.putTotalPages === 'function') doc.putTotalPages('{pages}');
   y = doc.lastAutoTable.finalY + 8;
-  (o.tail || []).forEach(l => { doc.text(pdfTxt(l), 14, y); y += 5; });
-  if (o.sign) { y += 14; doc.line(14, y, 70, y); doc.line(W - 70, y, W - 14, y); doc.text('Prepared by', 14, y + 5); doc.text('Received / authorised signatory', W - 70, y + 5); }
+  (o.tail || []).forEach(l => { if (y > doc.internal.pageSize.getHeight() - 16) { doc.addPage(); y = 20; } doc.text(pdfTxt(l), 14, y); y += 5; });
+  if (o.sign) { if (y > doc.internal.pageSize.getHeight() - 30) { doc.addPage(); y = 20; } y += 14; doc.line(14, y, 70, y); doc.line(W - 70, y, W - 14, y); doc.text('Prepared by', 14, y + 5); doc.text('Received / authorised signatory', W - 70, y + 5); }
   await save(fname(x.title) + '.pdf', doc.output('arraybuffer'));
 }
 async function doXlsx(x) {
@@ -1094,6 +1094,7 @@ function drawDup() {
     : `<p class="empty">${all.length ? 'Nothing matches the search.' : '✓ No duplicate products. Every item code is used once.'}</p>`;
 }
 async function mergeProds(keepId, dropIds) {
+  dropIds = dropIds.filter(id => id !== keepId); // never merged into itself
   const K = D.products[keepId]; if (!K) throw new Error('missing');
   const drops = dropIds.map(id => D.products[id]).filter(Boolean), dropSet = new Set(drops.map(p => p.id));
   const np = { ...strip(K) }, alias = { ...(K.alias || {}) }, buy = buyMap(keepId);

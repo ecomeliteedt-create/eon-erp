@@ -62,9 +62,8 @@ async function opRow(env, id) {
   return r ? JSON.parse(r.data) : null;
 }
 const levelOf = o => o.role === 'admin' || o.role === 'super' ? 'admin' : o.role === 'viewer' ? 'view' : 'staff';
-const userCache = new Map();
+const opNum = s => { let h = 7; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 2147483647; return h; }; // a number for the user who took a lock
 async function userOf(env, opId) {
-  const c = userCache.get(opId); if (c && Date.now() - c.at < USER_TTL) return c.v;
   const o = await opRow(env, opId);
   let v = null;
   if (o && o.active !== false) {
@@ -72,7 +71,7 @@ async function userOf(env, opId) {
     if (v.level === 'admin') v.super = o.role === 'super' || !(await hasSuper(env));
     else { const rd = await roleRow(env, v.role); const r = rightsOf(o, rd); v.R = r.R; v.X = r.X; v.level = r.write ? 'staff' : 'view'; }
   }
-  userCache.set(opId, { at: Date.now(), v }); return v;
+  return v;
 }
 
 /* ---------- roles: rights per screen (v = view, a = add, e = edit, d = delete / cancel) ---------- */
@@ -234,6 +233,8 @@ async function me(u, env) {
   return json({ id: u.id, op: u.op, name: u.name, level: u.level, lv: lvOf(u), role: u.role, super: !!u.super, admin: u.level === 'admin', write: u.level === 'admin' || u.level === 'staff', ai: !!env.ANTHROPIC_API_KEY });
 }
 
+// A challan is for a facility-restricted user only when one of its lines is at, or moves to, one of their facilities.
+const facsTouch = (u, data) => { let t; try { t = JSON.parse(data); } catch (e) { return false; } const locs = (t.lines || []).flatMap(l => [l && l.loc, l && l.to]).filter(f => f && f !== DMG); return !locs.length || locs.some(f => u.facs.includes(String(f))); };
 async function sync(u, env, url) {
   const since = Math.max(0, parseInt(url.searchParams.get('since') || '0', 10) || 0);
   // Bill photos (att) are not sent here: the app fetches one when it is opened (/doc/att/ID).
@@ -243,6 +244,7 @@ async function sync(u, env, url) {
   for (const r of results) {
     if (!canRead(u, r.col)) continue;
     if (r.deleted && since === 0) continue;
+    if (r.col === 'txns' && u.facs && !r.deleted && !facsTouch(u, r.data)) continue;
     docs.push([r.col, r.id, r.deleted ? null : forUser(r.col, r.data, u), r.at || 0]);
   }
   // Nothing new: answer at once, no second trip to the database.
@@ -258,6 +260,7 @@ async function getDoc(u, env, col, id) {
     if (t && (t.type === 'in' || t.type === 'pret') && t.by !== u.id) return fail(403, 'permission_denied');
   }
   const r = await env.DB.prepare('SELECT data, at FROM docs WHERE col=? AND id=? AND deleted=0').bind(col, id).first();
+  if (r && col === 'txns' && u.facs && !facsTouch(u, r.data)) return json({ exists: false, data: null, at: 0 });
   return json({ exists: !!r, data: r ? JSON.parse(forUser(col, r.data, u)) : null, at: r ? r.at || 0 : 0 });
 }
 
@@ -842,7 +845,7 @@ export async function onRequest(context) {
       if (k !== 'piece' && !/^inv-\d{4}$/.test(k)) return fail(400, 'invalid_argument', 'Unknown counter');
       // c1.9: any staff user could use up numbers, whatever the role: piece IDs need a right to enter stock (or Aging),
       // invoice numbers a right on Dispatch (or the ledger, where dispatch challans are opened too).
-      if (!(k === 'piece' ? has(u, 'aging', 'e') || [...TXN_SCR, 'count'].some(s => has(u, s, 'a') || has(u, s, 'e')) : ['v', 'a', 'e'].some(a => has(u, 'out', a)) || has(u, 'ledger', 'v'))) return fail(403, 'permission_denied', 'Not allowed');
+      if (!(k === 'piece' ? has(u, 'aging', 'e') || [...TXN_SCR, 'count'].some(s => has(u, s, 'a') || has(u, s, 'e')) : ['a', 'e'].some(a => has(u, 'out', a)) || has(u, 'ledger', 'v'))) return fail(403, 'permission_denied', 'Not allowed');
       if (!(n >= 1 && n <= (k === 'piece' ? 5000 : 10))) return fail(400, 'invalid_argument', 'n is out of range');
       const r = await env.DB.prepare("INSERT INTO counters (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = v + excluded.v RETURNING v").bind(k, n).first();
       return json({ from: r.v - n + 1, to: r.v });
@@ -851,9 +854,14 @@ export async function onRequest(context) {
       let j = {}; try { j = (await request.json()) || {}; } catch (e) {}
       const k = String(j.k || ''); if (!/^[a-z]{1,20}$/.test(k)) return fail(400, 'invalid_argument', 'Bad lock name');
       if (u.level === 'view' || (k === 'tags' && !has(u, 'aging', 'e'))) return fail(403, 'permission_denied', 'Not allowed');
-      if (j.free) { await env.DB.prepare("UPDATE counters SET v=0 WHERE k=?").bind('lock:' + k).run(); return json({ ok: true }); }
-      const now = Date.now(), ms = Math.min(600000, Math.max(5000, +j.ms || 120000));
+      const now = Date.now(), who = opNum(u.op);
+      if (j.free) { // only the one who took the lock may give it back, while it is still held
+        const own = await env.DB.prepare("SELECT v FROM counters WHERE k=?").bind('lockop:' + k).first(), held = await env.DB.prepare("SELECT v FROM counters WHERE k=?").bind('lock:' + k).first();
+        if (own && own.v !== who && held && held.v > now) return fail(403, 'permission_denied', 'Another person holds this lock');
+        await env.DB.prepare("UPDATE counters SET v=0 WHERE k=?").bind('lock:' + k).run(); return json({ ok: true }); }
+      const ms = Math.min(600000, Math.max(5000, +j.ms || 120000));
       const r = await env.DB.prepare("INSERT INTO counters (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE counters.v < ? RETURNING v").bind('lock:' + k, now + ms, now).first();
+      if (r) await env.DB.prepare("INSERT INTO counters (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind('lockop:' + k, who).run();
       return json({ ok: !!r });
     }
     if (m === 'POST' && a === 'ai') return await ai(u, env, request, context);

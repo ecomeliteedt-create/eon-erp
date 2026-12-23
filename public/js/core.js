@@ -186,16 +186,17 @@ function derive() {
         if (need > 0) { def[k] = (def[k] || 0) + need; addLayer(k2, t.date, need, last[k] || buy0()); v += need * (last[k] || buy0()); }
         if (!last[k2] && last[k]) last[k2] = last[k]; if (q > 0) { wsum[k2] = (wsum[k2] || 0) + v; wq[k2] = (wq[k2] || 0) + q; } cogs[t.id + '|' + i] = q ? v / q : 0; return; }
       if (t.type === 'in') { const r = rates[i] || 0; if (r > 0) { wsum[k] = (wsum[k] || 0) + r * q; wq[k] = (wq[k] || 0) + q; last[k] = r; } if (net > 0) addLayer(k, t.date, net, r > 0 ? r : last[k] || buy0()); }
-      else if (net > 0) { const r = last[k] || buy0(); addLayer(k, t.date, net, r); cogs[t.id + '|' + i] = r; }
+      else if (net > 0) { const r = last[k] || buy0(); addLayer(k, t.date, net, r); cogs[t.id + '|' + i] = r; if (vm === 'wavg') { wsum[k] = (wsum[k] || 0) + r * net; wq[k] = (wq[k] || 0) + net; } }
       else if (net < 0) { const c = consume(k, -net), lr = last[k] || buy0();
         // the cost of what left, as it was on that day (profit does not move when buy prices change later)
-        cogs[t.id + '|' + i] = (vm === 'fifo' ? (c.v + c.rest * lr) / (-net) : vm === 'wavg' ? (wq[k] ? wsum[k] / wq[k] : buy0()) : lr) || buy0(); }
+        cogs[t.id + '|' + i] = (vm === 'fifo' ? (c.v + c.rest * lr) / (-net) : vm === 'wavg' ? (wq[k] ? wsum[k] / wq[k] : buy0()) : lr) || buy0();
+        if (vm === 'wavg') { const a2 = wq[k] ? wsum[k] / wq[k] : 0; wsum[k] = (wsum[k] || 0) - a2 * -net; wq[k] = (wq[k] || 0) - -net; if (wq[k] <= 1e-9) { wsum[k] = 0; wq[k] = 0; } } }
     });
   });
   // One code on two products (not merged yet): a scan goes to the active one with the most stock, and the app warns.
   Object.entries(twin).forEach(([c, list]) => { skuBy[c] = list.slice().sort((a, b) => (b.on - a.on) || ((vt[b.k] || 0) - (vt[a.k] || 0)))[0]; });
   const wavg = {}, fifoUnit = {};
-  Object.keys(wsum).forEach(k => wavg[k] = wsum[k] / wq[k]);
+  Object.keys(wsum).forEach(k => { if (wq[k] > 0) wavg[k] = wsum[k] / wq[k]; });
   Object.entries(layers).forEach(([k, L]) => { const q = L.reduce((a, x) => a + x.q, 0), v = L.reduce((a, x) => a + x.q * x.r, 0); if (q > 0 && v > 0) fifoUnit[k] = v / q; });
   // Facilities: the ones in Settings, and any other place that still holds stock (an old, emptied place drops off the lists).
   const held = new Set(); Object.entries(stock).forEach(([kl, q]) => { if (q) held.add(kl.slice(kl.lastIndexOf('|') + 1)); });
