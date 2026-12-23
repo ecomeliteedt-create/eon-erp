@@ -1,0 +1,30 @@
+# Store ERP on Cloudflare Workers (static app + API) with D1.
+name = "store-erp"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = true  # every answer gets the security headers (worker.js)
+
+[[d1_databases]]
+binding = "DB"
+database_name = "store-erp-apac"
+database_id = "43a186ad-c3b0-4275-8b00-d6670ab8ac79"
+
+[vars]
+OWNER_EMAIL = "ecom.eliteedt@gmail.com"        # always Admin. Several: a@x.com,b@y.com
+ACCESS_TEAM_DOMAIN = "eliteedition.cloudflareaccess.com"
+ACCESS_AUD = "c7545fb4a73d605096f069fc20f7720492d5064c24664f6424d54a4e9b22f766"
+AI_MODEL = "claude-opus-5-5"
+# Claude API key is a SECRET:  npx wrangler secret put ANTHROPIC_API_KEY
+
+[[routes]]
+pattern = "eon.eliteedition.in"
+custom_domain = true
+
+# Run the server code next to the database (D1 is in Asia-Pacific, Singapore): fewer slow trips per save
+[placement]
+region = "aws:ap-southeast-1"

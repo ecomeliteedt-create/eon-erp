@@ -1,0 +1,4 @@
+# Local testing only (npm run dev). Never uploaded.
+SESSION_SECRET=any-long-random-text
+# DEV_USER=<user id>   optional: skip sign-in on localhost as that user
+# ANTHROPIC_API_KEY=put-your-key-here-only-for-local-AI-tests

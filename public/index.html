@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Elite Edition ERP</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Elite ERP">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css?v=1214c">
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["notifications"]}</script>
+</head>
+<body class="boot">
+<!-- LOGIN -->
+<div id="login" hidden>
+<div class="lgcard card">
+<div class="lgbrand"><span class="lglogo">▦</span><div><b id="lgCo">Store Inventory</b><small>Manage Inventory · Sign in</small></div></div>
+<div class="lgsec">
+<p class="lgh">Continue with your account</p>
+<div class="lgacct"><span class="lgav">👤</span><div><b id="lgWho">…</b><small id="lgRole"></small></div></div>
+<button class="b-ind big" id="lgGo" type="button">Continue →</button>
+</div>
+<div class="lgsec" id="lgOpsW" hidden>
+<p class="lgh">Or sign in as an operator (shared device)</p>
+<form id="lgForm" class="lgop" autocomplete="off">
+<label>Operator<select id="lgOp"></select></label>
+<label>PIN<input id="lgPin" type="password" inputmode="numeric" maxlength="8" placeholder="••••" autocomplete="off"></label>
+<button class="b-grn">Sign in</button>
+</form>
+<p class="err" id="lgErr"></p>
+</div>
+<label class="ck lgrem"><input type="checkbox" id="lgRem"> Keep me signed in on this device</label>
+<p class="note lgfoot">Your role (Admin / Staff) comes from your account. Operators are set up by the admin in Admin Panel → Operators.</p>
+</div>
+</div>
+
+<div class="wrap">
+<div class="topbar">
+<nav class="tabs card" id="tabs">
+<a href="#dashboard" data-t="dashboard"><span data-i18n="t_dashboard">Dashboard</span></a>
+<a href="#overview" data-t="overview"><span data-i18n="t_overview">Stock Overview</span><span id="nOv" hidden></span></a>
+<span id="nIn" hidden></span><span id="nOut" hidden></span>
+<a href="#orders" data-t="orders"><span data-i18n="t_orders">Orders</span></a>
+<span id="nCat" hidden></span>
+<a href="#reports" data-t="reports"><span data-i18n="t_reports">Reports</span></a>
+<a href="#store" data-t="store"><span data-i18n="t_store">Store</span></a>
+<a href="#returns" data-t="returns"><span data-i18n="t_returns">Returns</span></a><a href="/sjit/" class="sjitlink" title="SJIT: piece tracking for SJIT warehouses"><span>SJIT</span></a>
+<a href="#finance" data-t="finance"><span data-i18n="t_finance">Finance</span></a>
+<a href="#admin" data-t="admin" class="adm"><span data-i18n="t_admin">Admin Panel</span></a>
+<button class="setbtn" id="setBtn" aria-haspopup="true" aria-expanded="false" title="Settings">⚙ <span data-i18n="settings">Settings</span></button>
+</nav>
+<div class="who">
+<img id="coLogo" alt="Logo" hidden><h1 id="coName" hidden></h1>
+<button class="ib" id="searchBtn" title="Search (Ctrl+K)">⌕ <span data-i18n="search">Search</span></button>
+<div class="popw"><button class="ib" id="bell" aria-label="Notifications">🔔<span id="bellN" hidden>0</span></button><div id="bellBox" class="pop" hidden></div></div>
+<button class="ib" id="outBtn" title="Sign out (Alt+L)" aria-label="Sign out">⏻ <span data-i18n="signout">Sign out</span></button>
+</div>
+</div>
+<div id="setBox" class="setbox card" hidden role="dialog" aria-label="Settings">
+<div class="sethd"><div><b id="whoami"></b><div class="setpills"><span class="pill" id="role">…</span><span class="pill" id="sync">Connecting…</span></div></div><button class="ib" id="setX" aria-label="Close settings">✕</button></div>
+<div class="setrow"><span>Language</span><select class="auto lang" id="lang" aria-label="Language"><option value="en">English</option><option value="hi">हिंदी</option><option value="gu">ગુજરાતી</option></select></div>
+<div class="setrow"><span>Appearance</span><div class="seg thm" id="thm" role="group" aria-label="Light or dark"><button data-th="light" aria-label="Light mode">☀ Light</button><button data-th="dark" aria-label="Dark mode">☾ Dark</button><button data-th="auto" aria-label="Follow device">Auto</button></div></div>
+<div class="setrow"><span>🔔 Notifications</span><div class="seg" id="ntSeg" role="group" aria-label="Notifications on or off"><button data-nt="on">On</button><button data-nt="off">Off</button></div></div>
+<div class="setsec ntsys" id="ntSys"><div class="ntline"><span>💻 Windows / Mac pop-up</span><button id="ntDesk" class="sm">Set up</button></div><p class="note" id="ntDeskX"></p><div class="ntline"><span>📱 Phone / browser pop-up</span><button id="ntWeb" class="sm">Allow</button></div><p class="note" id="ntWebX"></p></div>
+
+<div class="setbtns"><button id="appBtn" title="Use on phone">📱 Phone app</button><button id="lockBtn" title="Sign out (Alt+L)">⏻ <span data-i18n="signout">Sign out</span></button></div>
+</div>
+<div id="status"></div>
+<div id="gate" class="card" hidden><h2 id="gateT"></h2><p id="gateX" class="note"></p></div>
+<nav class="stknav card" id="stkNav" aria-label="Stock" hidden>
+<a href="#scan" data-s="scan"><i>📷</i>Quick Scan</a><a href="#overview" data-s="overview"><i>▦</i>Overview</a><a href="#inward" data-s="inward"><i>↘</i>Inward</a><a href="#outward" data-s="outward"><i>↗</i>Outward</a><a href="#ops/tr" data-s="tr"><i>⇄</i>Transfer</a><a href="#ops/dmg" data-s="dmg"><i>✕</i>Damage</a><a href="#ops/adj" data-s="adj"><i>±</i>Adjustment</a><a href="#ops/conv" data-s="conv"><i>⇆</i>SKU change</a><a href="#ops/count" data-s="count"><i>☰</i>Physical count</a><a href="#aging" data-s="aging"><i>⏳</i>Aging &amp; cost</a><a href="#catalog" data-s="catalog"><i>▤</i>Products</a><button type="button" class="stkset adm" id="stkSet" title="Stock settings" aria-label="Stock settings">⚙</button>
+</nav>
+<div class="kpis" id="kpis"></div>
+
+<!-- DASHBOARD -->
+<section id="v-dashboard" hidden>
+<div class="tool card"><b class="dbh">Business dashboard</b><div class="sp"><select class="auto" id="dbPer" aria-label="Period"></select><span id="dbCust" class="hide" style="display:flex;gap:6px"><input type="date" id="dbFrom" class="auto" aria-label="From"><input type="date" id="dbTo" class="auto" aria-label="To"></span><select class="auto" id="dbFac" aria-label="Facility"></select></div></div>
+<div class="kpis" id="dbKpis"></div>
+<div class="dgrid">
+<div class="card pad w2"><h3>Received vs sold</h3><p class="note">Pieces per day, week or month in the chosen period.</p><div id="dbTrend"></div></div>
+<div class="card pad"><h3>Needs attention</h3><ul class="att" id="dbAtt"></ul><h3 style="margin-top:14px">Re-order now</h3><ul class="att" id="dbLow"></ul></div>
+<div class="card pad"><h3>Top selling styles</h3><p class="note">Net pieces sold. Click a bar to see its stock.</p><div id="dbTop"></div></div>
+<div class="card pad"><h3>Size curve</h3><p class="note">Share of sales vs share of stock, by size.</p><div id="dbSize"></div></div>
+<div class="card pad"><h3>Stock ageing</h3><div id="dbAge"></div></div>
+<div class="card pad"><h3>Stock by category</h3><div id="dbCat"></div></div>
+<div class="card pad w2 aicard"><div class="head2"><div><h3>✦ AI insights</h3><p class="note">Plain-language advice from your own sales and stock for this period.</p></div><button class="b-ind" id="dbAiBtn">Get insights</button></div><div id="dbAi"></div></div>
+</div>
+</section>
+
+<!-- OVERVIEW -->
+<section id="v-overview" hidden>
+<div class="tool card">
+<input class="search" id="ovQ" type="search" placeholder="Search SKU, item, brand, bin…" aria-label="Search stock"><button id="ovCam" title="Scan with phone camera" aria-label="Scan with camera">📷</button>
+<div class="seg" id="ovSeg"></div>
+<div class="sp"><select class="auto" id="ovFac" aria-label="Facility"></select><select class="auto" id="ovSize" aria-label="Size"></select>
+<select class="auto" id="ovDate" aria-label="Created date"></select><div class="popw"><button id="ovCols">Columns ▾</button><div id="colBox" class="pop" hidden></div></div><div class="popw dlw"><button id="ovDl" class="b-pdf" aria-haspopup="true">Download ▾</button><div id="ovDlBox" class="pop dlpop" hidden><button type="button" data-x="pdf">📄 PDF</button><button type="button" data-x="xlsx">📊 Excel</button></div></div></div>
+<div class="g-custom hide" id="ovDateC"></div>
+</div>
+<div class="card"><div class="selbar" id="ovSel" hidden></div><div class="scroll" tabindex="0"><table id="tOv"><thead></thead><tbody></tbody><tfoot></tfoot></table></div><div class="more" id="tOvMore"></div></div>
+</section>
+
+<!-- INWARD -->
+<section id="v-inward" hidden>
+<div class="sub" id="inSub"></div>
+<div class="tool card one">
+<input class="search" id="inQ" type="search" placeholder="Search…" title="Search challan, SKU, vendor" aria-label="Search inward">
+<select class="auto" id="inDate" aria-label="Date range"></select><select class="auto" id="inFac" aria-label="Storage facility"></select>
+<select class="auto" id="inSt" aria-label="Status"><option value="all">All status</option><option value="ok">Posted</option><option value="pending">Pending</option><option value="cancelled">Cancelled</option></select>
+<div class="seg" id="inSeg"></div><button class="zero" id="inZero" title="Inward entries where the buy price is 0 (price not entered). Click to show them." hidden>0</button>
+<div class="sp"><button class="b-pdf" data-x="pdf" title="Download PDF">PDF</button><button data-x="xlsx">Excel</button><button class="wr" id="inRet" data-r="pret:a" title="Return goods to the vendor">↪ Purchase return</button><button class="wr aibtn" data-auto="in" data-r="in:a" title="Auto entry from a photo or PDF of the bill">📄 Auto entry</button><button class="b-grn wr" id="inNew" data-r="in:a" title="Add inward stock">+ Add</button></div>
+<div class="g-custom hide" id="inDateC"></div>
+</div>
+<div class="card"><div class="scroll" tabindex="0"><table id="tIn"><thead></thead><tbody></tbody><tfoot></tfoot></table></div><div class="more" id="tInMore"></div></div>
+</section>
+
+<!-- OUTWARD -->
+<section id="v-outward" hidden>
+<div class="sub" id="outSub"></div>
+<div class="tool card one">
+<input class="search" id="outQ" type="search" placeholder="Search…" title="Search SKU, challan, customer" aria-label="Search outward">
+<select class="auto" id="outDate" aria-label="Date range"></select><select class="auto" id="outFac" aria-label="Storage facility"></select>
+<select class="auto" id="outSt" aria-label="Status"><option value="all">All status</option><option value="ok">Posted</option><option value="pending">Pending</option><option value="cancelled">Cancelled</option></select>
+<div class="seg o" id="outSeg"></div>
+<div class="sp"><button class="b-pdf" data-x="pdf" title="Download PDF">PDF</button><button data-x="xlsx">Excel</button><button class="wr" id="outRet" data-r="sret:a" title="Goods returned by a customer">↩ Sales return</button><button class="wr aibtn" data-auto="out" data-r="out:a" title="Auto entry from a photo or PDF">📄 Auto entry</button><button class="b-org wr" id="outNew" data-r="out:a" title="Dispatch stock out">+ Add</button></div>
+<div class="g-custom hide" id="outDateC"></div>
+</div>
+<div class="card"><div class="scroll" tabindex="0"><table id="tOut"><thead></thead><tbody></tbody><tfoot></tfoot></table></div><div class="more" id="tOutMore"></div></div>
+</section>
+
+<!-- RETURNS & TRANSFERS -->
+<section id="v-ops" hidden>
+<div class="sub" id="opsSub"></div>
+<div class="tool card" id="opsBtns">
+<h2 id="opsTitle" class="opsh"></h2><span class="sp"></span><button class="b-ind wr" data-op="sret" data-r="sret:a">+ New sales return</button><button class="b-ind wr" data-op="pret" data-r="pret:a">+ New purchase return</button><button class="b-ind wr" data-op="tr" data-r="tr:a">+ New transfer</button><button class="b-ind wr" data-op="dmg" data-r="dmg:a">+ New damage entry</button><button class="b-ind wr" data-op="adj" data-r="adj:a">+ New adjustment</button><button class="b-ind wr" data-op="conv" data-r="conv:a">+ New SKU change</button><button class="b-ind wr" data-op="count" data-r="count:a">☰ Start physical count</button>
+</div>
+<div class="tool card">
+<input class="search" id="opsQ" type="search" placeholder="Search number, SKU, party, reason…" aria-label="Search operations">
+<select class="auto" id="opsDate" aria-label="Date range"></select>
+<div class="seg" id="opsSeg"></div>
+<div class="sp"><button class="b-pdf" data-x="pdf">Download PDF</button><button data-x="xlsx">Excel</button></div>
+<div class="g-custom hide" id="opsDateC"></div>
+</div>
+<div class="card"><div class="scroll" tabindex="0"><table id="tOps"><thead></thead><tbody></tbody><tfoot></tfoot></table></div><div class="more" id="tOpsMore"></div></div>
+</section>
+
+<!-- ORDERS -->
+<section id="v-orders" hidden>
+<div class="sub" id="ordSub"></div>
+<div class="tool card">
+<div class="seg" id="ordSeg"></div>
+<input class="search" id="ordQ" type="search" placeholder="Search order, party…" aria-label="Search orders">
+<select class="auto" id="ordDate" aria-label="Date range"></select>
+<select class="auto" id="ordSt" aria-label="Status"><option value="open">Open</option><option value="closed">Closed</option><option value="cancelled">Cancelled</option><option value="all">All</option></select>
+<div class="sp"><button class="b-pdf" data-x="pdf">Download PDF</button><button data-x="xlsx">Excel</button><button class="b-ind wr" id="ordNew">+ New order</button></div>
+<div class="g-custom hide" id="ordDateC"></div>
+</div>
+<div class="card"><div class="scroll" tabindex="0"><table id="tOrd"><thead></thead><tbody></tbody><tfoot></tfoot></table></div><div class="more" id="tOrdMore"></div></div>
+</section>
+
+<!-- CATALOG -->
+<section id="v-catalog" hidden>
+<div class="tool card two">
+<input class="search" id="catQ" type="search" placeholder="Search…" title="Search SKU, item, category, brand, HSN" aria-label="Search catalog">
+<select class="auto" id="catCat" aria-label="Category"></select><select class="auto" id="catBrand" aria-label="Brand"></select>
+<select class="auto" id="catAct" aria-label="Active"><option value="on">Active</option><option value="off">Archived</option><option value="all">All products</option></select><select class="auto" id="catPh" aria-label="Photo"><option value="">📷 Photo</option><option value="yes">✓ With photo</option><option value="no">✗ No photo</option></select><select class="auto" id="catRack" aria-label="Rack"><option value="">Rack</option><option value="yes">✓ With rack no.</option><option value="no">✗ Without rack no.</option></select><div class="seg" id="catCh" role="group" aria-label="Channel"></div>
+<div class="sp"><div class="seg cview" id="catView" role="group" aria-label="View"><button data-cv="list">☰ List</button><button data-cv="photo">▦ Photos</button></div><button class="b-pdf" data-x="pdf" title="Download PDF">PDF</button><button data-x="xlsx">Excel</button><button id="catCodes" title="Labels for the ticked products">🏷 Labels</button><button data-r="catalog:a" id="catTpl" title="Download the import template">⬇ Template</button><button class="uni" data-r="catalog:a" id="catUni" title="Import products from a Unicommerce product export (CSV / Excel)">⇩ Unicommerce</button><button data-r="catalog:a" id="catBulk">⇪ Bulk import</button><button class="adm" id="catDup" title="Find products entered twice and merge them">⧉ Duplicates / Merge <b id="catDupN" class="dupn" hidden></b></button><button class="b-ind wr" data-r="catalog:a" id="catNew">+ Add</button></div>
+<input type="file" id="catFile" accept=".csv,.xlsx,.xls" hidden><input type="file" id="bImgs" accept="image/*,.zip,application/zip" multiple hidden>
+</div>
+<div class="card" id="catGal" hidden><div class="galbar" id="galBar"></div><div class="gal" id="galGrid"></div><div class="more" id="galMore"></div><input type="file" id="galFile" accept=".xlsx,.xls,.csv" hidden></div>
+<div class="card" id="catTbl"><div class="selbar" id="catSel" hidden></div><div class="scroll" tabindex="0"><table id="tCat"><thead></thead><tbody></tbody><tfoot></tfoot></table></div><div class="more" id="tCatMore"></div></div>
+</section>
+
+<!-- REPORTS -->
+<section id="v-reports" hidden>
+<div class="rgrid">
+<nav class="card rplist" id="rpList" aria-label="Reports"></nav>
+<div class="rmain">
+<div class="tool card"><div><b id="rpTitle"></b><p class="note" id="rpRange"></p></div>
+<div class="sp"><span id="rpPerW"><select class="auto" id="rpPer" aria-label="Period"></select></span><span id="rpCust" class="hide" style="display:flex;gap:6px"><input type="date" id="rpFrom" class="auto" aria-label="From"><input type="date" id="rpTo" class="auto" aria-label="To"></span><select class="auto" id="rpFac" aria-label="Facility"></select><button class="b-pdf" data-x="pdf">Download PDF</button><button data-x="xlsx">Excel</button></div></div>
+<div class="card pad" id="rpChart" hidden></div>
+<p class="note rpnote" id="rpNote"></p><div id="rpAct"></div>
+<div class="card"><div class="scroll" tabindex="0"><table id="tRep"><thead></thead><tbody></tbody><tfoot></tfoot></table></div><div class="more" id="tRepMore"></div></div>
+</div>
+</div>
+</section>
+
+<!-- AGING -->
+<section id="v-aging" hidden>
+<div class="tool card">
+<input class="search" id="agQ" type="search" placeholder="Search SKU, item, or scan a piece ID…" aria-label="Search aging">
+<div class="seg" id="agSeg" role="group" aria-label="Aging view"></div>
+<div class="sp"><select class="auto" id="agFac" aria-label="Facility"></select><select class="auto" id="agAge" aria-label="Age"></select><span class="chip agrate mny" id="agRateC"></span><button id="agFind">🏷 Find piece</button><button class="b-pdf" data-x="pdf">Download PDF</button><button data-x="xlsx">Excel</button></div>
+</div>
+<div id="agNote"></div>
+<div id="agBody"></div>
+</section>
+
+<!-- LEDGER -->
+<section id="v-ledger" hidden>
+<div class="sub" id="ledSub"></div>
+<div class="card">
+<div class="tool" style="margin:0;border-bottom:1px solid var(--line)"><div><b>Item-Wise SKU Stock Ledger</b><p class="note" id="ledNote"></p></div>
+<div class="sp"><input id="ledQ" type="search" placeholder="Filter by SKU or item name…" style="width:260px" aria-label="Filter ledger"><select class="auto" id="ledFac" aria-label="Facility"></select>
+<select class="auto" id="ledSort" aria-label="Sort"><option value="valD">Sort: Valuation (High)</option><option value="valA">Sort: Valuation (Low)</option><option value="balD">Sort: Closing (High)</option><option value="outD">Sort: Total Out (High)</option><option value="inD">Sort: Total In (High)</option><option value="code">Sort: SKU A–Z</option></select>
+<button class="b-pdf" data-x="pdf">Download PDF</button><button data-x="xlsx">Excel</button></div></div>
+<div class="scroll" tabindex="0"><table id="tLed"><thead></thead><tbody></tbody><tfoot></tfoot></table></div><div class="more" id="tLedMore"></div></div>
+</section>
+
+<!-- QUICK SCAN -->
+<section id="v-scan" hidden>
+<div class="qs card pad">
+<div class="seg big" id="qsMode"></div>
+<div class="g3"><label id="qsFacL">Facility<select id="qsFac"></select></label><label id="qsPartyL">Customer<select id="qsParty"></select></label></div>
+<button class="b-ind big camb" id="qsCam">📷 Scan with phone camera</button>
+<input id="qsIn" class="qsin" placeholder="Scan barcode or type SKU code, then Enter" aria-label="Scan" autocomplete="off">
+<p id="qsMsg" class="qsmsg"></p>
+<div id="qsLook"></div>
+<div id="qsList" class="scroll" tabindex="0"></div>
+<div class="foot"><span class="note l" id="qsSum"></span><button id="qsClear">Clear</button><button class="b-org big" id="qsSave">Save dispatch</button></div>
+</div>
+</section>
+
+<!-- FINANCE -->
+<!-- STORE: packaging, tape, stationery -->
+<section id="v-store" hidden>
+<div class="kpis st3" id="stKpi"></div>
+<div class="card pad">
+<div class="head2"><div><h3>Store — packaging &amp; office supplies</h3><p class="note">Packaging material, cello tape, pens, pencils and other things the shop uses. Kept apart from product stock.</p></div>
+<div class="sp"><button id="stUse">− Use / issue</button><button id="stAdd">+ Add stock</button><button class="b-ind" id="stNew">+ New item</button></div></div>
+<div class="sttools"><input id="stQ0" type="search" placeholder="Search store items" aria-label="Search store items"><div class="stchips" id="stChips"></div></div>
+<div class="scroll" tabindex="0"><table id="tStore"><thead></thead><tbody></tbody></table></div>
+</div>
+<div class="card pad" style="margin-top:12px"><h3>Recent store movements</h3><div class="scroll" tabindex="0"><table id="tStoreMv"><thead></thead><tbody></tbody></table></div></div>
+<datalist id="stGrpL"></datalist><datalist id="stUnitL"><option value="pcs"><option value="roll"><option value="box"><option value="packet"><option value="kg"><option value="metre"></datalist>
+</section>
+
+<!-- RETURNS: parcels that come back from Myntra, Shopdeck, Flipkart, Meesho -->
+<section id="v-returns" hidden>
+<div class="kpis rt5" id="rtKpi"></div>
+<div class="tool card"><div class="seg" id="rtSeg"><button type="button" data-rt="scan">Today · scan</button><button type="button" data-rt="all">All returns</button><button type="button" data-rt="claims">Claims</button><button type="button" data-rt="rep">Reports</button></div></div>
+<div id="rtBody"></div>
+</section>
+
+<section id="v-finance" hidden>
+<div class="kpis" id="finSub"></div>
+<div class="adgrid">
+<div class="card pad"><div class="head2"><div><h3>Vendor balances</h3><p class="note">Purchases at landed cost, minus returns and payments.</p></div><div class="sp"><button class="b-pdf" data-x="pdf">PDF</button><button data-x="xlsx">Excel</button></div></div><div class="scroll" tabindex="0"><table id="tVen"><thead></thead><tbody></tbody></table></div></div>
+<div class="card pad"><div class="head2"><div><h3>Payments</h3><p class="note">Money paid to vendors.</p></div><button class="b-ind" id="payNew" data-r="finance:a">+ Record payment</button></div><div class="scroll" tabindex="0"><table id="tPay"><thead></thead><tbody></tbody><tfoot></tfoot></table></div>
+<p class="note" style="margin-top:12px">For GST returns and Tally, open <a href="#reports/gst">GST summary</a> and <a href="#reports/tally">Tally export</a> in Reports.</p></div>
+</div>
+</section>
+
+
+<!-- ADMIN PANEL -->
+<section id="v-admin" hidden>
+<div class="sub" id="admSub"></div>
+<div class="tool card"><div class="seg" id="admSeg"></div></div>
+<div class="card pad" data-pane="users">
+<div class="head2"><div><h3>Users &amp; roles</h3><p class="note">Add people from your organization, choose what they can do, pause or remove them.</p></div></div>
+<div class="addu"><label>Add user<input id="uSearch" type="search" placeholder="Search name or email in your organization…" autocomplete="off"></label><div id="uHits" class="hits"></div></div>
+<div id="uPick" class="pick" hidden></div>
+<div class="scroll" tabindex="0"><table id="tUsers"><thead></thead><tbody></tbody></table></div>
+<div id="uReq"></div>
+<details class="how"><summary>How access works</summary>
+<p class="note">Step 1: add the person here and pick a role. Step 2: allow the same email in Cloudflare Zero Trust → Access → Applications → this ERP → Policy (skip this if your policy already lets them sign in). They open the ERP link and sign in with a one-time code sent to that email.</p>
+</details>
+</div>
+<div class="card pad" data-pane="ops" hidden>
+<div class="head2"><div><h3>Users &amp; PIN</h3><p class="note">Each person signs in on eon.eliteedition.in with their <b>name</b> and <b>PIN</b>. The role decides what they can see and do: set each role's rights in <b>Roles &amp; rights</b>, and see a user's exact access in <b>Check access</b>. Pause or remove a user to stop their sign-in at once.</p></div><button class="b-ind" id="opNew">+ Add user</button></div>
+<div class="scroll" tabindex="0"><table id="tOpsU"><thead></thead><tbody></tbody></table></div>
+</div>
+<div class="card pad" data-pane="roles" hidden>
+<div class="head2"><div><h3>Roles &amp; rights</h3><p class="note">Make a role for each kind of job, tick what it may do on each screen, then give users that role in <b>Users &amp; PIN</b>. The server checks the same rights, so a hidden button cannot be got around.</p></div><button class="b-ind" id="rlNew">+ New role</button></div>
+<div id="rlBoot"></div>
+<div class="rlwrap"><div class="rllist" id="rlList"></div><div class="rledit" id="rlEdit"></div></div>
+</div>
+<div class="card pad" data-pane="chk" hidden>
+<div class="head2"><div><h3>Check access</h3><p class="note">Pick a user to see exactly which screens they can open and what they can do there.</p></div><label class="auto">User<select id="ckWho" class="auto"></select></label></div>
+<div id="ckOne"></div>
+<h3 style="margin-top:18px">All roles at a glance</h3><p class="note">V = view · A = add · E = edit · D = delete / cancel · ₹ = sees money</p>
+<div class="scroll" tabindex="0"><table id="ckAll" class="ckall"></table></div>
+</div>
+<div class="card pad" data-pane="set" hidden>
+<form id="setForm" class="setf" autocomplete="off">
+<h3>Company</h3>
+<div class="g4"><label>Company / app name<input id="sCo" placeholder="Eon"></label><label>Company logo<span class="imgbox"><img id="sLogoP" alt="" hidden><input type="file" id="sLogo" accept="image/png,image/jpeg,image/webp"></span><small class="note">Shown on the sign-in page and at the top. Saved at once. <button type="button" class="xs" id="sLogoX" hidden>Remove logo</button></small></label><label>GSTIN<input id="sGstin" placeholder="24ABCDE1234F1Z5" maxlength="15" style="text-transform:uppercase"></label><label>State (for GST)<input id="sState" placeholder="Gujarat" list="dlState" maxlength="60"><datalist id="dlState"><option value="Andaman and Nicobar Islands"><option value="Andhra Pradesh"><option value="Arunachal Pradesh"><option value="Assam"><option value="Bihar"><option value="Chandigarh"><option value="Chhattisgarh"><option value="Dadra and Nagar Haveli and Daman and Diu"><option value="Delhi"><option value="Goa"><option value="Gujarat"><option value="Haryana"><option value="Himachal Pradesh"><option value="Jammu and Kashmir"><option value="Jharkhand"><option value="Karnataka"><option value="Kerala"><option value="Ladakh"><option value="Lakshadweep"><option value="Madhya Pradesh"><option value="Maharashtra"><option value="Manipur"><option value="Meghalaya"><option value="Mizoram"><option value="Nagaland"><option value="Odisha"><option value="Puducherry"><option value="Punjab"><option value="Rajasthan"><option value="Sikkim"><option value="Tamil Nadu"><option value="Telangana"><option value="Tripura"><option value="Uttar Pradesh"><option value="Uttarakhand"><option value="West Bengal"></datalist></label><label>Address (on invoice)<input id="sAddr"></label></div>
+<p class="note">📦 Stock settings (facilities, low stock alert, valuation, challan prefix, approval, lock date) are now in <b>Stock Overview → ⚙</b>. <button type="button" class="xs" id="sToStock">Open stock settings</button></p>
+<h3>Tax</h3>
+<div class="g4"><label>Default GST %<input id="sGst" type="number" min="0" max="40" step="0.01"></label><label class="ck"><input type="checkbox" id="sIncl"> Sale prices include GST</label></div>
+<div class="g4"><label class="ck"><input type="checkbox" id="sSlab"> Clothing GST by price: up to the limit 5%, above it 18%</label><label>GST price limit per piece ₹ (before GST)<input id="sGstLim" type="number" min="0" step="1" placeholder="2500"></label><label class="ck"><input type="checkbox" id="sInclBuy"> Purchase (buy) rates include GST</label></div>
+<h3>Security</h3>
+<div class="g4"><label>Auto sign-out after minutes without use (0 = off)<input id="sIdle" type="number" min="0" max="1440" step="1" inputmode="numeric"></label></div>
+<p class="err" id="sErr"></p><div class="foot"><button class="b-ind">Save settings</button></div>
+</form>
+</div>
+<div class="card pad" data-pane="act" hidden>
+<div class="head2"><div><h3>Activity log</h3><p class="note">Who created, edited, approved, cancelled or downloaded what, newest first.</p></div><select class="auto" id="actUser" aria-label="Filter by user"></select></div>
+<div class="scroll" tabindex="0"><table id="tAct"><thead></thead><tbody></tbody><tfoot></tfoot></table></div><div class="more" id="tActMore"></div>
+</div>
+<div class="card pad" data-pane="data" hidden>
+<h3>Backup &amp; data</h3><p class="note" id="dataUse"></p>
+<div class="foot" style="justify-content:flex-start;margin:12px 0"><button class="b-ind" id="bkJson">Download full backup (JSON)</button><button id="bkXlsx">Export everything to Excel</button><button id="bkRestore">Restore from backup…</button><input type="file" id="bkFile" accept=".json,application/json" hidden></div>
+<p class="note">Download a backup every week and keep it safe. Restore writes the records from a backup file back into the app.</p>
+<details class="danger" style="margin-top:16px;border:1px solid #e5484d;border-radius:10px;padding:0 12px;background:rgba(229,72,77,.06)"><summary style="cursor:pointer;min-height:40px;display:flex;align-items:center;color:#c62828;font-weight:700">⚠ Danger zone: delete all data</summary><p class="note">Removes every product, price, challan, order and payment for everyone. Use it to clear test data before going live.</p><p><button class="b-red" id="wipe">Delete all data</button></p></details>
+</div>
+</section>
+</div>
+
+<!-- dialogs -->
+<dialog id="eDlg"><form class="dlg" id="eForm" autocomplete="off">
+<h2 id="eTitle">Add Inward Stock</h2>
+<div class="g4"><label>Date<input type="date" id="eDate" required min="2020-01-01"></label><label>Number<input id="eNo" required maxlength="30"></label>
+<label id="ePartyL">Vendor / supplier<select id="eParty"></select></label><label id="eRefL">Bill no.<input id="eRef" maxlength="60"></label>
+<label id="eDueL">Due date<input type="date" id="eDue"></label><label id="eFacL">Storage facility (all lines)<select id="eFac"></select></label><label id="eToL">To facility (all lines)<select id="eTo"></select></label><label id="eTStyleL">New style (all lines)<input id="eTStyle" list="dlStyle" placeholder="e.g. 500" autocomplete="off" maxlength="40"></label><label id="eReasonL">Reason<select id="eReason"></select></label>
+<label id="eChgL">Freight / other charges ₹<input id="eChg" type="number" min="0" max="10000000" step="0.01" placeholder="Spread over lines"></label><label id="eGstL">Customer GSTIN<input id="eBGst" maxlength="15" style="text-transform:uppercase" placeholder="15 characters"></label><label id="eGstL2">Customer state<input id="eBState" placeholder="Same as yours" list="dlState" maxlength="60"></label>
+<label id="eLinkL">Against order<span class="row2"><select id="eLink"></select><button type="button" id="eLinkFill">Fill pending</button></span></label>
+<label id="eAttL">Bill / challan photo<span class="row2"><input type="file" id="eAtt" accept="image/*"><span id="eAttP"></span></span></label>
+<label class="w2">Note<input id="eNote" maxlength="200"></label></div>
+<div class="g4 scanrow"><label id="eScanL">Scan mode: scan or type SKU, Enter adds 1 pc<span class="row2"><input id="eScan" placeholder="▮▯▮ scan here"><button type="button" id="eCam" title="Scan with phone camera">📷 Camera</button></span></label><label id="eStyleL">Add all sizes of a style<input id="eStyle" placeholder="Item code, e.g. A-433"></label><label><span id="eImpL">Lines from Excel (SKU, Qty, Rate)</span><button type="button" id="eImp">Import Excel / CSV</button></label><label>Read a bill, challan or paper note<button type="button" class="aibtn" id="eAuto">📄 Photo / PDF → lines</button></label><input type="file" id="eImpF" accept=".csv,.xlsx,.xls" hidden></div>
+<div class="scroll bordered" tabindex="0"><table class="lines cardt"><thead id="eHead"></thead><tbody id="eLines"></tbody></table></div>
+<div class="foot"><button type="button" class="l" id="eAdd">+ Add line</button><span class="note" id="eSum"></span></div>
+<p class="err" id="eErr"></p>
+<div class="foot"><span class="note l">Type or scan the SKU code. Enter moves to the next box. Ctrl+S saves.</span><button type="button" id="eCancel">Cancel</button><button id="eSave" class="b-grn">Save challan</button></div>
+</form></dialog>
+
+<dialog id="vDlg"><div class="dlg"><div id="vBody"></div><p class="err" id="vErr"></p><div class="foot" id="vActs"></div></div></dialog>
+
+<dialog id="pDlg"><form class="dlg" id="pForm" autocomplete="off">
+<h2 id="pTitle">New product</h2>
+<div class="chr" id="pCh" role="radiogroup" aria-label="Channel"><span class="cht">Channel</span><button type="button" data-ch="live" role="radio">🟢 Live<small>On Myntra / Uniware</small></button><button type="button" data-ch="nl" role="radio">🟡 Not live yet<small>Stock made, not listed yet</small></button><button type="button" data-ch="off" role="radio">🔵 Offline only<small>For shop / offline sale</small></button></div>
+<div class="g4"><label>Item name<input id="pName" required maxlength="120" placeholder="433"></label><label>Item code (SKU prefix)<span class="row2"><input id="pCode" required maxlength="40" placeholder="A-433"><button type="button" id="pNext" title="Take the next number in the series">#️⃣ Next no.</button></span></label><label>Category<select id="pCat"></select></label><label>Colour<input id="pColor" maxlength="40" placeholder="GREEN"></label>
+<label>Vendor / brand<select id="pBrand"></select></label><label>Default facility<select id="pFac"></select></label><label>Rack / bin<input id="pBin" maxlength="20" placeholder="R1-B2"></label><label>Re-order level<input id="pRe" type="number" min="0" max="100000" inputmode="numeric" placeholder="Default"></label>
+<label>HSN code<input id="pHsn" inputmode="numeric" maxlength="8" pattern="\d{4}|\d{6}|\d{8}" placeholder="6204"></label><label>GST %<input id="pGst" type="number" min="0" step="0.01"></label><label>Season<input id="pSeason" placeholder="Summer 26"></label><label>Fabric<input id="pFabric" placeholder="Cotton"></label>
+<label>Marketplace style ID<input id="pMkt" placeholder="Myntra / Ajio style id"></label><label class="w2">Photo<span class="imgbox"><img id="pImgP" alt="" hidden><input type="file" id="pImg" accept="image/*"></span></label><label>Image link (optional)<input id="pImgUrl" type="url" placeholder="https://…/photo.jpg"></label><label class="ck"><input type="checkbox" id="pActive" checked> Active (untick to archive)</label></div>
+<p class="note" id="pSerN"></p>
+<div class="g3"><label>Size set<select id="pSet"><option>M,L,XL,XXL</option><option>S,M,L,XL,XXL</option><option>M,L,XL,2XL,3XL</option><option>XS,S,M,L,XL,XXL,3XL</option><option>28,30,32,34,36,38,40</option><option>Free</option><option value="custom">Custom…</option></select></label>
+<label id="pCustL">Custom sizes, comma separated<input id="pCust" placeholder="M, L, XL, 2XL"></label>
+<label>Fill all sizes<span style="display:flex;gap:6px"><input id="pAllBuy" class="mny" type="number" min="0" step="0.01" placeholder="Buy ₹"><input id="pAllSale" type="number" min="0" step="0.01" placeholder="Sale ₹"><input id="pAllMrp" type="number" min="0" step="0.01" placeholder="MRP ₹"></span></label></div>
+<div class="scroll bordered" tabindex="0"><table class="ptab"><thead id="pHead"></thead><tbody id="pSizes"></tbody></table></div>
+<p class="err" id="pErr"></p>
+<div class="foot"><button type="button" id="pCancel">Cancel</button><button class="b-ind">Save product</button></div>
+</form></dialog>
+
+<dialog id="glDlg"><form class="dlg" id="glForm" autocomplete="off"><h2 id="glT">🚀 Go live</h2>
+<div class="g2"><label>Current code<input id="glOld" disabled></label><label>New Myntra / Uniware code<input id="glNew" required placeholder="e.g. ELT-KS-2291"></label></div>
+<label>Marketplace style ID (optional)<input id="glMkt" placeholder="Myntra / Ajio style id"></label>
+<p class="note"><b>What will happen, size by size:</b></p>
+<div class="scroll bordered" tabindex="0"><table class="glmap"><thead><tr><th>Old SKU (old label)</th><th><span class="sr">changes to</span></th><th>New SKU</th><th class="n">Stock</th><th>Old label</th></tr></thead><tbody id="glMap"></tbody></table></div>
+<label class="ck"><input type="checkbox" id="glPrint" checked> After saving, open the label screen for the new labels <span id="glPcs"></span></label>
+<p class="note">✔ Stock, challans, aging and history all stay as they are; no new product is made. ✔ The old code <b id="glOldB"></b> is kept, so old labels still scan. ✖ No other product can take this old number.</p>
+<p class="err" id="glErr"></p><div class="foot"><button type="button" id="glCancel">Cancel</button><button class="b-grn" id="glGo">🚀 Go live</button></div></form></dialog>
+<dialog id="hDlg"><div class="dlg"><div id="hHead"></div>
+<div class="scroll bordered" tabindex="0"><table id="tHist"><thead></thead><tbody></tbody></table></div>
+<div class="foot"><label class="ck l"><input type="checkbox" id="hAll"> All facilities</label><button id="hClose">Close</button><button class="b-pdf dlw" id="hPdf">Download PDF</button></div></div></dialog>
+
+<dialog id="cDlg"><div class="dlg"><h2>Physical stock count</h2>
+<p class="note">Count what is on the shelf. Scan each piece, or type the counted quantity. Saving posts one adjustment for the differences only.</p>
+<div class="g4"><label>Facility<select id="cFac"></select></label><label>Scan to count +1<span class="row2"><input id="cScan" placeholder="▮▯▮ scan here"><button type="button" id="cCam" title="Scan with phone camera">📷</button></span></label><label>Filter<input id="cQ" type="search" placeholder="SKU or item"></label><label class="ck"><input type="checkbox" id="cOnly"> Show differences only</label></div>
+<div class="scroll bordered" style="max-height:48vh" tabindex="0"><table><thead><tr><th>SKU</th><th>Item</th><th class="n">System</th><th>Counted</th><th class="n">Difference</th></tr></thead><tbody id="cBody"></tbody></table></div>
+<p class="note" id="cSum"></p><p class="err" id="cErr"></p>
+<div class="foot"><button id="cCancel">Cancel</button><button class="b-ind" id="cGo">Post adjustment</button></div></div></dialog>
+
+<dialog id="cfDlg" class="sm"><form class="dlg" method="dialog"><h2 id="cfT"></h2><p id="cfX"></p><div class="foot"><button value="no">Cancel</button><button class="b-ind" value="yes" id="cfY">Yes</button></div></form></dialog>
+<dialog id="rtDlg"><form class="dlg" id="rtForm" autocomplete="off"><h2 id="rtDlgT">Return parcel</h2><div id="rtDlgB"></div><p class="err" id="rtErr"></p><div class="foot"><button type="button" class="b-red" id="rtDel" hidden>Delete</button><span style="flex:1"></span><button type="button" id="rtCancel">Close</button><button class="b-ind" id="rtSave">Save</button></div></form></dialog>
+<dialog id="stDlg"><form class="dlg" id="stForm" autocomplete="off"><h2 id="stDlgT"></h2><div id="stBody"></div><p class="err" id="stErr"></p><div class="foot"><button type="button" class="b-red" id="stDel" hidden>Delete item</button><span style="flex:1"></span><button type="button" id="stCancel">Close</button><button class="b-ind" id="stSave">Save</button></div></form></dialog>
+<dialog id="rsDlg" class="sm"><form class="dlg" method="dialog"><h2 id="rsT"></h2><p id="rsX" class="note"></p><label>Reason<input id="rsIn" maxlength="200"></label><div class="foot"><button class="b-red" value="ok">Confirm</button><button type="button" id="rsNo">Back</button></div></form></dialog>
+<dialog id="bDlg" class="bulk"><div class="dlg"><h2>Bulk product import</h2>
+<ol class="bsteps">
+<li><div><b>Download the template</b><span class="note">Excel file with all columns, sample rows and a “How to fill” sheet.</span></div><button id="bTpl">⬇ Template (.xlsx)</button></li>
+<li><div><b>Fill it and choose the file</b><span class="note">Excel or CSV. A Unicommerce product export (Products → Export) also works as it is: SKUs, sizes, colour, brand, MRP, cost and photo links are read automatically. One row per size is best. <span id="bFileN" class="pos"></span></span></div><button class="b-ind" id="bPick">Choose Excel / CSV</button></li>
+<li><div><b>Photos (optional)</b><span class="note">Choose many photos at once, or one ZIP. Name each photo with the item code (A-433.jpg), or write its file name in the “Image File” column. Photos alone (no Excel) update existing products. <span id="bPhN" class="pos"></span></span></div><button id="bPhotos">🖼 Choose photos / ZIP</button></li>
+</ol>
+<label class="ck"><input type="checkbox" id="bUpd"> Update products that already exist (same item code): prices, rack, photo, link and details. Stock is not changed.</label>
+<p id="bTxt"></p>
+<div class="scroll bprev" tabindex="0"><table><thead id="bHead" hidden><tr><th>Photo</th><th>Item</th><th>Code</th><th>Sizes</th><th>Rack</th><th>Action</th></tr></thead><tbody id="bPrev"></tbody></table></div>
+<p class="note">Photos: a web link (https://…) in the Image Link column is shown in the app as the photo. You can also add the photo files themselves: pick them below, named with the item code (e.g. 266.jpg).</p>
+<p class="err" id="bErr"></p>
+<div class="foot"><button id="bCancel">Close</button><button class="b-ind" id="bGo" disabled>Import</button></div></div></dialog>
+<dialog id="dupDlg" class="bulk"><div class="dlg"><h2>Duplicate products · Merge styles</h2>
+<p class="note">Products with the same item code, or the same name and colour, are shown together. Choose the one to <b>keep</b> and press <b>Merge</b>: the other one's sizes, prices, photo and every challan / order move into it, its old SKU codes keep scanning, and then it is removed. Stock adds up.</p>
+<div class="mgs"><b>Old style → New style</b><p class="note">Same maal, new style number (for example new photos, live as 500, stock still in 400). Old style's stock, piece IDs and aging (old inward dates and cost) move into the new style. The old style is removed; its old SKU codes and labels keep scanning as the new style.</p>
+<div class="mgrow"><label>Old style (stock is here)<input id="mgOld" list="dlStyle" placeholder="e.g. 400" autocomplete="off" maxlength="40"></label><span class="mgar" aria-hidden="true">→</span><label>New style (keep this one)<input id="mgNew" list="dlStyle" placeholder="e.g. 500" autocomplete="off" maxlength="40"></label><button class="b-ind" id="mgGo" type="button" disabled>Merge old into new</button></div>
+<div id="mgInfo" class="mginfo"></div><datalist id="dlStyle"></datalist></div>
+<div class="dupbar"><div class="seg" id="dupSeg" role="group" aria-label="Show"><button data-dk="all">All</button><button data-dk="code">Same code</button><button data-dk="name">Same name</button></div><input class="search" id="dupQ" type="search" placeholder="Search code or name…" aria-label="Search duplicates"><button class="b-ind" id="dupAll">Merge all same-code</button></div>
+<p id="dupTxt" class="note"></p>
+<div id="dupList" class="duplist"></div>
+<p class="err" id="dupErr"></p>
+<div class="foot"><button id="dupClose">Close</button></div></div></dialog>
+<dialog id="pcDlg"><div class="dlg"><h2>🏷 Piece history</h2>
+<input class="search" id="pcIn" type="search" placeholder="Scan or type a piece ID, e.g. EE000123" aria-label="Piece ID">
+<div id="pcBody"></div>
+<div class="foot"><button id="pcClose">Close</button><button class="b-ind" id="pcLbl">🖨 Print label</button></div></div></dialog>
+<dialog id="facDlg" class="sm"><form class="dlg" id="facForm" autocomplete="off"><h2 id="facT">Facility</h2>
+<div class="g2"><label>Facility name<input id="fcN" maxlength="40" required></label><label>Type<select id="fcType"><option value="own">Own godown</option><option value="mkt">Marketplace warehouse (SJIT)</option><option value="store">Store</option><option value="other">Other</option></select></label></div>
+<div class="g2" id="fcMktW"><label>Marketplace<select id="fcMkt"><option>Myntra</option><option>Flipkart</option><option>Other</option></select></label><label>Marketplace warehouse ID<input id="fcWh" maxlength="20" placeholder="e.g. 94035 or 28"></label></div>
+<div class="g2"><label>State<select id="fcState"><option value="">Choose state…</option><option value="Andaman and Nicobar Islands">Andaman and Nicobar Islands</option><option value="Andhra Pradesh">Andhra Pradesh</option><option value="Arunachal Pradesh">Arunachal Pradesh</option><option value="Assam">Assam</option><option value="Bihar">Bihar</option><option value="Chandigarh">Chandigarh</option><option value="Chhattisgarh">Chhattisgarh</option><option value="Dadra and Nagar Haveli and Daman and Diu">Dadra and Nagar Haveli and Daman and Diu</option><option value="Delhi">Delhi</option><option value="Goa">Goa</option><option value="Gujarat">Gujarat</option><option value="Haryana">Haryana</option><option value="Himachal Pradesh">Himachal Pradesh</option><option value="Jammu and Kashmir">Jammu and Kashmir</option><option value="Jharkhand">Jharkhand</option><option value="Karnataka">Karnataka</option><option value="Kerala">Kerala</option><option value="Ladakh">Ladakh</option><option value="Lakshadweep">Lakshadweep</option><option value="Madhya Pradesh">Madhya Pradesh</option><option value="Maharashtra">Maharashtra</option><option value="Manipur">Manipur</option><option value="Meghalaya">Meghalaya</option><option value="Mizoram">Mizoram</option><option value="Nagaland">Nagaland</option><option value="Odisha">Odisha</option><option value="Puducherry">Puducherry</option><option value="Punjab">Punjab</option><option value="Rajasthan">Rajasthan</option><option value="Sikkim">Sikkim</option><option value="Tamil Nadu">Tamil Nadu</option><option value="Telangana">Telangana</option><option value="Tripura">Tripura</option><option value="Uttar Pradesh">Uttar Pradesh</option><option value="Uttarakhand">Uttarakhand</option><option value="West Bengal">West Bengal</option></select></label><label>GSTIN<input id="fcGstin" maxlength="15" style="text-transform:uppercase" placeholder="15 characters"></label></div>
+<label>Address<input id="fcAddr" maxlength="200"></label>
+<div class="g2"><label>City<input id="fcCity" maxlength="60"></label><label>Pincode<input id="fcPin" maxlength="6" inputmode="numeric" placeholder="6 digits"></label></div>
+<p class="note" id="fcStat"></p><p class="err" id="fcErr"></p>
+<div class="foot"><button type="button" id="fcArch" class="b-red">Archive</button><span class="sp"></span><button type="button" id="fcCancel">Cancel</button><button class="b-ind">OK</button></div></form></dialog>
+<dialog id="ssDlg"><form class="dlg" id="ssForm" autocomplete="off"><h2>⚙ Stock settings</h2>
+<h3>Storage facilities</h3><p class="note">Where stock is kept. Click Edit to set the type, state, GSTIN and address, rename it or archive it. A facility can be archived only when it holds no stock. Changes are saved with “Save”.</p>
+<div id="ssFacs" class="ssfacs"></div><div id="ssUnk"></div>
+<div class="row2 ssadd"><input id="ssFacN" maxlength="40" placeholder="New facility name, e.g. Godown 2" aria-label="New facility name"><button type="button" id="ssFacAdd">+ Add facility</button></div>
+<h3>Stock</h3>
+<div class="g3"><label>Low stock alert at ≤<input id="ssLow" type="number" min="0" max="100000" inputmode="numeric"></label><label>Stock valuation<select id="ssVal"><option value="last">Last buy rate</option><option value="wavg">Weighted average</option><option value="fifo">FIFO</option></select></label><label>Re-order: days of cover<input id="ssCover" type="number" min="1" max="3650" inputmode="numeric"></label></div>
+<h3>Challans</h3>
+<div class="g3"><label>Inward challan prefix<input id="ssIn" placeholder="CH-" maxlength="10"></label><label>Dispatch challan prefix<input id="ssOut" placeholder="DISP-" maxlength="10"></label><label>Staff may back-date entries by (days, 0 = any)<input id="ssBack" type="number" min="0" inputmode="numeric"></label></div>
+<h3>Control</h3>
+<div class="g3"><label class="ck"><input type="checkbox" id="ssAppr"> Staff entries need admin approval</label><label>Lock entries on or before<input id="ssLock" type="date"></label></div>
+<h3>Code series</h3><p class="note">Item codes for products that are not live yet, or offline only. “Next no.” in the product form takes the next free number. Live products use the Myntra / Uniware code, typed in as it is.</p>
+<div class="scroll bordered" tabindex="0"><table class="sstab"><thead><tr><th>Channel</th><th>Prefix</th><th>Digits</th><th>Next number</th><th>Example</th></tr></thead><tbody>
+<tr><td><span class="chb nl">Not live yet</span></td><td><input id="ssNlPre" maxlength="10" aria-label="Not live yet prefix" placeholder="EEN-"></td><td><select id="ssNlDig" aria-label="Not live yet digits"><option>3</option><option>4</option><option>5</option><option>6</option></select></td><td><input id="ssNlNext" type="number" min="1" aria-label="Not live yet next number" inputmode="numeric"></td><td class="mono" id="ssNlEx"></td></tr>
+<tr><td><span class="chb off">Offline only</span></td><td><input id="ssOfPre" maxlength="10" aria-label="Offline only prefix" placeholder="EEO-"></td><td><select id="ssOfDig" aria-label="Offline only digits"><option>3</option><option>4</option><option>5</option><option>6</option></select></td><td><input id="ssOfNext" type="number" min="1" aria-label="Offline only next number" inputmode="numeric"></td><td class="mono" id="ssOfEx"></td></tr>
+</tbody></table></div>
+<h3>More</h3>
+<div class="foot" style="justify-content:flex-start;margin:0"><button type="button" id="ssAging">⏳ Aging &amp; piece ID settings</button><button type="button" id="ssAll">All settings (Admin Panel)</button></div>
+<p class="err" id="ssErr"></p><div class="foot"><button type="button" id="ssCancel">Cancel</button><button class="b-ind" id="ssSave">Save</button></div></form></dialog>
+<dialog id="fDlg" class="sm"><form class="dlg" id="fForm"><h2>Access</h2><p class="note" id="fWho"></p><b>Facilities they can work in</b><div id="fList"></div><p class="note">None ticked = all facilities.</p><b>They can also</b><div id="fPerms"></div><div class="foot"><button type="button" id="fCancel">Cancel</button><button class="b-ind">Save</button></div></form></dialog>
+<dialog id="oDlg" class="sm"><form class="dlg" id="oForm" autocomplete="off"><h2 id="oTitle">Add user</h2>
+<div class="g2"><label>Name<input id="oName" maxlength="40"></label><label>Phone (optional)<input id="oPhone" type="tel" inputmode="tel" maxlength="16" placeholder="98765 43210"></label></div>
+<label id="oRoleL">Role<select id="oRole"><option value="staff">Staff: entries, no buy prices</option><option value="admin">Admin: everything</option><option value="viewer">Viewer</option></select></label>
+<div class="g2"><label>PIN (4–8 digits)<input id="oPin" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label><label>Repeat PIN<input id="oPin2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label></div>
+<p class="err" id="oErr"></p><div class="foot"><button type="button" id="oCancel">Cancel</button><button class="b-ind">Save</button></div></form></dialog>
+<dialog id="payDlg" class="sm"><form class="dlg" id="payForm" autocomplete="off"><h2>Record vendor payment</h2>
+<div class="g2"><label>Date<input type="date" id="yDate"></label><label>Vendor<select id="yParty"></select></label><label>Amount ₹<input id="yAmt" type="number" min="0.01" max="100000000" step="0.01"></label><label>Mode<select id="yMode"><option>Bank / UPI</option><option>Cash</option><option>Cheque</option><option>Credit note</option></select></label><label>Ref / UTR / cheque no.<input id="yRef" maxlength="60"></label><label>Note<input id="yNote" maxlength="200"></label></div>
+<p class="err" id="yErr"></p><div class="foot"><button type="button" id="yCancel">Cancel</button><button class="b-ind">Save payment</button></div></form></dialog>
+<dialog id="palDlg" class="pal"><div class="dlg"><input id="palQ" type="search" placeholder="Search SKU, challan, party, report or action…" aria-label="Search everything" autocomplete="off"><ul id="palList" class="pall"></ul><p class="note">↑ ↓ to move · Enter to open · Esc to close</p></div></dialog>
+
+<dialog id="rkDlg" class="sm"><form class="dlg" id="rkForm" autocomplete="off"><h2>▤ Rack / location</h2><p class="note" id="rkInfo"></p>
+<label>Rack number<input id="rkIn" maxlength="20" placeholder="e.g. R1-B2"></label>
+<label class="ck" id="rkAllL"><input type="checkbox" id="rkAll"> Same rack for all sizes of this product</label>
+<p class="note">Shown in the catalog, stock overview, scan look-up and pick list, and printed under the barcode and QR. Leave empty to clear.</p>
+<div class="foot"><button type="button" id="rkCancel">Cancel</button><button class="b-ind" id="rkGo">Save</button></div></form></dialog>
+<dialog id="aiDlg" class="bulk"><div class="dlg"><h2 id="aiT">📄 Auto entry from photo / PDF</h2>
+<p class="note">Take a photo of a handwritten note (SKU, size, pieces, rate), a party challan or a bill, or choose a PDF. Claude reads it and fills the entry. You check it before saving.</p>
+<div class="aipick"><label class="camph"><span class="b-pdf big">📸 Take photo</span><input type="file" id="aiCam" accept="image/*" capture="environment"></label><label class="camph"><span class="b-pdf big">🖼 Choose photos / PDF</span><input type="file" id="aiFile" accept="image/*,application/pdf,.pdf" multiple></label></div>
+<div id="aiPages" class="aipages"></div>
+<p id="aiMsg" class="note"></p>
+<div id="aiOut" hidden>
+<div class="g3"><label>Party<select id="aiParty"></select><small class="note" id="aiPartyN"></small></label><label>Challan / bill no.<input id="aiRef"></label><label>Date<input id="aiDate" type="date"></label></div>
+<div class="scroll bprev" tabindex="0"><table class="aitab"><thead><tr><th>SKU code</th><th>Read from page</th><th class="n">Qty</th><th class="n">Rate ₹</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="aiRows"></tbody></table></div>
+<p class="note" id="aiSum"></p>
+</div>
+<p class="err" id="aiErr"></p>
+<div class="foot"><button id="aiCancel">Close</button><button class="b-ind" id="aiRead" disabled>✨ Read with AI</button><button class="b-grn" id="aiUse" hidden>Fill entry</button></div></div></dialog>
+<dialog id="qkDlg" class="lbld"><div class="dlg">
+<div class="lbhd"><div><h2>🏷 Print labels</h2><p class="note" id="qkInfo"></p></div><button type="button" class="lbsb" id="qkSetB" aria-expanded="false">⚙ Settings</button></div>
+<div id="qkMain">
+<div class="lbm"><div id="qkPrev" class="qkprev"></div><p class="note" id="qkSum"></p></div>
+<div class="scroll qkqt" tabindex="0"><table id="qkT"></table></div>
+<div class="acts qkqb" id="qkQB"><span class="note">Same number for all:</span><span class="qkn"><input id="qkN" type="number" min="1" max="3000" inputmode="numeric" placeholder="e.g. 10" aria-label="Labels for every SKU"><button type="button" data-qall="n">Apply</button></span><button type="button" data-qall="stock">= Stock in hand</button></div>
+<p class="qktot" id="qkTot"></p>
+</div>
+<div id="qkSetP" hidden>
+<p class="note">These settings are saved as your default. Every print uses them until you change them.</p>
+<h3 class="lblh">Design</h3>
+<div class="ltg" id="qkTpl"></div>
+<h3 class="lblh">Label size / paper</h3>
+<select id="qkOut" aria-label="Label size / paper"><option value="t50">Roll 50 × 25 mm · 1 label</option><option value="t50x2">Roll 50 × 25 mm · 2 side by side (1 × 2)</option><option value="t38">Roll 38 × 25 mm · 1 label</option><option value="a4">A4 sheet · 24 labels (3 × 8)</option><option value="custom">Custom size…</option></select>
+<div class="g4" id="qkCus" hidden><label>Width (mm)<input id="qkW" type="number" min="15" max="200" step="0.5" inputmode="decimal"></label><label>Height (mm)<input id="qkH" type="number" min="10" max="200" step="0.5" inputmode="decimal"></label><label>Labels across<select id="qkC"><option>1</option><option>2</option><option>3</option><option>4</option></select></label><label>Gap (mm)<input id="qkG" type="number" min="0" max="20" step="0.5" inputmode="decimal"></label></div>
+<p class="note" id="qkLay"></p>
+<h3 class="lblh">Show on the label</h3>
+<div class="lblf" id="qkF"></div>
+<label>Extra line (optional)<input id="qkTxt" maxlength="40" placeholder="e.g. Made in India · Dry clean only"></label>
+<div class="foot"><button type="button" class="b-ind" id="qkSetDone">✓ Save settings</button></div>
+</div>
+<div class="foot" id="qkFoot"><button type="button" id="qkCancel">Cancel</button><button type="button" id="qkDl">⬇ Download PDF</button><button type="button" class="b-ind" id="qkGo">🖨 Print</button></div></div></dialog>
+<dialog id="camDlg" class="cam"><div class="dlg"><div class="head2" style="margin:0"><h2 id="camT">Scan</h2><button class="b-ind" id="camX">Done</button></div>
+<div id="camView"></div><p id="camMsg" class="qsmsg"></p>
+<label class="camph"><span class="b-pdf big">📸 Take photo of code</span><input type="file" id="camPhoto" accept="image/*" capture="environment"></label>
+<ul id="camLog" class="att"></ul><div id="camFile" class="offs"></div></div></dialog>
+<dialog id="appDlg" class="sm"><div class="dlg"><h2>📱 Use on phone (iPhone & Android)</h2>
+<p class="note">Every team member opens the same link and signs in with their own email (a one-time code is sent to it). Then add it to the home screen: it opens like an app, full screen, with its own icon.</p>
+<div class="apgrid"><div id="apQr"></div><div><p class="note">Scan this QR with the phone camera to open the app.</p><label>App link<input id="apUrl"></label><div class="foot" style="justify-content:flex-start"><button id="apCopy">Copy link</button><button id="apSave">Save link</button></div></div></div>
+<div class="seg" id="apTabs"><button data-os="android">Android (Chrome)</button><button data-os="ios">iPhone (Safari / Chrome)</button></div>
+<ol data-pane="android" class="steps"><li>Open the link in <b>Chrome</b> and sign in with your email.</li><li>Tap the <b>⋮</b> menu (top right).</li><li>Tap <b>Add to Home screen</b> (or <b>Install app</b>), then <b>Add</b>.</li><li>Open it from the new icon. Tap <b>📷 Scan with phone camera</b> in Quick Scan.</li></ol>
+<ol data-pane="ios" class="steps" hidden><li>Open the link in <b>Safari</b> (or Chrome) and sign in with your email.</li><li>Tap the <b>Share</b> button (square with arrow ↑).</li><li>Scroll and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open it from the new icon. Tap <b>📷 Scan with phone camera</b> in Quick Scan.</li></ol>
+<p class="note">Camera: if the phone asks, tap <b>Allow</b>. If live camera does not start, use <b>📸 Take photo of code</b>: the phone camera opens, you snap the label and it is read at once. A Bluetooth / USB barcode scanner also works on phones: it types the code into the scan box.</p>
+<div class="foot"><button class="b-ind" id="apClose">Close</button></div></div></dialog>
+<dialog id="mnDlg" class="mn"><div class="dlg"><div class="mnh"><b>Menu</b></div><div id="mnGrid" class="mng"></div></div></dialog>
+<nav id="bnav" aria-label="Phone navigation"><a href="#dashboard" data-t="dashboard"><i>⌂</i>Home</a><a href="#scan" data-t="scan"><i>📷</i>Quick Scan</a><a href="#overview" data-t="overview"><i>▦</i>Overview</a><a href="#inward" data-t="inward"><i>↘</i>Inward</a><a href="#outward" data-t="outward"><i>↗</i>Outward</a><a href="#" id="bnMore"><i>☰</i>More</a></nav>
+<datalist id="dlFac"></datalist><datalist id="dlBrand"></datalist><datalist id="dlCat"></datalist><datalist id="dlParty"></datalist><datalist id="dlVen"></datalist><datalist id="dlCus"></datalist><datalist id="dlSku"></datalist>
+<div class="keys" aria-hidden="true"><span><kbd>Alt+1…7</kbd>Menu · <kbd>Alt+8/9</kbd>In / Out</span><span><kbd>Alt+N</kbd>New</span><span><kbd>Ctrl+K</kbd>Search</span><span><kbd>Alt+Q</kbd>Quick scan</span><span><kbd>Enter</kbd>Next field</span><span><kbd>Ctrl+S</kbd>Save</span><span><kbd>Alt+E</kbd>Export PDF</span><span><kbd>Alt+L</kbd>Sign out</span><span><kbd>Esc</kbd>Cancel / Back</span></div>
+<div id="toast" role="status"></div>
+<div id="tip" role="tooltip" hidden></div>
+<script src="js/cf-shim.js?v=1214c"></script>
+<script src="js/core.js?v=1214c"></script>
+<script src="js/entry.js?v=1214c"></script>
+<script src="js/views.js?v=1214c"></script>
+<script src="js/reports.js?v=1214c"></script>
+<script src="js/admin.js?v=1214c"></script>
+<script src="js/aging.js?v=1214c"></script>
+<script src="js/extras.js?v=1214c"></script>
+<script src="js/mobile.js?v=1214c"></script>
+<script src="js/autoentry.js?v=1214c"></script>
+<script src="js/store.js?v=1214c"></script>
+<script src="js/returns.js?v=1214c"></script>
+</body>
+</html>
