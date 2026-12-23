@@ -251,3 +251,8 @@ Test users (QA Test Admin / QA Test Staff) were removed from live. Only two empt
 - Invoice numbers: still taken when the invoice is first printed and then kept (`inv` record). A number is reused if the save fails on this device. A failed print on one device can still leave a gap across devices; not changed.
 - Merge: the cost of the merged products moves to the kept product where the kept product has no price (already in place).
 - AI key: still to be added by the owner as a Cloudflare secret.
+
+## v1215c: invoice numbers on the server (23 Dec 2026)
+- A new `POST /api/invoice` gives each challan its invoice number in one database batch, together with the saved record: the counter and the record are saved together or not at all. Asking again for the same challan returns the same number.
+- Only users with the Dispatch right (or the ledger view right) can get a number; view-only users cannot.
+- The client (`entry.js`, `cf-shim.js`) asks the server for the number instead of reserving it locally.

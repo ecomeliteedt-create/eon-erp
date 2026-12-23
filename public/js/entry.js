@@ -418,8 +418,7 @@ async function invNoOf(t) {
   return invBusy[t.id] || (invBusy[t.id] = invNoNew(t).catch(e => { delete invBusy[t.id]; throw e; }));
 }
 async function invNoNew(t) {
-  const fy = fyOf(t.date), sk = t.id + '|' + fy, r = invSer[sk] || (invSer[sk] = await window.cfSerial(1, 'inv-' + fy)) /* a number already taken is used again when the save failed */, no = `INV/${String(fy).slice(2)}-${String(fy + 1).slice(2)}/${String(r.from).padStart(4, '0')}`;
-  await put('inv', t.id, { no, fy, n: r.from, txn: t.no, date: t.date, at: Date.now() }); return no;
+  const r = await window.cfInvoice(t.id, fyOf(t.date), t.no, t.date); if (!r || !r.no) throw new Error('invoice number'); return r.no;
 }
 async function taxInvoice(t) {
   const S = SET(), incl = S.incl !== false;

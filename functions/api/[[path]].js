@@ -235,6 +235,26 @@ async function me(u, env) {
 
 // A challan is for a facility-restricted user only when one of its lines is at, or moves to, one of their facilities.
 const facsTouch = (u, data) => { let t; try { t = JSON.parse(data); } catch (e) { return false; } const locs = (t.lines || []).flatMap(l => [l && l.loc, l && l.to]).filter(f => f && f !== DMG); return !locs.length || locs.some(f => u.facs.includes(String(f))); };
+// An invoice number is taken on the server in the same step as its record (one database batch: all or nothing).
+// One number per challan and year; asking again gives the same number back.
+async function invoiceNo(u, env, request) {
+  let j; try { j = await request.json(); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
+  const id = String((j && j.id) || ''), txn = String((j && j.txn) || '').slice(0, 40), date = String((j && j.date) || ''), fy = Math.floor(Number(j && j.fy));
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || !(fy >= 2000 && fy <= 2999) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail(400, 'invalid_argument', 'Bad invoice request');
+  if (u.level === 'view' || !(['a', 'e'].some(a => has(u, 'out', a)) || has(u, 'ledger', 'v'))) return fail(403, 'permission_denied', 'Not allowed');
+  const read = () => env.DB.prepare("SELECT data FROM docs WHERE col='inv' AND id=? AND deleted=0").bind(id).first();
+  const have = await read(); if (have) return json(JSON.parse(have.data));
+  const key = 'inv-' + fy, now = Date.now();
+  try {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO counters (k, v) VALUES (?, 0) ON CONFLICT(k) DO NOTHING").bind(key),
+      env.DB.prepare("UPDATE counters SET v = v + 1 WHERE k = ?").bind(key),
+      env.DB.prepare("INSERT INTO docs (col, id, data, deleted, at, seq) SELECT 'inv', ?, json_object('no', printf('INV/%02d-%02d/%04d', ? % 100, (? + 1) % 100, v), 'fy', ?, 'n', v, 'txn', ?, 'date', ?, 'at', ?), 0, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM docs) FROM counters WHERE k = ?")
+        .bind(id, fy, fy, fy, txn, date, now, now, key)
+    ]);
+  } catch (e) { const again = await read(); if (again) return json(JSON.parse(again.data)); throw e; }
+  const row = await read(); return json(JSON.parse(row.data));
+}
 async function sync(u, env, url) {
   const since = Math.max(0, parseInt(url.searchParams.get('since') || '0', 10) || 0);
   // Bill photos (att) are not sent here: the app fetches one when it is opened (/doc/att/ID).
@@ -788,7 +808,7 @@ async function ai(u, env, request, context) {
   return new Response(readable, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
-const POST_ONLY = new Set(['login', 'logout', 'write', 'serial', 'lock', 'ai']), GET_ONLY = new Set(['me', 'sync', 'doc', 'att', 'brand', 'logo', 'logs']);
+const POST_ONLY = new Set(['login', 'logout', 'write', 'serial', 'invoice', 'lock', 'ai']), GET_ONLY = new Set(['me', 'sync', 'doc', 'att', 'brand', 'logo', 'logs']);
 export async function onRequest(context) {
   const { request, env } = context;
   try {
@@ -839,6 +859,7 @@ export async function onRequest(context) {
     }
     if (m === 'GET' && a === 'att') return await attPage(u, env, url);
     if (m === 'POST' && a === 'write') return await write(u, env, request);
+    if (m === 'POST' && a === 'invoice') return await invoiceNo(u, env, request);
     if (m === 'POST' && a === 'serial') { // unique numbers: one counter each, never handed out twice
       if (!canWrite(u, 'txns')) return fail(403, 'permission_denied', 'Not allowed');
       let n = 0, k = 'piece'; try { const j = await request.json(); n = Math.floor(Number(j.n)); if (j.k) k = String(j.k); } catch (e) {}
