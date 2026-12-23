@@ -22,6 +22,6 @@ export default {
   async fetch(request, env, ctx) {
     const u = new URL(request.url), p = u.pathname;
     if (p === '/api' || p.startsWith('/api/')) return secure(await onRequest({ request, env, waitUntil: x => ctx.waitUntil(x) }));
-    return secure(await env.ASSETS.fetch(request), p, u.searchParams.has('v') && /\.(js|css)$/.test(p));
+    return secure(await env.ASSETS.fetch(request), p, /^\d{4}[a-z]$/.test(u.searchParams.get('v') || '') && /\.(js|css)$/.test(p));
   }
 };

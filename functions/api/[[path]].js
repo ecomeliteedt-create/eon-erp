@@ -68,7 +68,7 @@ async function userOf(env, opId) {
   let v = null;
   if (o && o.active !== false) {
     v = { id: 'op:' + opId, op: opId, name: o.name, role: o.role || 'staff', level: levelOf(o), pinTag: tagOf(o), outs: o.outs || null, R: null, X: {}, facs: Array.isArray(o.facs) && o.facs.length ? o.facs.map(String) : null };
-    if (v.level === 'admin') v.super = o.role === 'super' || !(await hasSuper(env));
+    if (v.level === 'admin') v.super = o.role === 'super'; // only the explicit Super Admin role (a regular Admin is never promoted)
     else { const rd = await roleRow(env, v.role); const r = rightsOf(o, rd); v.R = r.R; v.X = r.X; v.level = r.write ? 'staff' : 'view'; }
   }
   return v;
@@ -93,10 +93,10 @@ async function hasSuper(env) {
 function rightsOf(o, rd) {
   const role = o.role || 'staff';
   let R, X;
-  if (rd) { R = { ...(rd.rights || {}) }; X = { money: !!rd.money, export: rd.export !== false }; }
+  if (rd) { R = {}; const RR = rd.rights && typeof rd.rights === 'object' ? rd.rights : {}; Object.keys(RR).forEach(k => { if (typeof RR[k] === 'string') R[k] = RR[k]; }); X = { money: !!rd.money, export: rd.export !== false }; }
   else if (role === 'viewer') { R = { ...VIEW_DEF }; X = { export: true }; }
   else { R = { ...STAFF_DEF }; X = { export: true }; } // Staff, or a role that was deleted
-  if (role === 'staff' && o.perms) { // older per-user extras for Staff
+  if (o.perms && typeof o.perms === 'object') { // older per-user extras for Staff
     if (o.perms.edit) TXN_SCR.forEach(k => { if (R[k] && !R[k].includes('e')) R[k] += 'e'; });
     if (o.perms.cancel) TXN_SCR.forEach(k => { if (R[k] && !R[k].includes('d')) R[k] += 'd'; });
     if (o.perms.export === false) X.export = false;
@@ -217,11 +217,14 @@ const hidePin = (col, data, u) => {
 // b1.2 / c1.0 / c1.6: a user without "see prices" was sent buy prices and amounts the screens only hid: PO line rates,
 // the buy price of each old-stock piece (tags), store rates and return claim amounts. They are left out here.
 const seesMoney = u => !!u && (u.level === 'admin' || !!(u.X && u.X.money));
-const MONEY_HINT = { po: '"rate"', tags: '"r"', store: '"rate"', storemv: '"rate"', returns: '"amt"' };
+const MONEY_HINT = { po: '"rate"', tags: '"r"', store: '"rate"', storemv: '"rate"', returns: '"amt"', txns: '"rate"', so: '"rate"', products: '"sale"' };
 const hideMoney = (col, data, u) => {
   if (data == null || !MONEY_HINT[col] || seesMoney(u) || !data.includes(MONEY_HINT[col])) return data;
   const o = JSON.parse(data);
   if (col === 'po' || col === 'tags') { if (Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l[col === 'po' ? 'rate' : 'r']; }); }
+  else if (col === 'products') { delete o.sale; delete o.mrp; }
+  else if (col === 'txns') { if (o.type === 'out' && Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l.rate; }); }
+  else if (col === 'so') { if (Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l.rate; }); }
   else delete o[col === 'returns' ? 'amt' : 'rate'];
   return JSON.stringify(o);
 };
@@ -259,7 +262,7 @@ async function sync(u, env, url) {
   const since = Math.max(0, parseInt(url.searchParams.get('since') || '0', 10) || 0);
   // Bill photos (att) are not sent here: the app fetches one when it is opened (/doc/att/ID).
   // P51: the first full load leaves out the activity log (the app asks /api/logs when Activity log or a backup needs it).
-  const { results } = await env.DB.prepare(since === 0 ? "SELECT col, id, data, seq, deleted, at FROM docs WHERE seq > ? AND col != 'att' AND col != 'log' ORDER BY seq LIMIT ?" : "SELECT col, id, data, seq, deleted, at FROM docs WHERE seq > ? AND col != 'att' ORDER BY seq LIMIT ?").bind(since, PAGE).all();
+  const { results } = await env.DB.prepare(since === 0 ? "SELECT col, id, data, seq, deleted, at FROM docs WHERE seq > ? AND col != 'att' AND col != 'log' AND deleted = 0 ORDER BY seq LIMIT ?" : "SELECT col, id, data, seq, deleted, at FROM docs WHERE seq > ? AND col != 'att' AND col != 'log' ORDER BY seq LIMIT ?").bind(since, PAGE).all();
   const docs = [];
   for (const r of results) {
     if (!canRead(u, r.col)) continue;
@@ -415,6 +418,14 @@ function payBad(d, was) { // was: the saved record; a date that is not changed i
 }
 // A returned parcel (Returns tab): AWB, channel, RTO or customer return, condition, and its claim if any.
 const RET_CH = new Set(['Myntra', 'Shopdeck', 'Flipkart', 'Meesho', 'Other']), RET_CLAIM = new Set(['', 'raise', 'wait', 'paid', 'rej']);
+function orderFieldsBad(d, was) { // purchase and sales orders: date, due date, party, status
+  const same = k => !!was && String(was[k] ?? '') === String(d[k] ?? '');
+  if (!same('date') && !dateOk(d.date)) return 'Enter the date';
+  if (d.due != null && d.due !== '' && !same('due') && !dateOk(d.due)) return 'Enter a valid due date';
+  if (!same('party') && !String(d.party || '').trim()) return 'Choose the party';
+  if (d.status != null && !['open', 'closed', 'cancelled', 'pending'].includes(d.status)) return 'Unknown status';
+  return null;
+}
 function returnBad(d, was) {
   const t = (v, n) => v == null || (typeof v === 'string' && v.length <= n);
   if (typeof d.awb !== 'string' || !/^[A-Za-z0-9_\-]{4,40}$/.test(d.awb)) return 'AWB / tracking number: 4 to 40 letters or digits';
@@ -465,17 +476,22 @@ function storeBad(d, was) {
 // b1.9: store stock may not go below zero either (two phones using the last pieces at once both got through).
 // Looks at new "use" entries only; returns why not, or null. ops.sguard: the items the save checks again inside itself.
 async function storeClash(env, ops, old) {
-  const use = {}; let any = false;
-  for (const o of ops) { if (o.col !== 'storemv' || o.del || o.same || !o.data) continue; const k = o.col + '|' + o.id; if (old[k] && !old[k].deleted) continue;
-    const it = String(o.data.item); use[it] = (use[it] || 0) + (o.data.type === 'use' ? -o.data.qty : o.data.qty); if (o.data.type === 'use') any = true; }
-  if (!any) return null;
-  const items = Object.keys(use);
-  const { results } = await env.DB.prepare(`SELECT json_extract(data,'$.item') AS i, SUM(CASE WHEN json_extract(data,'$.type')='use' THEN -1 ELSE 1 END * CAST(json_extract(data,'$.qty') AS INTEGER)) AS q FROM docs WHERE col='storemv' AND deleted=0 AND json_extract(data,'$.item') IN (SELECT value FROM json_each(?)) GROUP BY 1`).bind(JSON.stringify(items)).all();
+  // The net change this save makes per item: a new line, minus the old record of an edit or delete.
+  const net = {}, items = new Set(), sg = (t, q) => (t === 'use' ? -q : q);
+  for (const o of ops) {
+    if (o.col !== 'storemv' || o.same) continue;
+    const was = old['storemv|' + o.id];
+    if (!o.del && o.data) { const it = String(o.data.item); net[it] = (net[it] || 0) + sg(o.data.type, +o.data.qty || 0); items.add(it); }
+    if (was && !was.deleted && was.d) { const it = String(was.d.item); net[it] = (net[it] || 0) - sg(was.d.type, +was.d.qty || 0); items.add(it); }
+  }
+  if (!items.size) return null;
+  const list = [...items];
+  const { results } = await env.DB.prepare("SELECT json_extract(data,'$.item') AS i, SUM(CASE WHEN json_extract(data,'$.type')='use' THEN -1 ELSE 1 END * CAST(json_extract(data,'$.qty') AS INTEGER)) AS q FROM docs WHERE col='storemv' AND deleted=0 AND json_extract(data,'$.item') IN (SELECT value FROM json_each(?)) GROUP BY json_extract(data,'$.item')").bind(JSON.stringify(list)).all();
   const have = {}; (results || []).forEach(r => have[r.i] = +r.q || 0);
-  ops.sguard = [];
-  for (const o of ops) { if (o.col !== 'storemv' || o.del || o.same || !o.data || o.data.type !== 'use') continue; const it = String(o.data.item); if (ops.sguard.includes(it)) continue;
-    ops.sguard.push(it);
-    if ((have[it] || 0) + use[it] < 0) { const s = old['store|' + it]; return `Only ${Math.max(0, have[it] || 0)} of ${(s && s.d && s.d.name) || 'this item'} in store. Someone may have used it just now.`; } }
+  ops.sguard = list; // checked again inside the save itself
+  for (const it of list) {
+    if (net[it] < 0 && (have[it] || 0) + net[it] < 0) { const s = old['store|' + it]; return `Only ${Math.max(0, have[it] || 0)} of ${(s && s.d && s.d.name) || 'this item'} in store. Someone may have used it just now.`; }
+  }
   return null;
 }
 // c1.3: with approval on, these also need approval again when staff change them (as lines and date already did).
@@ -509,8 +525,8 @@ async function noClash(env, ops, old) {
     if (!['txns', 'po', 'so'].includes(o.col)) continue;
     mine.add(o.col + '|' + o.id);
     if (o.del || !o.data) continue;
-    const n = String(o.data.no || '').trim(), was = old[o.col + '|' + o.id];
-    if (!n || (was && !was.deleted && String(was.d.no || '').trim() === n)) continue;
+    const n = String(o.data.no || '').trim().toLowerCase(), was = old[o.col + '|' + o.id];
+    if (!n || (was && !was.deleted && String(was.d.no || '').trim().toLowerCase() === n)) continue;
     if (want[n] && want[n] !== o.col + '|' + o.id) return n;
     want[n] = o.col + '|' + o.id;
   }
@@ -518,8 +534,8 @@ async function noClash(env, ops, old) {
   // R2-09: a list of placeholders lets SQLite use the docs_no index (json_each made it scan every challan). Long lists keep the old query (bind limit).
   const few = nos.length <= 90;
   const inList = few ? nos.map(() => '?').join(',') : null;
-  const sql = few ? `SELECT col, id, trim(json_extract(data,'$.no')) AS n FROM docs WHERE col IN ('txns','po','so') AND deleted=0 AND trim(json_extract(data,'$.no')) IN (${inList})`
-    : `SELECT col, id, trim(json_extract(data,'$.no')) AS n FROM docs WHERE col IN ('txns','po','so') AND deleted=0 AND trim(json_extract(data,'$.no')) IN (SELECT value FROM json_each(?))`;
+  const sql = few ? `SELECT col, id, lower(trim(json_extract(data,'$.no'))) AS n FROM docs WHERE col IN ('txns','po','so') AND deleted=0 AND lower(trim(json_extract(data,'$.no'))) IN (${inList})`
+    : `SELECT col, id, lower(trim(json_extract(data,'$.no'))) AS n FROM docs WHERE col IN ('txns','po','so') AND deleted=0 AND lower(trim(json_extract(data,'$.no'))) IN (SELECT value FROM json_each(?))`;
   const { results } = await env.DB.prepare(sql).bind(...(few ? nos : [JSON.stringify(nos)])).all();
   for (const r of results) if (!mine.has(r.col + '|' + r.id)) return r.n;
   return null;
@@ -590,6 +606,7 @@ async function write(u, env, request) {
   // b1.4: one challan, one GST invoice number. A second number for the same challan (two people pressing at once) replaced the first,
   // so an invoice already printed carried a number that belonged to nothing.
   if (!bulk) for (const o of ops) { const w = o.col === 'inv' && !o.del && !o.same ? O('inv|' + o.id) : null; if (w && w.no && String(w.no) !== String(o.data.no)) return fail(400, 'invalid_argument', 'This challan already has invoice number ' + w.no + '. Open the invoice again.'); }
+  if (!bulk) for (const o of ops) { const w = o.col === 'txns' && !o.del && !o.same ? O('inv|' + o.id) : null; if (w && w.no && (String(w.date || '') !== String(o.data.date || '') || String(w.txn || '') !== String(o.data.no || ''))) return fail(400, 'invalid_argument', 'This invoice is already issued: its date and number cannot be changed.'); }
   const no = rightsClash(u, ops, old, ops); if (no) return fail(403, 'permission_denied', no);
   if (u.level === 'admin' && u.super && ops.some(o => o.col === 'ops' && (O('ops|' + o.id) || {}).role === 'super')) { // keep at least one active Super Admin
     const ids = new Set(ops.filter(o => o.col === 'ops').map(o => o.id));
@@ -652,6 +669,7 @@ async function write(u, env, request) {
       if (!bad && !was) bad = !(O('store|' + d.item) || ops.some(x => x.col === 'store' && !x.del && x.id === d.item)) ? 'Choose the store item' : !dateOk(d.date) ? 'Enter the date' : null; // b1.9
       if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'store' && !bulk) { const bad = storeBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
+    if (!bulk && (col === 'po' || col === 'so')) { const bad = orderFieldsBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'returns') { const bad = returnBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
     if (!bulk && ['txnprice', 'costs', 'txns', 'po', 'so'].includes(col)) { const bad = priceBad(col, d, was); if (bad) return fail(400, 'invalid_argument', bad); } // b1.8
     // c1.6 / c1.0: these amounts are not sent to a user without "see prices", so that user's save must not wipe them.
@@ -674,7 +692,7 @@ async function write(u, env, request) {
         if (adm && p.length < 6) return fail(400, 'invalid_argument', 'Admin PIN must be 6 to 8 digits');
         if (!d.salt) d.salt = 's' + hex(crypto.getRandomValues(new Uint8Array(8)));
         d.pin = await sha(d.salt + ':' + p);
-      } else if (d.pin && adm && !String(d.pin).startsWith('p2$')) return fail(400, 'invalid_argument', 'Admin PIN must be 6 to 8 digits. Reload the app and set the PIN again.');
+      } else if (d.pin && !/^p[23]\$/.test(String(d.pin))) return fail(400, 'invalid_argument', adm ? 'Admin PIN must be 6 to 8 digits. Reload the app and set the PIN again.' : 'PIN must be 4 to 8 digits');
       if (d.pin) { if (!String(d.pin).startsWith('p3$')) { d.pin = await pbk(String(d.pin), String(d.salt || '')); } delete d.ptag; }
       else { const w = was || {}; if (w.pin) { d.pin = w.pin; d.salt = w.salt; if (w.ptag) d.ptag = w.ptag; } }
       if (was && was.lastIn && !d.lastIn) d.lastIn = was.lastIn;
@@ -726,7 +744,7 @@ async function write(u, env, request) {
     a AS (SELECT k.b AS b, (SELECT COALESCE(SUM(v),0) FROM m WHERE m.pid=k.pid AND m.size=k.size AND m.loc=k.loc) AS n FROM k)
     SELECT CASE WHEN EXISTS (SELECT 1 FROM a WHERE n < 0 AND n < b) THEN ${GUARD} END`).bind(JSON.stringify(ops.guard)));
   if (!bulk && ops.sguard && ops.sguard.length) post.push(env.DB.prepare(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col='storemv' AND deleted=0 AND json_extract(data,'$.item') IN (SELECT value FROM json_each(?)) GROUP BY json_extract(data,'$.item') HAVING SUM(CASE WHEN json_extract(data,'$.type')='use' THEN -1 ELSE 1 END * CAST(json_extract(data,'$.qty') AS INTEGER)) < 0) THEN ${GUARD} END`).bind(JSON.stringify(ops.sguard)));
-  if (!bulk && ops.newNos && ops.newNos.length) post.push(env.DB.prepare(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col IN ('txns','po','so') AND deleted=0 AND trim(json_extract(data,'$.no')) IN (SELECT value FROM json_each(?)) GROUP BY trim(json_extract(data,'$.no')) HAVING count(*) > 1) THEN ${GUARD} END`).bind(JSON.stringify(ops.newNos)));
+  if (!bulk && ops.newNos && ops.newNos.length) post.push(env.DB.prepare(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col IN ('txns','po','so') AND deleted=0 AND lower(trim(json_extract(data,'$.no'))) IN (SELECT value FROM json_each(?)) GROUP BY lower(trim(json_extract(data,'$.no'))) HAVING count(*) > 1) THEN ${GUARD} END`).bind(JSON.stringify(ops.newNos)));
   if (!bulk && ops.newCodes && ops.newCodes.length) post.push(env.DB.prepare(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col='products' AND deleted=0 AND lower(trim(json_extract(data,'$.code'))) IN (SELECT value FROM json_each(?)) GROUP BY lower(trim(json_extract(data,'$.code'))) HAVING count(*) > 1) THEN ${GUARD} END`).bind(JSON.stringify(ops.newCodes)));
   for (const o of ops) {
     const col = o.col, id = o.id;
@@ -752,6 +770,7 @@ async function write(u, env, request) {
     if (nd) return fail(400, 'invalid_argument', 'duplicate_no: number ' + nd + ' is already used. Change the number and save again.');
     const sc = await stockClash(env, ops); if (sc) return fail(400, 'invalid_argument', 'no_stock: ' + sc);
     const st = await storeClash(env, ops, old); if (st) return fail(400, 'invalid_argument', st);
+    if (!(ops.guard && ops.guard.length) && !(ops.sguard && ops.sguard.length) && !(ops.newNos && ops.newNos.length) && !(ops.newCodes && ops.newCodes.length)) return fail(500, 'data_corrupt', 'Could not save: stored data is damaged. Tell the admin.');
     return json({ error: { code: 'aborted', message: 'Someone else saved at the same moment. Close it, open it again and redo your change.' } }, 409);
   }
   // the records as saved (the server may have filled in who / status / rates), so the device shows the same
@@ -771,7 +790,7 @@ async function ai(u, env, request, context) {
   const lim = +env.AI_PER_HOUR || 60, hr = Math.floor(Date.now() / 3600000);
   const c = await env.DB.prepare("INSERT INTO counters (k, v) VALUES (?, 1) ON CONFLICT(k) DO UPDATE SET v = v + 1 RETURNING v").bind('ai:' + hr + ':' + u.op).first();
   if (c.v > lim) return fail(429, 'rate_limited', 'AI limit reached for this hour (' + lim + '). Try again later.');
-  if (c.v === 1) context.waitUntil(env.DB.prepare("DELETE FROM counters WHERE k LIKE 'ai:%' AND k < ?").bind('ai:' + (hr - 48) + ':').run().catch(() => {}));
+  if (c.v === 1) context.waitUntil(env.DB.prepare("DELETE FROM counters WHERE k LIKE 'ai:%' AND CAST(substr(k, 4) AS INTEGER) < ?").bind(hr - 48).run().catch(() => {}));
   const content = [];
   for (const im of images) {
     const t = String(im.type || '');
@@ -781,23 +800,26 @@ async function ai(u, env, request, context) {
   content.push({ type: 'text', text: prompt });
   const base = env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com';
   const params = { model: env.AI_MODEL || 'claude-opus-5-5', max_tokens: 16000, thinking: { type: 'adaptive' }, stream: true, messages: [{ role: 'user', content }] };
+  let up; try { up = await fetch(base + '/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(params) }); } catch (e) { return fail(502, 'unavailable', 'AI is not reachable right now'); }
+  if (!up.ok) { const st = up.status; return fail(st === 429 ? 429 : (st === 401 || st === 403) ? 403 : 502, st === 429 ? 'rate_limited' : (st === 401 || st === 403) ? 'not_granted' : 'unavailable', 'AI is not available right now'); }
   const { readable, writable } = new TransformStream(), w = writable.getWriter(), enc = new TextEncoder();
   const run = (async () => {
     try {
-      const r = await fetch(base + '/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(params) });
-      if (!r.ok) throw { status: r.status };
+      const r = up;
       // Server-sent events: pass on only the answer text.
       const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
       for (;;) {
-        const { done, value } = await rd.read(); if (done) break;
-        buf += dec.decode(value, { stream: true });
+        const { done, value } = await rd.read();
+        buf += done ? '\n\n' : dec.decode(value, { stream: true });
+        buf = buf.replace(/\r\n?/g, '\n');
         let i; while ((i = buf.indexOf('\n\n')) >= 0) {
           const ev = buf.slice(0, i); buf = buf.slice(i + 2);
-          const line = ev.split('\n').find(l => l.startsWith('data:')); if (!line) continue;
-          let d; try { d = JSON.parse(line.slice(5)); } catch (e) { continue; }
+          const data = ev.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).replace(/^ /, '')).join('\n'); if (!data) continue;
+          let d; try { d = JSON.parse(data); } catch (e) { continue; }
           if (d.type === 'content_block_delta' && d.delta && d.delta.type === 'text_delta') await w.write(enc.encode(d.delta.text));
           else if (d.type === 'error') throw { status: d.error && d.error.type === 'overloaded_error' ? 529 : 500 };
         }
+        if (done) break;
       }
     } catch (e) {
       const code = e && e.status === 429 ? 'rate_limited' : e && (e.status === 401 || e.status === 403) ? 'not_granted' : 'unavailable';
@@ -817,14 +839,20 @@ export async function onRequest(context) {
     if (!env.DB) return fail(500, 'unavailable', 'D1 database is not connected (binding DB)');
     // Wrong method: say which one is right.
     if (POST_ONLY.has(parts[0]) && request.method !== 'POST') return fail(405, 'method_not_allowed', 'Use POST', { allow: 'POST' });
-    if (GET_ONLY.has(parts[0]) && request.method !== 'GET') return fail(405, 'method_not_allowed', 'Use GET', { allow: 'GET' });
+    const rm = request.method === 'HEAD' ? 'GET' : request.method;
+    if (GET_ONLY.has(parts[0]) && rm !== 'GET') return fail(405, 'method_not_allowed', 'Use GET', { allow: 'GET' });
     // Same-site only: blocks other websites from posting with someone's sign-in.
-    if (request.method !== 'GET') {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
       const o = request.headers.get('origin');
       if (o && o !== url.origin) return fail(403, 'permission_denied', 'Wrong origin');
-      if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') return fail(415, 'invalid_argument', 'Send JSON (content-type: application/json)');
+      if (!o) { // no Origin header: the browser's Fetch-Metadata or Referer must say same-site
+        const sfs = request.headers.get('sec-fetch-site'), ref = request.headers.get('referer');
+        let refOk = false; try { refOk = !!ref && new URL(ref).origin === url.origin; } catch (e) {}
+        if (sfs ? !['same-origin', 'none'].includes(sfs) : !refOk) return fail(403, 'permission_denied', 'Wrong origin');
+      }
+      if ((request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() !== 'application/json') return fail(415, 'invalid_argument', 'Send JSON (content-type: application/json)');
     }
-    const a = parts[0], m = request.method;
+    const a = parts[0], m = rm;
     if (m === 'POST' && a === 'login') return await login(env, request, url);
     if (m === 'POST' && a === 'logout') return await logout(env, request, url);
     if (m === 'GET' && a === 'brand') { // logo and name for the sign-in page (nothing private)
@@ -841,7 +869,7 @@ export async function onRequest(context) {
     const u = await whoIs(request, env);
     if (!u) return fail(401, 'unauthenticated', 'Sign in with your name and PIN');
     const res = await route(u, url, parts);
-    if (u.renew) res.headers.append('set-cookie', await cookieFor(env, u, url, u.renew)); // still in use: the sign-in moves on
+    if (u.renew && res.status < 400) res.headers.append('set-cookie', await cookieFor(env, u, url, u.renew)); // still in use: the sign-in moves on
     return res;
   } catch (e) {
     console.error('api error', request.method, new URL(request.url).pathname, e && (e.stack || e.message || e));
@@ -854,8 +882,9 @@ export async function onRequest(context) {
     if (m === 'GET' && a === 'doc' && b && c) return await getDoc(u, env, b, c);
     if (m === 'GET' && a === 'logs') { // P51: the whole activity log, only for those who may read it, only when asked
       if (!canRead(u, 'log')) return fail(403, 'permission_denied');
-      const { results } = await env.DB.prepare("SELECT id, data, at FROM docs WHERE col='log' AND deleted=0").all();
-      return json({ docs: results.map(r => [r.id, r.data, r.at || 0]) });
+      const lim = Math.min(1000, Math.max(1, parseInt(url.searchParams.get('limit') || '500', 10) || 500)), bef = Math.max(0, parseInt(url.searchParams.get('before') || '0', 10) || 0);
+      const { results } = await env.DB.prepare("SELECT id, data, at FROM docs WHERE col='log' AND deleted=0 AND (? = 0 OR COALESCE(at,0) < ?) ORDER BY COALESCE(at,0) DESC LIMIT ?").bind(bef, bef, lim + 1).all();
+      return json({ docs: results.slice(0, lim).map(r => [r.id, r.data, r.at || 0]), more: results.length > lim });
     }
     if (m === 'GET' && a === 'att') return await attPage(u, env, url);
     if (m === 'POST' && a === 'write') return await write(u, env, request);

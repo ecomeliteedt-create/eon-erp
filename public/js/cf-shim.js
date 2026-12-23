@@ -213,8 +213,13 @@
   /* P51: the activity log is not in the first load; Activity log and backups fetch it once here. */
   let logsP = null;
   window.cfLoadLogs = () => logsP || (logsP = (async () => {
-    const j = await (await api('logs')).json();
-    for (const [id, data, at] of j.docs || []) if (!(at && (S.at['log|' + id] || 0) > at)) setDoc('log', id, data, at);
+    let before = 0;
+    for (let page = 0; page < 500; page++) { // the log comes in pages of 500, newest first
+      const j = await (await api('logs?limit=500' + (before ? '&before=' + before : ''))).json();
+      for (const [id, data, at] of j.docs || []) if (!(at && (S.at['log|' + id] || 0) > at)) setDoc('log', id, data, at);
+      if (!j.more || !(j.docs || []).length) break;
+      before = Math.min(...j.docs.map(d => d[2] || 0));
+    }
     emit('log'); cacheSave(); return true;
   })().catch(e => { logsP = null; throw e; }));
   function loop() {

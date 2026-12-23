@@ -1,7 +1,7 @@
 /* Core: helpers, data, stock maths, storage, roles, routing, shared table. Loaded first. */
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const r2 = n => Math.round((+n || 0) * 100) / 100;
+const r2 = n => { const v = +n || 0; return Math.sign(v) * Math.round(Math.abs(v) * 100 + 1e-7) / 100; }; // 1.005 gives 1.01 (not 1)
 // Number and date formats are made once and reused (making one per number was the slowest part of big tables).
 const NF0 = new Intl.NumberFormat('en-IN'), NF2 = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const inr = n => (r2(n) < 0 ? '-₹' : '₹') + NF2.format(Math.abs(r2(n))); /* N32: -₹1.00 */
@@ -26,7 +26,7 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
 const FD = new Map(); const fD = s => { if (!s) return ''; let v = FD.get(s); if (v === undefined) { const d = pd(s); v = isNaN(d) ? 'Invalid Date' : pad(d.getDate()) + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); if (FD.size > 5000) FD.clear(); FD.set(s, v); } return v; };
 const fT = t => { if (!t) return ''; const d = new Date(t); return isNaN(d) ? 'Invalid Date' : TF.format(d); };
 const fDT = t => t ? fD(ymd(new Date(t))) + ' ' + fT(t) : '';
-const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const uid = p => p + Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(36).padStart(2, '0')).join('').slice(0, 12); // crypto random, not a short Math.random
 const ORDER = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', '3XL', '4XL', '5XL', '6XL'];
 const sizeKey = s => ORDER.indexOf(s) >= 0 ? pad(ORDER.indexOf(s)) : 'z' + s;
 const sizeSort = (a, b) => { const x = ORDER.indexOf(a), y = ORDER.indexOf(b); if (x >= 0 && y >= 0) return x - y; if (x >= 0) return -1; if (y >= 0) return 1; return (parseFloat(a) - parseFloat(b)) || String(a).localeCompare(b); };
