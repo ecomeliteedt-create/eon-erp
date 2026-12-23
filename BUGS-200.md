@@ -244,3 +244,10 @@ Test users (QA Test Admin / QA Test Staff) were removed from live. Only two empt
 - Rent and electricity: the day's cost ÷ pieces with an ID lying that day (real days of the month). Salary and other: by pieces handled (in, out, return) or by pieces in stock per day.
 - "Costs counted" chips are per device. Server code did not change.
 - Not built: cost per facility (one godown cost for all facilities), named heads for other expenses (one amount + a note), size weights.
+
+## v1215b: last items (23 Dec 2026)
+- Sync: a deletion from the server is always applied, even when this device's copy is newer (`cf-shim.js`).
+- Product merge: refuses a merge over 500 records before saving anything, so it is never saved in parts (`views.js`).
+- Invoice numbers: still taken when the invoice is first printed and then kept (`inv` record). A number is reused if the save fails on this device. A failed print on one device can still leave a gap across devices; not changed.
+- Merge: the cost of the merged products moves to the kept product where the kept product has no price (already in place).
+- AI key: still to be added by the owner as a Cloudflare secret.

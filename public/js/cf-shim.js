@@ -178,7 +178,7 @@
           if ((S.level && j.level && j.level !== S.level) || (S.lv && j.lv && j.lv !== S.lv)) { await cacheDrop(); location.reload(); return; } // role changed: load again with the new rights
           S.level = j.level || S.level; S.lv = j.lv || S.lv;
           for (const [col, id, data, at] of j.docs) {
-            if (at && (S.at[col + '|' + id] || 0) > at) continue; // this device already has a newer copy (its own save)
+            if (data != null && at && (S.at[col + '|' + id] || 0) > at) continue; // this device already has a newer copy (its own save); a deletion always goes through
             setDoc(col, id, data, at);
             changed.add(col);
           }

@@ -1117,7 +1117,7 @@ async function mergeProds(keepId, dropIds) {
   if (seeMoney) ops.push(['costs', keepId, { ...(D.costs[keepId] ? strip(D.costs[keepId]) : {}), buy }]);
   drops.forEach(P => { ops.push(['products', P.id, null]); if (seeMoney && D.costs[P.id]) ops.push(['costs', P.id, null]); });
   ops.push(['products', keepId, np]);
-  if (ops.length > 200) toast(`Large merge (${ops.length} records): saving in parts…`);
+  if (ops.length > 500) throw new Error(`The merge is too big for one save (${ops.length} records). Nothing was changed; merge in smaller steps.`); // one save: all or nothing
   window.cfBulk = admin; // admin: old negative stock on a duplicate does not block the merge
   try { await putMany(ops); } finally { window.cfBulk = false; }
   return moved;
