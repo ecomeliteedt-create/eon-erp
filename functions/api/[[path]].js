@@ -1080,12 +1080,12 @@ async function chat(u, env, request, url, parts) {
     if (b === 'poll') return await chatPoll(u, env, url);
     if (b === 'msgs') return await chatMsgs(u, env, url);
     if (b === 'img' && parts[2]) return await chatImg(u, env, parts[2]);
-    if (CHAT_GET[b]) return await CHAT_GET[b](u, env, url, parts);
+    if (Object.prototype.hasOwnProperty.call(CHAT_GET, b)) return await CHAT_GET[b](u, env, url, parts);
     if (b === 'people') { const p = await chatPeople(env); return json({ people: Object.keys(p).filter(id => id !== u.op).map(id => ({ id, name: p[id] })) }); }
     return fail(404, 'not_found', 'Unknown');
   }
   if (request.method !== 'POST') return fail(405, 'method_not_allowed', 'Use POST', { allow: 'POST' });
-  const F = CHAT_POST[b];
+  const F = Object.prototype.hasOwnProperty.call(CHAT_POST, b) ? CHAT_POST[b] : null; // only the routes in the table ('constructor', 'toString' are not routes)
   if (!F) return fail(404, 'not_found', 'Unknown');
   let j; try { j = await request.json(); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
   if (!j || typeof j !== 'object' || Array.isArray(j)) return fail(400, 'invalid_argument', 'Bad request');
