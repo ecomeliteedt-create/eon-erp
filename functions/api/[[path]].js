@@ -14,9 +14,9 @@
      POST /api/ai                   {prompt, images:[{type,data}], tier}  ask Claude, streams text back
 */
 
-const ADMIN_ONLY = new Set(['costs', 'txnprice', 'po', 'pay', 'log', 'seen']); // read: admin (and roles that may)
+const ADMIN_ONLY = new Set(['costs', 'txnprice', 'po', 'pay', 'log', 'seen', 'edp']); // read: admin (and roles that may)
 // Staff may write only these collections, each checked again record by record in rightsClash.
-const STAFF_COLS = new Set(['txns', 'products', 'costs', 'txnprice', 'so', 'po', 'pay', 'tags', 'store', 'storemv', 'att', 'log', 'inv', 'returns']);
+const STAFF_COLS = new Set(['txns', 'products', 'costs', 'txnprice', 'so', 'po', 'pay', 'tags', 'store', 'storemv', 'att', 'log', 'inv', 'returns', 'edp']);
 const DMG = 'Damaged', TXN_TYPES = new Set(['in', 'out', 'sret', 'pret', 'tr', 'dmg', 'adj', 'conv']), TXN_ST = new Set(['ok', 'pending', 'cancelled']);
 const PBK = 10000; // PBKDF2 rounds on top of the PIN hash
 const COL_RE = /^[a-z]{1,20}$/, ID_RE = /^[\w.@+\-~]{1,200}$/;
@@ -108,7 +108,7 @@ function rightsOf(o, rd) {
 }
 const has = (u, k, a) => u.level === 'admin' || !!(u.R && (u.R[k] || '').includes(a));
 // The level string changes when what the user may read changes; the app reloads on a change.
-const lvOf = u => u.level + (u.level === 'admin' ? (u.super ? '+s' : '') : (u.X.money ? '+m' : '') + (has(u, 'po', 'v') ? '+po' : '') + (has(u, 'finance', 'v') ? '+f' : '') + (u.facs ? '+L' + opNum(u.facs.slice().sort().join('|')) : '')); // +L: the facility list (a change must reload the device copy, which holds only those facilities' challans)
+const lvOf = u => u.level + (u.level === 'admin' ? (u.super ? '+s' : '') : (u.X.money ? '+m' : '') + (has(u, 'po', 'v') ? '+po' : '') + (has(u, 'finance', 'v') ? '+f' : '') + (has(u, 'edp', 'v') ? '+e' : '') + (u.facs ? '+L' + opNum(u.facs.slice().sort().join('|')) : '')); // +L: the facility list (a change must reload the device copy, which holds only those facilities' challans)
 
 /* ---------- sessions: signed cookie {o: user id, p: part of PIN hash, j: session id, i: signed in at, l: last seen, k: keep signed in} ---------- */
 async function readSess(request, env) { // the cookie, if its signature is right
@@ -202,7 +202,7 @@ async function logout(env, request, url) {
 
 /* ---------- what each role may do ---------- */
 const canRead = (u, col) => u.level === 'admin' || !ADMIN_ONLY.has(col)
-  || ((col === 'costs' || col === 'txnprice') && !!u.X.money) || (col === 'po' && has(u, 'po', 'v')) || (col === 'pay' && has(u, 'finance', 'v'));
+  || ((col === 'costs' || col === 'txnprice') && !!u.X.money) || (col === 'po' && has(u, 'po', 'v')) || (col === 'pay' && has(u, 'finance', 'v')) || (col === 'edp' && has(u, 'edp', 'v'));
 // First check, by collection; write() then checks each record against the screen rights.
 const RIGHT_COLS = new Set(['txns', 'products', 'costs', 'txnprice', 'so', 'po', 'pay', 'tags']);
 const canWrite = (u, col) => u.level === 'admin' || (u.level === 'staff' && STAFF_COLS.has(col));
@@ -296,6 +296,7 @@ async function sync(u, env, url) {
 async function getDoc(u, env, col, id) {
   if (!COL_RE.test(col) || !ID_RE.test(id)) return fail(400, 'invalid_argument', 'Bad record name');
   if (!canRead(u, col)) return fail(403, 'permission_denied');
+  if (col === 'att' && EDP_ATT.test(id) && !has(u, 'edp', 'v')) return fail(403, 'permission_denied'); // a photo of an EDP report: only with the EDP right
   if (col === 'att' && !seesMoney(u)) { // c1.7: a vendor bill photo shows buy prices: without "see prices" only the user's own entry's photo opens
     const t = await env.DB.prepare("SELECT json_extract(data,'$.type') AS type, json_extract(data,'$.by') AS by FROM docs WHERE col='txns' AND id=? AND deleted=0").bind(id).first();
     if (t && (t.type === 'in' || t.type === 'pret') && t.by !== u.id) return fail(403, 'permission_denied');
@@ -377,6 +378,16 @@ function rightsClash(u, ops, old, allOps) {
     }
     if (col === 'storemv') { if (o.del || was) return 'Only an admin can change or delete a store entry'; continue; }
     if (col === 'returns') { if (o.del) return 'Only an admin can delete a return entry'; continue; } // staff add and correct, admin deletes
+    if (col === 'edp') { // EDP reports: add a new day, edit a saved one; only an admin deletes
+      if (o.del) return 'Only an admin can delete an EDP report';
+      if (!has(u, 'edp', was ? 'e' : 'a')) return 'Not allowed: EDP (' + (was ? 'edit' : 'add') + ')';
+      continue;
+    }
+    if (col === 'att' && EDP_ATT.test(o.id)) { // a photo of an EDP report: with the edit right, or with add on a new report or the user's own
+      const rid = edpOfAtt(o.id), rw = O('edp|' + rid), inOps = allOps.some(x => x.col === 'edp' && String(x.id) === rid && !x.del);
+      if (!(has(u, 'edp', 'e') || (has(u, 'edp', 'a') && ((!rw && inOps) || (rw && (!rw.by || rw.by === u.id)))))) return 'Not allowed: EDP photo';
+      continue;
+    }
     if (col === 'att') { // a bill photo belongs to a challan the user may add or edit
       const t = (allOps.find(x => x.col === 'txns' && String(x.id) === String(o.id) && !x.del) || {}).data || O('txns|' + o.id);
       if (!t || !(has(u, t.type, 'e') || (has(u, t.type, 'a') && (!t.by || t.by === u.id)) || (o.del && has(u, t.type, 'd')))) return 'Not allowed: bill photo';
@@ -592,6 +603,52 @@ async function stockClash(env, ops) {
   return null;
 }
 
+/* ---------- EDP reports: two daily forms (col 'edp'), one record per form and date ----------
+   id = kind-date: mc-YYYY-MM-DD (Morning Check) or dr-YYYY-MM-DD (Daily Report). Photos are 'att' records edp-<id>-<1..6>. */
+const EDP_ATT = /^edp-((?:mc|dr)-\d{4}-\d{2}-\d{2})-([1-6])$/, EDP_ROWS = 100, EDP_PHOTOS = 6;
+const edpOfAtt = id => (String(id).match(EDP_ATT) || [])[1] || '';
+const EDP_IMG = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+function edpBad(d, id) {
+  const txt = (v, n) => v == null || (typeof v === 'string' && v.length <= n);
+  const nn = v => v == null || v === '' || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1e9); // a number box may be empty
+  const list = (v, n) => v == null || (Array.isArray(v) && v.length <= n);
+  if (d.kind !== 'mc' && d.kind !== 'dr') return 'Unknown EDP report type';
+  if (!dateOk(d.date)) return 'Enter the report date';
+  if (id !== d.kind + '-' + d.date) return 'The report name does not match its type and date';
+  if (!txt(d.notes, 1000)) return 'Notes are too long (1,000 letters at most)';
+  if (!list(d.ticks, 60) || (d.ticks || []).some(k => typeof k !== 'string' || !/^[a-z0-9_]{1,24}$/.test(k)) || new Set(d.ticks || []).size !== (d.ticks || []).length) return 'Bad tick list';
+  if (!list(d.photos, EDP_PHOTOS) || (d.photos || []).some(n => !Number.isInteger(n) || n < 1 || n > EDP_PHOTOS) || new Set(d.photos || []).size !== (d.photos || []).length) return 'A report can have ' + EDP_PHOTOS + ' photos at most';
+  if (d.kind === 'mc') {
+    if (d.rows != null || d.purchase != null || d.times != null) return 'Bad morning check';
+    const q = d.qty;
+    if (q != null && (typeof q !== 'object' || Array.isArray(q) || Object.keys(q).length > 60 || Object.keys(q).some(k => !/^[a-z0-9_]{1,24}$/.test(k) || !nn(q[k]) || q[k] === ''))) return 'Stock numbers must be 0 or more';
+    if (!list(d.extra, 20)) return 'Too many extra sizes (20 at most)';
+    for (const x of d.extra || []) {
+      if (!x || typeof x !== 'object' || Array.isArray(x)) return 'Bad extra size';
+      if (x.item !== 'butter' && x.item !== 'white') return 'Bad extra size';
+      if (typeof x.size !== 'string' || !x.size.trim() || x.size.length > 20) return 'Enter the size (20 letters at most)';
+      if (!nn(x.qty)) return 'Stock numbers must be 0 or more';
+    }
+  } else {
+    if (d.qty != null || d.extra != null) return 'Bad daily report';
+    if (!list(d.rows, EDP_ROWS)) return 'Too many delivery challan rows (' + EDP_ROWS + ' at most)';
+    for (const r of d.rows || []) {
+      if (!r || typeof r !== 'object' || Array.isArray(r)) return 'Bad delivery challan row';
+      if (!txt(r.ch, 40) || !txt(r.job, 40) || !txt(r.party, 80)) return 'Text in a delivery challan row is too long';
+      if (!['fab', 'fus', 'prn', 'fresh', 'total'].every(k => nn(r[k]))) return 'Metres must be numbers, 0 or more';
+    }
+    if (!list(d.purchase, EDP_ROWS)) return 'Too many purchase rows (' + EDP_ROWS + ' at most)';
+    for (const r of d.purchase || []) {
+      if (!r || typeof r !== 'object' || Array.isArray(r)) return 'Bad purchase row';
+      if (!txt(r.party, 80) || !txt(r.type, 60) || !txt(r.details, 200)) return 'Text in a purchase row is too long';
+      if (!nn(r.qty)) return 'Purchase quantity must be a number, 0 or more';
+    }
+    const t = d.times;
+    if (t != null && (typeof t !== 'object' || Array.isArray(t) || Object.keys(t).some(k => !['start', 'heat', 'end'].includes(k) || !(t[k] === '' || t[k] == null || (typeof t[k] === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t[k])))))) return 'Enter times as hours and minutes';
+  }
+  return null;
+}
+
 async function write(u, env, request) {
   let body; try { body = await request.json(); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
   const ops = Array.isArray(body && body.ops) ? body.ops : null;
@@ -603,6 +660,7 @@ async function write(u, env, request) {
     o.col = String(o.col || ''); o.id = String(o.id || '');
     if (!COL_RE.test(o.col) || !ID_RE.test(o.id)) return fail(400, 'invalid_argument', 'Bad name: ' + o.col + '/' + o.id);
     if (!canWrite(u, o.col)) return fail(403, 'permission_denied', 'Not allowed: ' + o.col);
+    if (EDP_ATT.test(o.id) && o.col !== 'att') return fail(400, 'invalid_argument', 'Bad name: ' + o.col + '/' + o.id); // these names are kept for EDP report photos
     if (!o.del && (!o.data || typeof o.data !== 'object' || Array.isArray(o.data))) return fail(400, 'invalid_argument', 'Data must be an object');
     if (!o.del && (o.col === 'txns' || o.col === 'po' || o.col === 'so') && o.data.lines != null && (!Array.isArray(o.data.lines) || o.data.lines.some(l => !l || typeof l !== 'object'))) return fail(400, 'invalid_argument', 'Add 1 to 3000 lines'); // text or empty lines gave a server error further down
     // every piece in a challan line has its own ID: the IDs listed must match the quantity (no line with fewer IDs than pieces)
@@ -610,6 +668,7 @@ async function write(u, env, request) {
   }
   // Everything the checks need, in one trip: the rows as they are now, the challans behind bill photos, prices, settings.
   const keys = new Set(ops.map(o => o.col + '|' + o.id));
+  ops.forEach(o => { if (o.col === 'att' && EDP_ATT.test(o.id)) keys.add('edp|' + edpOfAtt(o.id)); });
   ops.forEach(o => { if (o.col === 'att') keys.add('txns|' + o.id); if (o.col === 'txns') { keys.add('txnprice|' + o.id); keys.add('inv|' + o.id); /* the issued-invoice check below never saw the invoice: it was not read */ } if (o.col === 'txnprice') keys.add('txns|' + o.id); });
   if (ops.some(o => o.col === 'txns' || o.col === 'txnprice')) keys.add('settings|main');
   ops.forEach(o => { if (o.col === 'storemv' && !o.del && typeof o.data.item === 'string' && ID_RE.test(o.data.item)) keys.add('store|' + o.data.item); }); // b1.9: the item of a store entry
@@ -671,7 +730,7 @@ async function write(u, env, request) {
     const col = o.col, d = o.data, was = O(col + '|' + o.id);
     if (col === 'settings' && o.id === 'brand' && typeof d.logo === 'string' && d.logo.startsWith('/api/logo')) d.logo = (was && was.logo) || ''; // P15: the app holds a link, not the picture
     // Who made it comes from the sign-in, not from the device.
-    if (['txns', 'po', 'so', 'pay', 'log', 'storemv', 'inv', 'returns'].includes(col) && !(bulk && d.by)) {
+    if (['txns', 'po', 'so', 'pay', 'log', 'storemv', 'inv', 'returns', 'edp'].includes(col) && !(bulk && d.by)) {
       if (was) { d.by = was.by || d.by || u.id; d.op = was.op ?? d.op ?? null; if (col !== 'log') d.editedBy = u.id; }
       else { d.by = u.id; d.op = u.op === 'dev' ? null : u.op; }
     }
@@ -709,6 +768,12 @@ async function write(u, env, request) {
     if (col === 'store' && !bulk) { const bad = storeBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
     if (!bulk && (col === 'po' || col === 'so')) { const bad = orderFieldsBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'returns') { const bad = returnBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
+    if (col === 'edp' && !bulk) { const bad = edpBad(d, o.id) || (u.level !== 'admin' && (!was || was.date !== d.date) && d.date > new Date(now + 19800000 + 86400000).toISOString().slice(0, 10) ? 'The date is in the future' : null); if (bad) return fail(400, 'invalid_argument', bad); }
+    if (col === 'att' && EDP_ATT.test(o.id) && !bulk) { // a photo of an EDP report: a small picture, and its report is saved (or is in this save) and lists it
+      const rid = edpOfAtt(o.id), slot = +o.id.slice(-1), rep = (ops.find(x => x.col === 'edp' && x.id === rid && !x.del) || {}).data || O('edp|' + rid);
+      if (typeof d.img !== 'string' || d.img.length > 700000 || !EDP_IMG.test(d.img) || Object.keys(d).some(k => k !== 'img' && k !== 'at')) return fail(400, 'invalid_argument', 'The photo was not accepted. Use a smaller photo.');
+      if (!rep || !Array.isArray(rep.photos) || !rep.photos.includes(slot)) return fail(400, 'invalid_argument', 'Save the report together with its photo');
+    }
     if (!bulk && ['txnprice', 'costs', 'txns', 'po', 'so'].includes(col)) { const bad = priceBad(col, d, was); if (bad) return fail(400, 'invalid_argument', bad); } // b1.8
     // c1.6 / c1.0: these amounts are not sent to a user without "see prices", so that user's save must not wipe them.
     if (!money && was) {
@@ -788,9 +853,12 @@ async function write(u, env, request) {
     const col = o.col, id = o.id;
     if (o.del) {
       stmts.push(env.DB.prepare("UPDATE docs SET data=NULL, deleted=1, by=?, at=?, seq=(SELECT COALESCE(MAX(seq),0)+1 FROM docs) WHERE col=? AND id=? AND deleted=0").bind(u.id, now, col, id));
+      if (col === 'edp') for (let n = 1; n <= EDP_PHOTOS; n++) { const pid = 'edp-' + id + '-' + n; if (!ops.some(x => x.col === 'att' && x.id === pid)) stmts.push(env.DB.prepare("UPDATE docs SET data=NULL, deleted=1, by=?, at=?, seq=(SELECT COALESCE(MAX(seq),0)+1 FROM docs) WHERE col='att' AND id=? AND deleted=0").bind(u.id, now, pid)); } // a deleted report takes its photos with it
       if (col === 'txns') ['txnprice', 'att'].forEach(c => { if (!ops.some(x => x.col === c && x.id === id)) stmts.push(env.DB.prepare("UPDATE docs SET data=NULL, deleted=1, by=?, at=?, seq=(SELECT COALESCE(MAX(seq),0)+1 FROM docs) WHERE col=? AND id=? AND deleted=0").bind(u.id, now, c, id)); });
     } else {
       const s = JSON.stringify(o.data); if (s.length > MAX_DOC) return fail(413, 'too_large', 'Record too large (the photo or file is too big)');
+      if (col === 'edp' && !bulk) { const w = O('edp|' + id), keep = Array.isArray(o.data.photos) ? o.data.photos : []; // a photo taken off the report is deleted with this save
+        ((w && Array.isArray(w.photos) && w.photos) || []).filter(n => !keep.includes(n)).forEach(n => { const pid = 'edp-' + id + '-' + n; if (!ops.some(x => x.col === 'att' && x.id === pid)) stmts.push(env.DB.prepare("UPDATE docs SET data=NULL, deleted=1, by=?, at=?, seq=(SELECT COALESCE(MAX(seq),0)+1 FROM docs) WHERE col='att' AND id=? AND deleted=0").bind(u.id, now, pid)); }); }
       stmts.push(env.DB.prepare(`INSERT INTO docs (col, id, data, deleted, by, at, seq) VALUES (?, ?, ?, 0, ?, ?, (SELECT COALESCE(MAX(seq),0)+1 FROM docs))
         ON CONFLICT(col, id) DO UPDATE SET data=excluded.data, deleted=0, by=excluded.by, at=excluded.at, seq=excluded.seq`).bind(col, id, s, u.id, now));
     }
@@ -812,7 +880,7 @@ async function write(u, env, request) {
     return json({ error: { code: 'aborted', message: 'Someone else saved at the same moment. Close it, open it again and redo your change.' } }, 409);
   }
   // the records as saved (the server may have filled in who / status / rates), so the device shows the same
-  const saved = ops.filter(o => !o.del && ['txns', 'po', 'so', 'pay', 'log', 'storemv', 'inv', 'returns'].concat(money ? ['txnprice'] : []).includes(o.col)).map(o => [o.col, o.id, money ? o.data : JSON.parse(hideMoney(o.col, JSON.stringify(o.data), u))]); // b1.2: no rates back to a user without "see prices"
+  const saved = ops.filter(o => !o.del && ['txns', 'po', 'so', 'pay', 'log', 'storemv', 'inv', 'returns', 'edp'].concat(money ? ['txnprice'] : []).includes(o.col)).map(o => [o.col, o.id, money ? o.data : JSON.parse(hideMoney(o.col, JSON.stringify(o.data), u))]); // b1.2: no rates back to a user without "see prices"
   return json({ ok: true, seq: res[res.length - 1].results[0].m, at: now, saved });
 }
 

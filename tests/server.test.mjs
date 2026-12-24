@@ -233,4 +233,113 @@ await test('invoice: the date and number of a challan with an issued invoice can
   eq((await a.write([{ col: 'txns', id: 'o1', data: { ...d, date: '2026-12-01' } }])).status, 400, 'date');
   eq((await a.write([{ col: 'txns', id: 'o1', data: { ...d, note: 'ok to change' } }])).status, 200, 'note');
 });
+/* ---------- EDP reports (made-up data) ---------- */
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const mcDoc = (date = T, x = {}) => ({ kind: 'mc', date, ticks: ['c1', 'c2', 'c5', 'i_butter'], qty: { butter_60: 1, white_58: 5, grando_c: 30 }, extra: [{ item: 'white', size: '56', qty: 3 }], notes: 'Test note', photos: [], ...x });
+const drDoc = (date = T, x = {}) => ({ kind: 'dr', date, rows: [{ ch: 'DC-1', job: 'JC-7', party: 'Test Party', fab: 1.5, fus: 0.5, prn: 2, fresh: 40, total: 44 }], purchase: [{ party: 'Test Seller', type: 'Ink', details: 'Made-up item', qty: 2 }], ticks: ['k1', 'k7'], times: { start: '09:08', heat: '10:20', end: '21:00' }, notes: '', photos: [], ...x });
+async function withEdp() {
+  const a = await base();
+  a.seed('roles', 'edpfull', { name: 'EDP', rights: { edp: 'vae' } });
+  a.seed('roles', 'edpadd', { name: 'EDP add', rights: { edp: 'va' } });
+  a.seed('roles', 'edpview', { name: 'EDP view', rights: { edp: 'v' } });
+  a.seed('ops', 'e1', { name: 'Edp One', role: 'edpfull' });
+  a.seed('ops', 'e2', { name: 'Edp Two', role: 'edpadd' });
+  a.seed('ops', 'e3', { name: 'Edp Three', role: 'edpview' });
+  return a;
+}
+const edpW = (a, who, d, x = []) => a.write([{ col: 'edp', id: d.kind + '-' + d.date, data: d }, ...x], who);
+
+await test('edp: a user with the EDP right saves and reads both forms', async () => {
+  const a = await withEdp();
+  let r = await edpW(a, 'e1', mcDoc()); eq(r.status, 200, 'morning check saved');
+  eq(r.body.saved[0][2].by, 'op:e1', 'who saved comes from the sign-in');
+  r = await edpW(a, 'e1', drDoc()); eq(r.status, 200, 'daily report saved');
+  const s = await a.call('GET', 'sync?since=0', null, 'e1');
+  eq(s.body.docs.filter(d => d[0] === 'edp').map(d => d[1]).sort(), ['dr-' + T, 'mc-' + T], 'both come in sync');
+  const g = await a.call('GET', 'doc/edp/dr-' + T, null, 'e1');
+  eq(g.body.data.rows[0].party, 'Test Party'); eq(g.body.data.times.heat, '10:20');
+  r = await edpW(a, 'e1', mcDoc(T, { ticks: ['c1'] })); eq(r.status, 200, 'edit with the edit right');
+  eq(a.doc('edp', 'mc-' + T).ticks, ['c1']); eq(a.doc('edp', 'mc-' + T).editedBy, 'op:e1');
+  const m = await a.call('GET', 'me', null, 'e1'); ok(/\+e/.test(m.body.lv), 'the level text carries the EDP right');
+});
+
+await test('edp: a user without the right is refused and gets no EDP records', async () => {
+  const a = await withEdp();
+  eq((await edpW(a, 'admin', mcDoc())).status, 200);
+  eq((await edpW(a, 'admin', drDoc(T, { photos: [1] }), [{ col: 'att', id: 'edp-dr-' + T + '-1', data: { img: PNG, at: 1 } }])).status, 200, 'admin saves a report with a photo');
+  eq((await edpW(a, 'staff1', mcDoc('2026-01-05'))).status, 403, 'write refused');
+  eq((await edpW(a, 'staff1', mcDoc())).status, 403, 'edit refused');
+  eq((await a.write([{ col: 'edp', id: 'mc-' + T, del: true }], 'staff1')).status, 403, 'delete refused');
+  const s = await a.call('GET', 'sync?since=0', null, 'staff1');
+  eq(s.body.docs.filter(d => d[0] === 'edp' || /^edp-/.test(d[1])).length, 0, 'no EDP records in sync');
+  ok(s.body.docs.some(d => d[0] === 'products'), 'other records still come');
+  eq((await a.call('GET', 'doc/edp/mc-' + T, null, 'staff1')).status, 403, 'one record refused');
+  eq((await a.call('GET', 'doc/att/edp-dr-' + T + '-1', null, 'staff1')).status, 403, 'photo refused');
+  eq((await a.write([{ col: 'att', id: 'edp-dr-' + T + '-1', data: { img: PNG, at: 2 } }], 'staff1')).status, 403, 'photo write refused');
+  eq((await a.write([{ col: 'att', id: 'edp-dr-' + T + '-1', del: true }], 'staff1')).status, 403, 'photo delete refused');
+  ok(!/\+e/.test((await a.call('GET', 'me', null, 'staff1')).body.lv), 'no EDP in the level text');
+});
+
+await test('edp: view, add and edit levels; only an admin deletes', async () => {
+  const a = await withEdp();
+  eq((await edpW(a, 'e3', mcDoc())).status, 403, 'view only cannot save');
+  eq((await edpW(a, 'e2', mcDoc())).status, 200, 'add right saves a new day');
+  eq((await edpW(a, 'e2', mcDoc(T, { notes: 'changed' }))).status, 403, 'add right cannot change a saved day');
+  eq((await edpW(a, 'e2', mcDoc())).status, 200, 'the same save sent again is kept');
+  eq((await a.call('GET', 'doc/edp/mc-' + T, null, 'e3')).body.data.notes, 'Test note', 'view right reads');
+  eq((await edpW(a, 'e1', mcDoc(T, { notes: 'changed' }))).status, 200, 'edit right changes it');
+  eq((await a.write([{ col: 'edp', id: 'mc-' + T, del: true }], 'e1')).status, 403, 'staff cannot delete');
+  eq((await a.write([{ col: 'edp', id: 'mc-' + T, del: true }], 'admin')).status, 200, 'admin deletes');
+  eq(a.doc('edp', 'mc-' + T), null);
+});
+
+await test('edp: photos are kept with their report, six at most', async () => {
+  const a = await withEdp();
+  const pid = n => 'edp-mc-' + T + '-' + n, att = (n, img = PNG) => ({ col: 'att', id: pid(n), data: { img, at: 1 } });
+  eq((await a.write([att(1)], 'e1')).status, 400, 'a photo without its report');
+  eq((await edpW(a, 'e2', mcDoc(T, { photos: [1, 2] }), [att(1), att(2)])).status, 200, 'report and two photos in one save');
+  eq((await a.call('GET', 'doc/att/' + pid(1), null, 'e3')).body.data.img, PNG, 'photo opens with the view right');
+  eq((await a.call('GET', 'sync?since=0', null, 'e1')).body.docs.filter(d => d[0] === 'att').length, 0, 'photos are not in sync');
+  eq((await a.write([att(3)], 'e1')).status, 400, 'a photo the report does not list');
+  eq((await edpW(a, 'e1', mcDoc(T, { photos: [1, 2, 3, 4, 5, 6, 7] }))).status, 400, 'seven photos');
+  eq((await a.write([{ col: 'att', id: 'edp-mc-' + T + '-7', data: { img: PNG, at: 1 } }], 'e1')).status, 403, 'photo place 7 is not an EDP photo');
+  eq((await edpW(a, 'e1', mcDoc(T, { photos: [3] }), [att(3, 'data:image/svg+xml;base64,AAAA')])).status, 400, 'not a picture');
+  eq((await edpW(a, 'e1', mcDoc(T, { photos: [3] }), [att(3, 'data:image/png;base64,' + 'A'.repeat(700001))])).status, 400, 'too big');
+  eq((await edpW(a, 'e1', mcDoc(T, { photos: [2] }))).status, 200, 'photo 1 taken off');
+  eq(a.doc('att', pid(1)), null, 'its picture is deleted'); ok(a.doc('att', pid(2)), 'photo 2 stays');
+  eq((await a.write([{ col: 'txns', id: pid(4), data: txn('in', 'CH-77', [line('p1', 'M', 1)]) }])).status, 400, 'the photo names are kept for EDP');
+  eq((await a.write([{ col: 'edp', id: 'mc-' + T, del: true }], 'admin')).status, 200);
+  eq(a.doc('att', pid(2)), null, 'deleting the report deletes its photos');
+});
+
+await test('edp: bad data is refused', async () => {
+  const a = await withEdp();
+  const bad = async (d, why, id) => eq((await a.write([{ col: 'edp', id: id || d.kind + '-' + d.date, data: d }], 'e1')).status, 400, why);
+  await bad(mcDoc(T, { kind: 'zz' }), 'unknown kind', 'zz-' + T);
+  await bad(mcDoc('2026-02-31'), 'not a real date');
+  await bad(mcDoc('21-12-2026'), 'date format');
+  await bad(mcDoc(T), 'id does not match', 'dr-' + T);
+  await bad(mcDoc('2099-01-01'), 'future date');
+  await bad(mcDoc(T, { qty: { butter_60: -1 } }), 'negative stock');
+  await bad(mcDoc(T, { qty: { butter_60: '5' } }), 'number as text');
+  await bad(mcDoc(T, { qty: { butter_60: 1e12 } }), 'number too large');
+  await bad(mcDoc(T, { extra: [{ item: 'ink', size: '56', qty: 1 }] }), 'unknown extra item');
+  await bad(mcDoc(T, { extra: Array.from({ length: 21 }, () => ({ item: 'white', size: '56', qty: 1 })) }), 'too many extra sizes');
+  await bad(mcDoc(T, { ticks: ['c1', 'c1'] }), 'tick twice');
+  await bad(mcDoc(T, { ticks: ['<b>'] }), 'bad tick name');
+  await bad(mcDoc(T, { notes: 'x'.repeat(1001) }), 'long notes');
+  await bad(mcDoc(T, { rows: [] }), 'rows on a morning check');
+  await bad(drDoc(T, { rows: Array.from({ length: 101 }, () => ({ party: 'Test Party' })) }), 'too many rows');
+  await bad(drDoc(T, { rows: [{ party: 'x'.repeat(81) }] }), 'long party');
+  await bad(drDoc(T, { rows: [{ fab: -2 }] }), 'negative wastage');
+  await bad(drDoc(T, { rows: [{ fresh: NaN }, 'x'] }), 'row is not an object');
+  await bad(drDoc(T, { rows: 'x' }), 'rows not a list');
+  await bad(drDoc(T, { purchase: [{ qty: -1 }] }), 'negative purchase qty');
+  await bad(drDoc(T, { purchase: [{ details: 'x'.repeat(201) }] }), 'long details');
+  await bad(drDoc(T, { times: { start: '25:00' } }), 'bad time');
+  await bad(drDoc(T, { times: { lunch: '12:00' } }), 'unknown time');
+  await bad(drDoc(T, { qty: {} }), 'stock numbers on a daily report');
+  eq((await edpW(a, 'e1', drDoc(T, { rows: [{ ch: '', job: '', party: '', fab: null, fus: '', prn: 0 }], times: { start: '', heat: null } }))).status, 200, 'empty boxes are fine');
+  eq((await edpW(a, 'e1', drDoc(T, { rows: Array.from({ length: 100 }, (_, i) => ({ ch: 'DC-' + i, fresh: i })) }))).status, 200, '100 rows are fine');
+});
 done();
