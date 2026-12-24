@@ -50,6 +50,7 @@
 <a href="#reports" data-t="reports"><span data-i18n="t_reports">Reports</span></a>
 <a href="#store" data-t="store"><span data-i18n="t_store">Store</span></a>
 <a href="#returns" data-t="returns"><span data-i18n="t_returns">Returns</span></a><a href="/sjit/" class="sjitlink" title="SJIT: piece tracking for SJIT warehouses"><span>SJIT</span></a>
+<a href="#edp" data-t="edp"><span>EDP</span></a>
 <a href="#finance" data-t="finance"><span data-i18n="t_finance">Finance</span></a>
 <a href="#admin" data-t="admin" class="adm"><span data-i18n="t_admin">Admin Panel</span></a>
 <button class="setbtn" id="setBtn" aria-haspopup="true" aria-expanded="false" title="Settings">⚙ <span data-i18n="settings">Settings</span></button>
@@ -237,6 +238,14 @@
 </div>
 <div class="card pad" style="margin-top:12px"><h3>Recent store movements</h3><div class="scroll" tabindex="0"><table id="tStoreMv"><thead></thead><tbody></tbody></table></div></div>
 <datalist id="stGrpL"></datalist><datalist id="stUnitL"><option value="pcs"><option value="roll"><option value="box"><option value="packet"><option value="kg"><option value="metre"></datalist>
+</section>
+
+<!-- EDP: Reporting (Morning Check and Daily Report, one of each per date); drawn by js/edp.js -->
+<section id="v-edp" hidden>
+<div class="tool card edptool"><div class="seg" id="edpSeg"><button type="button" data-edp="mc">Morning Check</button><button type="button" data-edp="dr">Daily Report</button><button type="button" data-edp="hist">History</button></div>
+<div class="edpdate" id="edpDateBox"><button type="button" id="edpPrev" aria-label="Day before">‹</button><input type="date" id="edpDate" aria-label="Report date"><button type="button" id="edpNext" aria-label="Day after">›</button><b id="edpDay"></b></div></div>
+<div id="edpBody"></div>
+<dialog id="edpPhDlg" class="edpph"><img id="edpPhImg" alt="Report photo"><div class="foot"><button type="button" id="edpPhX">Close</button></div></dialog>
 </section>
 
 <!-- RETURNS: parcels that come back from Myntra, Shopdeck, Flipkart, Meesho -->
@@ -484,7 +493,7 @@
 <p class="note">Camera: if the phone asks, tap <b>Allow</b>. If live camera does not start, use <b>📸 Take photo of code</b>: the phone camera opens, you snap the label and it is read at once. A Bluetooth / USB barcode scanner also works on phones: it types the code into the scan box.</p>
 <div class="foot"><button class="b-ind" id="apClose">Close</button></div></div></dialog>
 <dialog id="mnDlg" class="mn"><div class="dlg"><div class="mnh"><b>Menu</b></div><div id="mnGrid" class="mng"></div></div></dialog>
-<nav id="bnav" aria-label="Phone navigation"><a href="#dashboard" data-t="dashboard"><i>⌂</i>Home</a><a href="#scan" data-t="scan"><i>📷</i>Quick Scan</a><a href="#overview" data-t="overview"><i>▦</i>Overview</a><a href="#inward" data-t="inward"><i>↘</i>Inward</a><a href="#outward" data-t="outward"><i>↗</i>Outward</a><a href="#" id="bnMore"><i>☰</i>More</a></nav>
+<nav id="bnav" aria-label="Phone navigation"><a href="#dashboard" data-t="dashboard"><i>⌂</i>Home</a><a href="#scan" data-t="scan"><i>📷</i>Quick Scan</a><a href="#overview" data-t="overview"><i>▦</i>Overview</a><a href="#inward" data-t="inward"><i>↘</i>Inward</a><a href="#outward" data-t="outward"><i>↗</i>Outward</a><a href="#edp" data-t="edp" id="bnEdp"><i>📝</i>EDP</a><a href="#" id="bnMore"><i>☰</i>More</a></nav>
 <datalist id="dlFac"></datalist><datalist id="dlBrand"></datalist><datalist id="dlCat"></datalist><datalist id="dlParty"></datalist><datalist id="dlVen"></datalist><datalist id="dlCus"></datalist><datalist id="dlSku"></datalist>
 <div class="keys" aria-hidden="true"><span><kbd>Alt+1…7</kbd>Menu · <kbd>Alt+8/9</kbd>In / Out</span><span><kbd>Alt+N</kbd>New</span><span><kbd>Ctrl+K</kbd>Search</span><span><kbd>Alt+Q</kbd>Quick scan</span><span><kbd>Enter</kbd>Next field</span><span><kbd>Ctrl+S</kbd>Save</span><span><kbd>Alt+E</kbd>Export PDF</span><span><kbd>Alt+L</kbd>Sign out</span><span><kbd>Esc</kbd>Cancel / Back</span></div>
 <div id="toast" role="status"></div>
@@ -501,5 +510,6 @@
 <script src="js/autoentry.js?v=1215d"></script>
 <script src="js/store.js?v=1215d"></script>
 <script src="js/returns.js?v=1215d"></script>
+<script src="js/edp.js?v=1215d"></script>
 </body>
 </html>

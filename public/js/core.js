@@ -85,8 +85,8 @@ function eff(t, l) {
 }
 
 /* ---------- data ---------- */
-const COLS_ADMIN = ['products', 'costs', 'txns', 'txnprice', 'settings', 'team', 'seen', 'log', 'ops', 'po', 'so', 'pay', 'tags', 'roles', 'store', 'storemv', 'inv', 'returns'];
-const COLS_STAFF = ['products', 'txns', 'settings', 'team', 'ops', 'so', 'tags', 'roles', 'costs', 'txnprice', 'po', 'pay', 'store', 'storemv', 'inv', 'returns']; // the server sends only what the role may read
+const COLS_ADMIN = ['products', 'costs', 'txns', 'txnprice', 'settings', 'team', 'seen', 'log', 'ops', 'po', 'so', 'pay', 'tags', 'roles', 'store', 'storemv', 'inv', 'returns', 'edp'];
+const COLS_STAFF = ['products', 'txns', 'settings', 'team', 'ops', 'so', 'tags', 'roles', 'costs', 'txnprice', 'po', 'pay', 'store', 'storemv', 'inv', 'returns', 'edp']; // the server sends only what the role may read (edp: only with the EDP right)
 const D = {}; COLS_ADMIN.forEach(c => D[c] = {});
 // Stock, value and piece IDs are worked out again only when one of these changes (not for log, users, store ...).
 const STOCK_COLS = new Set(['products', 'costs', 'txns', 'txnprice', 'settings', 'po', 'so', 'tags']);
@@ -416,7 +416,8 @@ const SCR = [
   ['in', 'Inward', 'Stock', 'vaed'], ['out', 'Outward / dispatch', 'Stock', 'vaed'], ['sret', 'Sales return', 'Stock', 'vaed'], ['pret', 'Purchase return', 'Stock', 'vaed'],
   ['tr', 'Transfer', 'Stock', 'vaed'], ['dmg', 'Damage', 'Stock', 'vaed'], ['adj', 'Adjustment', 'Stock', 'vaed'], ['conv', 'SKU change (style to style)', 'Stock', 'vaed'], ['count', 'Physical count', 'Stock', 'va'],
   ['ledger', 'Stock ledger', 'Stock', 'v'], ['aging', 'Aging (piece IDs, interest)', 'Stock', 've'], ['catalog', 'Products', 'Stock', 'vaed'],
-  ['so', 'Sales orders', 'Orders', 'vaed'], ['po', 'Purchase orders', 'Orders', 'vaed'], ['reports', 'Reports', 'Main', 'v'], ['finance', 'Finance (vendor payments)', 'Main', 'vaed']];
+  ['so', 'Sales orders', 'Orders', 'vaed'], ['po', 'Purchase orders', 'Orders', 'vaed'], ['reports', 'Reports', 'Main', 'v'], ['finance', 'Finance (vendor payments)', 'Main', 'vaed'],
+  ['edp', 'EDP Reporting (morning check, daily report)', 'EDP', 'vae']]; /* EDP: its own unit; a report is deleted by an admin only */
 const ACTS = [['v', 'View'], ['a', 'Add'], ['e', 'Edit'], ['d', 'Delete / cancel']];
 const RXTRA = [['money', 'See buy price, stock value, profit and interest'], ['export', 'Download Excel / PDF']];
 const TXN_SCR = ['in', 'out', 'sret', 'pret', 'tr', 'dmg', 'adj', 'conv'];
@@ -439,7 +440,7 @@ const canS = (k, a = 'v') => admin || !!(myR && (myR[k] || '').includes(a));
 const canAny = k => ['a', 'e', 'd'].some(a => canS(k, a));
 // main tab → can this user open it
 const tabOK = t => admin || ({ dashboard: canS('dashboard'), scan: canS('scan'), overview: canS('overview'), inward: canS('in'), outward: canS('out'), ops: ['sret', 'pret', 'tr', 'dmg', 'adj', 'count', 'conv'].some(k => canS(k)),
-  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), store: true, returns: true, admin: false })[t];
+  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), store: true, returns: true, admin: false })[t];
 const opNow = () => sess && sess.k === 'op' ? D.ops[sess.id] || null : null;
 function computeRole() {
   const t = me ? D.team[me] : null, teamOn = Object.keys(D.team).length > 0;
@@ -554,9 +555,9 @@ function fixSwap(a, b) { const A = $(a), B = $(b); if (A && B && A.value && B.va
 function inRange(p, d) { const v = $(p + 'Date').value; if (v === 'all') return true; if (!d) return false; const [a, b] = rangeOf(v, $(p + 'From').value, $(p + 'To').value); return d >= a && d <= b; }
 
 /* ---------- routing and refresh ---------- */
-const TABS = ['dashboard', 'overview', 'inward', 'outward', 'ops', 'orders', 'catalog', 'reports', 'ledger', 'finance', 'admin', 'scan', 'aging', 'store', 'returns'];
+const TABS = ['dashboard', 'overview', 'inward', 'outward', 'ops', 'orders', 'catalog', 'reports', 'ledger', 'finance', 'admin', 'scan', 'aging', 'edp', 'store', 'returns']; /* edp before store: a user with only the EDP right opens on it */
 const STOCK_TABS = ['scan', 'overview', 'inward', 'outward', 'ops', 'ledger', 'aging', 'catalog'];
-const ADMIN_TABS = ['finance', 'admin'], NO_KPI = ['dashboard', 'reports', 'finance', 'admin', 'scan', 'inward', 'aging', 'store', 'returns', 'orders', 'ledger']; /* B7: stock cards are not about orders */
+const ADMIN_TABS = ['finance', 'admin'], NO_KPI = ['dashboard', 'reports', 'finance', 'admin', 'scan', 'inward', 'aging', 'store', 'returns', 'orders', 'ledger', 'edp']; /* B7: stock cards are not about orders */
 const VIEWS = {};
 let tab = 'dashboard';
 function renderTab() { if (!VIEWS[tab]) return; try { VIEWS[tab](); } catch (e) { console.error(e); } }
