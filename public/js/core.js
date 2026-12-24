@@ -431,7 +431,7 @@ function rightsFor(o) {
   const rd = D.roles && D.roles[id]; let R, X;
   if (rd) { R = { ...(rd.rights || {}) }; X = { money: !!rd.money, export: rd.export !== false }; }
   else if (id === 'viewer') { R = { ...VIEW_DEF }; X = { export: true }; } else { R = { ...STAFF_DEF }; X = { export: true }; }
-  if (id === 'staff' && o && o.perms) { if (o.perms.edit) TXN_SCR.forEach(k => { if (R[k] && !R[k].includes('e')) R[k] += 'e'; }); if (o.perms.cancel) TXN_SCR.forEach(k => { if (R[k] && !R[k].includes('d')) R[k] += 'd'; }); if (o.perms.export === false) X.export = false; }
+  if (o && o.perms && typeof o.perms === 'object') { /* as the server does, for any role (was: Staff only, so Edit / Cancel were hidden from a user the server allows, and "no export" was not applied) */ if (o.perms.edit) TXN_SCR.forEach(k => { if (R[k] && !R[k].includes('e')) R[k] += 'e'; }); if (o.perms.cancel) TXN_SCR.forEach(k => { if (R[k] && !R[k].includes('d')) R[k] += 'd'; }); if (o.perms.export === false) X.export = false; }
   if (id === 'viewer') Object.keys(R).forEach(k => R[k] = R[k].replace(/[aed]/g, ''));
   return { R, X, write: Object.values(R).some(v => /[aed]/.test(v || '')) };
 }

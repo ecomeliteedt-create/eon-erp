@@ -61,6 +61,7 @@ async function opRow(env, id) {
   const r = await env.DB.prepare("SELECT data FROM docs WHERE col='ops' AND id=? AND deleted=0").bind(id).first();
   return r ? JSON.parse(r.data) : null;
 }
+const userCache = new Map(); // users are read from the database on every request; this stays so the old "forget this user" calls do not fail (it was missing: sign-in, sign-out and saving a user gave a server error)
 const levelOf = o => o.role === 'admin' || o.role === 'super' ? 'admin' : o.role === 'viewer' ? 'view' : 'staff';
 const opNum = s => { let h = 7; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 2147483647; return h; }; // a number for the user who took a lock
 async function userOf(env, opId) {
@@ -107,7 +108,7 @@ function rightsOf(o, rd) {
 }
 const has = (u, k, a) => u.level === 'admin' || !!(u.R && (u.R[k] || '').includes(a));
 // The level string changes when what the user may read changes; the app reloads on a change.
-const lvOf = u => u.level + (u.level === 'admin' ? (u.super ? '+s' : '') : (u.X.money ? '+m' : '') + (has(u, 'po', 'v') ? '+po' : '') + (has(u, 'finance', 'v') ? '+f' : ''));
+const lvOf = u => u.level + (u.level === 'admin' ? (u.super ? '+s' : '') : (u.X.money ? '+m' : '') + (has(u, 'po', 'v') ? '+po' : '') + (has(u, 'finance', 'v') ? '+f' : '') + (u.facs ? '+L' + opNum(u.facs.slice().sort().join('|')) : '')); // +L: the facility list (a change must reload the device copy, which holds only those facilities' challans)
 
 /* ---------- sessions: signed cookie {o: user id, p: part of PIN hash, j: session id, i: signed in at, l: last seen, k: keep signed in} ---------- */
 async function readSess(request, env) { // the cookie, if its signature is right
@@ -158,12 +159,16 @@ async function login(env, request, url) {
   // name locked for everyone (the "from anywhere" count kept growing on refused tries).
   { const { results: was } = await env.DB.prepare('SELECT k, n, t FROM fails WHERE k IN (?, ?, ?)').bind(...keys).all();
     for (const r of was || []) if (now - r.t <= win && r.n >= lim[r.k[0]]) return fail(429, 'rate_limited', 'Too many wrong PINs. Wait 10 minutes.'); }
+  // The try is counted before the PIN is checked, in one step: tries sent at the same moment all read "not locked yet" and were all checked.
+  { const cnt = await env.DB.batch(keys.map(k => env.DB.prepare(`INSERT INTO fails (k, n, t) VALUES (?, 1, ?)
+      ON CONFLICT(k) DO UPDATE SET n = CASE WHEN ? - t > ${win} THEN 1 ELSE n + 1 END, t = ? RETURNING n`).bind(k, now, now, now)));
+    if (cnt.some((c, i) => ((c.results && c.results[0]) || {}).n > lim[keys[i][0]])) return fail(429, 'rate_limited', 'Too many wrong PINs. Wait 10 minutes.'); }
   const { results } = await env.DB.prepare("SELECT id, data FROM docs WHERE col='ops' AND deleted=0 AND lower(json_extract(data,'$.name'))=?").bind(name).all();
   for (const r of results) {
     const o = JSON.parse(r.data);
     if (o.active === false || !o.pin || !o.salt) continue;
     if (await pinOk(o, pin)) {
-      const st = [env.DB.prepare('DELETE FROM fails WHERE k IN (?, ?)').bind(keys[0], keys[2]), env.DB.prepare('UPDATE fails SET n = MAX(0, n - 1) WHERE k = ?').bind(keys[1])];
+      const st = [env.DB.prepare('DELETE FROM fails WHERE k IN (?, ?)').bind(keys[0], keys[2]), env.DB.prepare('UPDATE fails SET n = MAX(0, n - 1) WHERE k = ?').bind(keys[1])]; // a right PIN takes its own count back (it was counted above)
       if (!String(o.pin).startsWith('p3$')) { // upgrade the stored hash; the session tag stays the same
         const ptag = o.ptag || String(o.pin).slice(0, 12), np = await pbk(await sha(o.salt + ':' + pin), o.salt);
         st.push(env.DB.prepare("UPDATE docs SET data=json_set(data,'$.pin',?,'$.ptag',?) WHERE col='ops' AND id=?").bind(np, ptag, r.id));
@@ -175,8 +180,6 @@ async function login(env, request, url) {
       return json({ ok: true, op: r.id, name: o.name, keep: b.keep === true }, 200, { 'set-cookie': await cookieFor(env, u, url, { k: b.keep === true }) });
     }
   }
-  await env.DB.batch(keys.map(k => env.DB.prepare(`INSERT INTO fails (k, n, t) VALUES (?, 1, ?)
-    ON CONFLICT(k) DO UPDATE SET n = CASE WHEN ? - t > ${win} THEN 1 ELSE n + 1 END, t = ?`).bind(k, now, now, now))); // only a wrong PIN is counted
   await env.DB.prepare('DELETE FROM fails WHERE t < ?').bind(now - 86400000).run(); // old tries are cleared (this try was counted above)
   await new Promise(ok => setTimeout(ok, 300 + Math.floor(Math.random() * 500))); // a wrong PIN waits a little: slower guessing
   return fail(401, 'wrong_pin', 'Wrong name or PIN');
@@ -219,7 +222,7 @@ const hidePin = (col, data, u) => {
 const seesMoney = u => !!u && (u.level === 'admin' || !!(u.X && u.X.money));
 const MONEY_HINT = { po: '"rate"', tags: '"r"', store: '"rate"', storemv: '"rate"', returns: '"amt"', txns: '"rate"', so: '"rate"', products: '"sale"' };
 const hideMoney = (col, data, u) => {
-  if (data == null || !MONEY_HINT[col] || seesMoney(u) || !data.includes(MONEY_HINT[col])) return data;
+  if (data == null || !MONEY_HINT[col] || seesMoney(u) || !(data.includes(MONEY_HINT[col]) || (col === 'products' && data.includes('"mrp"')))) return data; // a product with an MRP but no sale price was sent with its MRP
   const o = JSON.parse(data);
   if (col === 'po' || col === 'tags') { if (Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l[col === 'po' ? 'rate' : 'r']; }); }
   else if (col === 'products') { delete o.sale; delete o.mrp; }
@@ -242,17 +245,32 @@ const facsTouch = (u, data) => { let t; try { t = JSON.parse(data); } catch (e) 
 // One number per challan and year; asking again gives the same number back.
 async function invoiceNo(u, env, request) {
   let j; try { j = await request.json(); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
-  const id = String((j && j.id) || ''), txn = String((j && j.txn) || '').slice(0, 40), date = String((j && j.date) || ''), fy = Math.floor(Number(j && j.fy));
-  if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || !(fy >= 2000 && fy <= 2999) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail(400, 'invalid_argument', 'Bad invoice request');
+  const id = String((j && j.id) || '');
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) return fail(400, 'invalid_argument', 'Bad invoice request');
   if (u.level === 'view' || !(['a', 'e'].some(a => has(u, 'out', a)) || has(u, 'ledger', 'v'))) return fail(403, 'permission_denied', 'Not allowed');
   const read = () => env.DB.prepare("SELECT data FROM docs WHERE col='inv' AND id=? AND deleted=0").bind(id).first();
   const have = await read(); if (have) return json(JSON.parse(have.data));
+  // The challan itself decides, not the request: it must be a saved dispatch that is live; its date gives the invoice date and the
+  // series year (April to March), its number the challan number. (Any id, year or date was taken: numbers could be used up
+  // for nothing, leaving gaps, or land in another year's series.)
+  const tr = await env.DB.prepare("SELECT data FROM docs WHERE col='txns' AND id=? AND deleted=0").bind(id).first();
+  let t = null; try { t = tr && JSON.parse(tr.data); } catch (e) {}
+  if (!t || t.type !== 'out' || !liveT(t) || !dateOk(t.date)) return fail(400, 'invalid_argument', 'An invoice number is given only to a saved dispatch that is not cancelled or waiting for approval.');
+  if (u.facs && !facsTouch(u, tr.data)) return fail(403, 'permission_denied', 'Not allowed: this dispatch is at another facility');
+  if (u.level !== 'admin') { // the admin lock date holds here too (it did when the app saved the invoice record itself)
+    const sr = await env.DB.prepare("SELECT json_extract(data,'$.lockDate') AS l FROM docs WHERE col='settings' AND id='main' AND deleted=0").first(), lockDate = String((sr && sr.l) || '');
+    if (lockDate && t.date <= lockDate) return fail(403, 'permission_denied', 'Entries up to ' + lockDate + ' are locked by the admin');
+  }
+  const date = t.date, txn = String(t.no || '').slice(0, 40), fy = +date.slice(5, 7) >= 4 ? +date.slice(0, 4) : +date.slice(0, 4) - 1;
   const key = 'inv-' + fy, now = Date.now();
   try {
     await env.DB.batch([
+      // someone else got the number in between: stop (nothing is saved, no number is used up) and give theirs back below
+      env.DB.prepare("SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col='inv' AND id=? AND deleted=0) THEN json('erp_guard') END").bind(id),
       env.DB.prepare("INSERT INTO counters (k, v) VALUES (?, 0) ON CONFLICT(k) DO NOTHING").bind(key),
       env.DB.prepare("UPDATE counters SET v = v + 1 WHERE k = ?").bind(key),
-      env.DB.prepare("INSERT INTO docs (col, id, data, deleted, at, seq) SELECT 'inv', ?, json_object('no', printf('INV/%02d-%02d/%04d', ? % 100, (? + 1) % 100, v), 'fy', ?, 'n', v, 'txn', ?, 'date', ?, 'at', ?), 0, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM docs) FROM counters WHERE k = ?")
+      // ON CONFLICT: an invoice record that was deleted left its row behind, and the insert then failed every time (server error)
+      env.DB.prepare("INSERT INTO docs (col, id, data, deleted, at, seq) SELECT 'inv', ?, json_object('no', printf('INV/%02d-%02d/%04d', ? % 100, (? + 1) % 100, v), 'fy', ?, 'n', v, 'txn', ?, 'date', ?, 'at', ?), 0, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM docs) FROM counters WHERE k = ? ON CONFLICT(col, id) DO UPDATE SET data=excluded.data, deleted=0, at=excluded.at, seq=excluded.seq")
         .bind(id, fy, fy, fy, txn, date, now, now, key)
     ]);
   } catch (e) { const again = await read(); if (again) return json(JSON.parse(again.data)); throw e; }
@@ -267,7 +285,7 @@ async function sync(u, env, url) {
   for (const r of results) {
     if (!canRead(u, r.col)) continue;
     if (r.deleted && since === 0) continue;
-    if (r.col === 'txns' && u.facs && !r.deleted && !facsTouch(u, r.data)) continue;
+    if (r.col === 'txns' && u.facs && !r.deleted && !facsTouch(u, r.data)) { if (since > 0) docs.push([r.col, r.id, null, r.at || 0]); continue; } // it may have been at this user's facility before the change: the device drops its old copy (it kept counting that stock)
     docs.push([r.col, r.id, r.deleted ? null : forUser(r.col, r.data, u), r.at || 0]);
   }
   // Nothing new: answer at once, no second trip to the database.
@@ -281,6 +299,10 @@ async function getDoc(u, env, col, id) {
   if (col === 'att' && !seesMoney(u)) { // c1.7: a vendor bill photo shows buy prices: without "see prices" only the user's own entry's photo opens
     const t = await env.DB.prepare("SELECT json_extract(data,'$.type') AS type, json_extract(data,'$.by') AS by FROM docs WHERE col='txns' AND id=? AND deleted=0").bind(id).first();
     if (t && (t.type === 'in' || t.type === 'pret') && t.by !== u.id) return fail(403, 'permission_denied');
+  }
+  if (col === 'att' && u.facs) { // the bill photo of a challan this user is not sent
+    const t = await env.DB.prepare("SELECT data FROM docs WHERE col='txns' AND id=? AND deleted=0").bind(id).first();
+    if (t && !facsTouch(u, t.data)) return fail(403, 'permission_denied');
   }
   const r = await env.DB.prepare('SELECT data, at FROM docs WHERE col=? AND id=? AND deleted=0').bind(col, id).first();
   if (r && col === 'txns' && u.facs && !facsTouch(u, r.data)) return json({ exists: false, data: null, at: 0 });
@@ -344,9 +366,10 @@ function rightsClash(u, ops, old, allOps) {
       // b1.5: "add" alone changed the buy prices of any existing challan: now only of a new one or the user's own (as for the bill photo).
       // b1.6: deleting a challan also deletes its prices: the delete right is enough for that.
       if (t && !(has(u, t.type, 'e') || (has(u, t.type, 'a') && (!tw || !tw.by || tw.by === u.id)) || (o.del && has(u, t.type, 'd')))) return 'Not allowed: prices of ' + t.type; continue; }
-    if (col === 'costs') { if (!u.X.money || !['catalog', 'in'].some(k => has(u, k, 'a') || has(u, k, 'e'))) return 'Not allowed: buy prices'; continue; }
+    if (col === 'costs') { if (o.id === '_holding') return 'Only an admin can change rent and bills'; if (!u.X.money || !['catalog', 'in'].some(k => has(u, k, 'a') || has(u, k, 'e'))) return 'Not allowed: buy prices'; continue; }
     if (col === 'tags') { if (!has(u, 'aging', 'e')) return 'Not allowed: Aging'; continue; }
-    if (col === 'log' || col === 'inv') { if (o.del || was) return 'Not allowed: ' + col + ' can only be added'; continue; }
+    if (col === 'inv') return 'Not allowed: invoice numbers are given by the server'; // POST /api/invoice; a typed record could repeat a number
+    if (col === 'log') { if (o.del || was) return 'Not allowed: ' + col + ' can only be added'; continue; }
     if (col === 'store') {
       if (o.del) return 'Only an admin can delete store items';
       if (o.data && o.data.active === false && (!was || was.active !== false)) return 'Only an admin can remove store items';
@@ -488,7 +511,7 @@ async function storeClash(env, ops, old) {
   const list = [...items];
   const { results } = await env.DB.prepare("SELECT json_extract(data,'$.item') AS i, SUM(CASE WHEN json_extract(data,'$.type')='use' THEN -1 ELSE 1 END * CAST(json_extract(data,'$.qty') AS INTEGER)) AS q FROM docs WHERE col='storemv' AND deleted=0 AND json_extract(data,'$.item') IN (SELECT value FROM json_each(?)) GROUP BY json_extract(data,'$.item')").bind(JSON.stringify(list)).all();
   const have = {}; (results || []).forEach(r => have[r.i] = +r.q || 0);
-  ops.sguard = list; // checked again inside the save itself
+  ops.sguard = list.filter(it => net[it] < 0); // checked again inside the save itself: only items this save takes from (adding to an item already below zero was refused as a clash)
   for (const it of list) {
     if (net[it] < 0 && (have[it] || 0) + net[it] < 0) { const s = old['store|' + it]; return `Only ${Math.max(0, have[it] || 0)} of ${(s && s.d && s.d.name) || 'this item'} in store. Someone may have used it just now.`; }
   }
@@ -581,32 +604,47 @@ async function write(u, env, request) {
     if (!COL_RE.test(o.col) || !ID_RE.test(o.id)) return fail(400, 'invalid_argument', 'Bad name: ' + o.col + '/' + o.id);
     if (!canWrite(u, o.col)) return fail(403, 'permission_denied', 'Not allowed: ' + o.col);
     if (!o.del && (!o.data || typeof o.data !== 'object' || Array.isArray(o.data))) return fail(400, 'invalid_argument', 'Data must be an object');
+    if (!o.del && (o.col === 'txns' || o.col === 'po' || o.col === 'so') && o.data.lines != null && (!Array.isArray(o.data.lines) || o.data.lines.some(l => !l || typeof l !== 'object'))) return fail(400, 'invalid_argument', 'Add 1 to 3000 lines'); // text or empty lines gave a server error further down
     // every piece in a challan line has its own ID: the IDs listed must match the quantity (no line with fewer IDs than pieces)
     if (o.col === 'txns' && !o.del && Array.isArray(o.data.lines)) for (const l of o.data.lines) { const q = Math.abs(+(l && l.qty) || 0); if (l && Array.isArray(l.ser) && l.ser.length && l.ser.length !== q) return fail(400, 'invalid_argument', `Piece IDs (${l.ser.length}) do not match the quantity (${q}) on a line`); }
   }
   // Everything the checks need, in one trip: the rows as they are now, the challans behind bill photos, prices, settings.
   const keys = new Set(ops.map(o => o.col + '|' + o.id));
-  ops.forEach(o => { if (o.col === 'att') keys.add('txns|' + o.id); if (o.col === 'txns') keys.add('txnprice|' + o.id); if (o.col === 'txnprice') keys.add('txns|' + o.id); });
+  ops.forEach(o => { if (o.col === 'att') keys.add('txns|' + o.id); if (o.col === 'txns') { keys.add('txnprice|' + o.id); keys.add('inv|' + o.id); /* the issued-invoice check below never saw the invoice: it was not read */ } if (o.col === 'txnprice') keys.add('txns|' + o.id); });
   if (ops.some(o => o.col === 'txns' || o.col === 'txnprice')) keys.add('settings|main');
   ops.forEach(o => { if (o.col === 'storemv' && !o.del && typeof o.data.item === 'string' && ID_RE.test(o.data.item)) keys.add('store|' + o.data.item); }); // b1.9: the item of a store entry
+  if (!money) ops.forEach(o => { if ((o.col === 'txns' || o.col === 'so') && !o.del && Array.isArray(o.data.lines)) o.data.lines.forEach(l => { if (typeof l.pid === 'string' && ID_RE.test(l.pid)) keys.add('products|' + l.pid); }); }); // sale prices for the lines below
   const old = {};
   { const { results } = await env.DB.prepare("SELECT d.col, d.id, d.data, d.deleted, d.at FROM json_each(?) k JOIN docs d ON d.col = substr(k.value, 1, instr(k.value, '|') - 1) AND d.id = substr(k.value, instr(k.value, '|') + 1)").bind(JSON.stringify([...keys])).all();
     results.forEach(r => old[r.col + '|' + r.id] = { d: r.data ? JSON.parse(r.data) : null, deleted: !!r.deleted, at: r.at || 0 }); }
   const O = k => (old[k] && !old[k].deleted ? old[k].d : null);
+  // A user without "see prices" is not sent sale prices (products, dispatch lines, sales orders), so that user's save came back
+  // without them and wiped them. Now a product keeps its sale price and MRP, a line keeps the rate it had (same item and size,
+  // in order), and a new line without a rate takes the product's sale price.
+  if (!money) for (const o of ops) {
+    if (o.del) continue; const d = o.data, w = O(o.col + '|' + o.id);
+    if (o.col === 'products' && w) ['sale', 'mrp'].forEach(k => { if (w[k] == null) return; if (typeof w[k] !== 'object' || !d[k] || typeof d[k] !== 'object') { d[k] = w[k]; return; }
+      const m = { ...w[k] }; Object.keys(d[k]).forEach(z => { if (+d[k][z] > 0) m[z] = d[k][z]; }); /* a price this user typed is kept; an empty box keeps the saved price */ if (Array.isArray(d.sizes)) Object.keys(m).forEach(z => { if (!d.sizes.some(x => String(x) === z)) delete m[z]; }); d[k] = m; });
+    if (((o.col === 'txns' && (d.type === 'out' || d.type === 'sret')) || o.col === 'so') && Array.isArray(d.lines)) { // sret: this user's device has no sale rates, so its return was saved at rate 0 (sales value not reduced, profit too high)
+      const q = {}; if (w && (o.col === 'so' || w.type === d.type)) (w.lines || []).forEach(l => { if (l) (q[l.pid + '|' + l.size] = q[l.pid + '|' + l.size] || []).push(l.rate); });
+      d.lines.forEach(l => { const a = q[l.pid + '|' + l.size], had = a && a.length ? a.shift() : undefined;
+        if (!(+l.rate > 0)) { const p = O('products|' + l.pid), sp = p && p.sale; l.rate = had != null ? had : +(sp && typeof sp === 'object' ? sp[l.size] : sp) || 0; } });
+    }
+  }
   // Someone else saved this record after this device read it: refuse, so their change is not lost.
   for (const o of ops) {
     if (o.base == null) continue;
     const r = old[o.col + '|' + o.id], at = r && !r.deleted ? r.at : 0;
     const bare = d => { if (!d) return ''; const { by, op, editedBy, ...x } = d; return JSON.stringify(x); };
-    if (+o.base !== at && !(r && !o.del && bare(r.d) === bare(o.data))) return json({ error: { code: 'aborted', message: 'Someone else changed this record just now. Close it, open it again and redo your change.', key: o.col + '|' + o.id } }, 409);
+    if (+o.base !== at && !(r && !o.del && (bare(r.d) === bare(o.data) || (u.level !== 'admin' && r.d && !r.deleted && (r.d.editedBy || r.d.by) === u.id && sameRec(r.d, o.data))))) return json({ error: { code: 'aborted', message: 'Someone else changed this record just now. Close it, open it again and redo your change.', key: o.col + '|' + o.id } }, 409); // (the user's own last save sent again, which the server had set to "pending", is not a clash)
   }
   // b1.3: a save whose answer was lost is sent again by the app. For add-only staff the second try was refused ("no edit right",
   // "can only be added") although the record was saved. The user's own record, sent again unchanged, is now simply kept as saved.
-  if (!bulk && u.level === 'staff') for (const o of ops) { const w = O(o.col + '|' + o.id); if (!o.del && w && (w.by == null || w.by === u.id) && sameRec(w, o.data)) { o.data = w; o.same = true; } }
+  if (!bulk && u.level === 'staff') for (const o of ops) { const w = O(o.col + '|' + o.id); if (!o.del && w && (w.by == null || w.by === u.id || w.editedBy === u.id) && sameRec(w, o.data)) { o.data = w; o.same = true; } }
   // b1.4: one challan, one GST invoice number. A second number for the same challan (two people pressing at once) replaced the first,
   // so an invoice already printed carried a number that belonged to nothing.
   if (!bulk) for (const o of ops) { const w = o.col === 'inv' && !o.del && !o.same ? O('inv|' + o.id) : null; if (w && w.no && String(w.no) !== String(o.data.no)) return fail(400, 'invalid_argument', 'This challan already has invoice number ' + w.no + '. Open the invoice again.'); }
-  if (!bulk) for (const o of ops) { const w = o.col === 'txns' && !o.del && !o.same ? O('inv|' + o.id) : null; if (w && w.no && (String(w.date || '') !== String(o.data.date || '') || String(w.txn || '') !== String(o.data.no || ''))) return fail(400, 'invalid_argument', 'This invoice is already issued: its date and number cannot be changed.'); }
+  if (!bulk) for (const o of ops) { const w = o.col === 'txns' && !o.del && !o.same ? O('inv|' + o.id) : null; const tw = w ? O('txns|' + o.id) : null; if (w && w.no && tw && (String(tw.date || '') !== String(o.data.date || '') || String(tw.no || '') !== String(o.data.no || '')) /* only a save that changes them (a challan changed before this check worked can still be edited) */ && (String(w.date || '') !== String(o.data.date || '') || String(w.txn || '') !== String(o.data.no || '').slice(0, 40))) return fail(400, 'invalid_argument', 'This invoice is already issued: its date and number cannot be changed.'); }
   const no = rightsClash(u, ops, old, ops); if (no) return fail(403, 'permission_denied', no);
   if (u.level === 'admin' && u.super && ops.some(o => o.col === 'ops' && (O('ops|' + o.id) || {}).role === 'super')) { // keep at least one active Super Admin
     const ids = new Set(ops.filter(o => o.col === 'ops').map(o => o.id));
@@ -681,7 +719,7 @@ async function write(u, env, request) {
         d.lines.forEach(l => { if (l && Array.isArray(l.ser)) l.r = l.ser.map((n, j) => R[n] ?? (Array.isArray(l.r) ? +l.r[j] || 0 : 0)); });
       }
     }
-    if (col === 'po' && !money) d.lines.forEach(l => needCost.add(String(l.pid)));
+    if (col === 'po' && !money) (d.lines || []).forEach(l => needCost.add(String(l.pid)));
     if (col === 'ops') {
       // A new PIN may come as digits (checked and hashed here) or, from older apps, already hashed.
       // Admin / Super Admin: 6 to 8 digits, so it must come as digits. PINs already set keep working.
@@ -883,7 +921,10 @@ export async function onRequest(context) {
     if (m === 'GET' && a === 'logs') { // P51: the whole activity log, only for those who may read it, only when asked
       if (!canRead(u, 'log')) return fail(403, 'permission_denied');
       const lim = Math.min(1000, Math.max(1, parseInt(url.searchParams.get('limit') || '500', 10) || 500)), bef = Math.max(0, parseInt(url.searchParams.get('before') || '0', 10) || 0);
-      const { results } = await env.DB.prepare("SELECT id, data, at FROM docs WHERE col='log' AND deleted=0 AND (? = 0 OR COALESCE(at,0) < ?) ORDER BY COALESCE(at,0) DESC LIMIT ?").bind(bef, bef, lim + 1).all();
+      // bid: the id of the last row of the page before. Rows saved in the same moment (one save, a restore) share one time; "older than
+      // that time" alone skipped the rest of them at a page edge. Without bid it works as before.
+      const bid = String(url.searchParams.get('bid') || ''), paged = url.searchParams.get('before') != null && (bef > 0 || bid) ? 1 : 0;
+      const { results } = await env.DB.prepare("SELECT id, data, at FROM docs WHERE col='log' AND deleted=0 AND (?1 = 0 OR COALESCE(at,0) < ?2 OR (?3 != '' AND COALESCE(at,0) = ?2 AND id < ?3)) ORDER BY COALESCE(at,0) DESC, id DESC LIMIT ?4").bind(paged, bef, bid, lim + 1).all();
       return json({ docs: results.slice(0, lim).map(r => [r.id, r.data, r.at || 0]), more: results.length > lim });
     }
     if (m === 'GET' && a === 'att') return await attPage(u, env, url);
@@ -892,7 +933,7 @@ export async function onRequest(context) {
     if (m === 'POST' && a === 'serial') { // unique numbers: one counter each, never handed out twice
       if (!canWrite(u, 'txns')) return fail(403, 'permission_denied', 'Not allowed');
       let n = 0, k = 'piece'; try { const j = await request.json(); n = Math.floor(Number(j.n)); if (j.k) k = String(j.k); } catch (e) {}
-      if (k !== 'piece' && !/^inv-\d{4}$/.test(k)) return fail(400, 'invalid_argument', 'Unknown counter');
+      if (k !== 'piece') return fail(400, 'invalid_argument', 'Unknown counter'); // invoice numbers come only from POST /api/invoice (this route let any dispatch user skip numbers in the series)
       // c1.9: any staff user could use up numbers, whatever the role: piece IDs need a right to enter stock (or Aging),
       // invoice numbers a right on Dispatch (or the ledger, where dispatch challans are opened too).
       if (!(k === 'piece' ? has(u, 'aging', 'e') || [...TXN_SCR, 'count'].some(s => has(u, s, 'a') || has(u, s, 'e')) : ['a', 'e'].some(a => has(u, 'out', a)) || has(u, 'ledger', 'v'))) return fail(403, 'permission_denied', 'Not allowed');
