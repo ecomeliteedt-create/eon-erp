@@ -962,3 +962,6 @@ body{padding-top:env(safe-area-inset-top);padding-left:env(safe-area-inset-left)
 #toast{margin-bottom:env(safe-area-inset-bottom)}
 dialog{max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 12px)}
 }
+/* phones: the page must not bounce or slide around under the finger */
+html,body{overscroll-behavior:none}
+html{overflow-x:clip;-webkit-text-size-adjust:100%}
