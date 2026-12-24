@@ -71,12 +71,14 @@ addEventListener('hashchange', () => document.querySelectorAll('#bnav a').forEac
 const MN_IC = { dashboard: '⌂', overview: '▦', orders: '◫', reports: '📊', store: '🧵', returns: '↩', finance: '₹', admin: '🛠' };
 function openMenu() {
   const H = [...document.querySelectorAll('#tabs a[data-t]')].filter(a => !a.classList.contains('hide')).map(a => `<button type="button" data-mt="${a.dataset.t}" class="${a.classList.contains('on') ? 'on' : ''}"><i>${MN_IC[a.dataset.t] || '•'}</i>${esc(a.querySelector('span').textContent)}</button>`);
-  H.push('<button type="button" data-ma="search"><i>⌕</i>Search</button>', '<button type="button" data-ma="set"><i>⚙</i>Settings</button>', '<button type="button" data-ma="out"><i>⏻</i>Sign out</button>');
+  if (!document.body.classList.contains('edponly')) H.push('<button type="button" data-ma="sjit"><i>📦</i>SJIT</button>'); /* the SJIT link of the top bar: it is not a tab, so it was missing on phones */
+  if (!document.body.classList.contains('edponly')) H.push('<button type="button" data-ma="search"><i>⌕</i>Search</button>');
+  H.push('<button type="button" data-ma="set"><i>⚙</i>Settings</button>', '<button type="button" data-ma="out"><i>⏻</i>Sign out</button>');
   $('mnGrid').innerHTML = H.join(''); $('mnDlg').showModal();
 }
 $('mnDlg').addEventListener('click', e => { if (e.target === $('mnDlg')) $('mnDlg').close(); });
 $('mnGrid').onclick = e => { const b = e.target.closest('button'); if (!b) return; $('mnDlg').close();
   if (b.dataset.mt) { location.hash = b.dataset.mt; return; }
-  setTimeout(() => { const a = b.dataset.ma; if (a === 'search') openPal(); else if (a === 'set') { openSet(true); if (typeof drawNt === 'function') drawNt(); } else if (a === 'out') lockNow(); }, 0); };
+  setTimeout(() => { const a = b.dataset.ma; if (a === 'sjit') location.href = '/sjit/'; else if (a === 'search') openPal(); else if (a === 'set') { openSet(true); if (typeof drawNt === 'function') drawNt(); } else if (a === 'out') lockNow(); }, 0); };
 $('bnMore').onclick = e => { e.preventDefault(); openMenu(); };
 if (!location.hash && phone()) location.hash = 'scan';
