@@ -38,17 +38,17 @@
   function fold() {
     if (X.all && X.all !== TC.sel) X.all = 0;
     const row = $('tcMsgs').querySelector('.tcb.sel .tca'); if (!row) return;
+    if (X.all === TC.sel) return; // opened with More: all of them, and no More button
     if (!row.querySelector('.tcxmore')) {
       const bs = [...row.querySelectorAll('button[data-ma]')]; if (bs.length <= 3) return;
       const keep = new Set(KEEP.filter(k => bs.some(b => b.dataset.ma === k)).slice(0, 2));
       bs.forEach(b => { if (!keep.has(b.dataset.ma)) b.classList.add('tcxhide'); });
       row.insertAdjacentHTML('beforeend', '<button type="button" class="tcxmore" data-xmore aria-expanded="false">⋯ More</button>');
     }
-    row.classList.toggle('tcxall', X.all === TC.sel);
   }
   $('tcMsgs').addEventListener('click', e => { // before chat.js: a tap on More must not close the row
     const b = e.target.closest('[data-xmore]'); if (!b) return; e.stopPropagation();
-    X.all = TC.sel; const row = b.closest('.tca'); row.classList.add('tcxall'); const first = row.querySelector('.tcxhide'); if (first) first.focus({ preventScroll: true });
+    X.all = TC.sel; const row = b.closest('.tca'), hid = [...row.querySelectorAll('.tcxhide')]; b.remove(); hid.forEach(h => h.classList.remove('tcxhide')); if (hid[0]) hid[0].focus({ preventScroll: true });
     row.closest('.tcb').scrollIntoView({ block: 'nearest' });
   }, true);
   { const d0 = tcDrawConv; tcDrawConv = function () { d0(); fold(); if (!TC.chats[TC.open] || ro(TC.chats[TC.open])) shut(); }; }
