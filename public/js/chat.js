@@ -36,7 +36,7 @@ function tcText(s) {
     const m = p.match(/^(.*?)([.,;:!?)\]]*)$/), u = m[1]; return /^https?:\/\/[^.\s]+/.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow">${esc(u)}</a>${esc(m[2])}` : esc(p); }).join('');
 }
 const tcPrev = (c, m) => !m ? '' : m.del ? 'Message deleted' : m.kind && m.kind !== 'text' ? (TC_KIND[m.kind] && TC_KIND[m.kind].prev ? String(TC_KIND[m.kind].prev(m, c) || '') : String(m.t || 'Message')).slice(0, 90) : (m.img ? '📷 ' + (m.t ? '' : 'Photo') : '') + String(m.t || '').replace(/\s+/g, ' ').slice(0, 90);
-const tcUnread = () => Object.values(TC.chats).reduce((a, c) => a + (c.unread || 0), 0);
+const tcUnread = () => Object.values(TC.chats).reduce((a, c) => a + (TC.quiet && TC.quiet(c) ? 0 : c.unread || 0), 0); // TC.quiet(c): a muted chat is not counted (chat-e.js)
 function tcBadge() {
   const n = tcOn() ? tcUnread() : 0, txt = n > 99 ? '99+' : String(n);
   ['tcTabN', 'tcBnN', 'tcMoreN'].forEach(id => { const el = $(id); if (!el) return; el.textContent = txt; el.hidden = !n || (id === 'tcMoreN' && !!$('bnChat') && !$('bnChat').classList.contains('hide')); });

@@ -512,7 +512,7 @@ await test('chat: reply, delete own only, photo and text limits, repeat send', a
   eq((await a.call('GET', 'chat/send', null, 'ua')).status, 404, 'send needs POST');
   eq((await a.P('send', { c, kind: 'nosuch', text: 'x' }, 'ua')).status, 400, 'an unknown kind of message');
   eq((await a.P('send', { c, kind: 'constructor', text: 'x' }, 'ua')).status, 400);
-  eq((await a.G('poll', 'ua')).body.ev.every(e => ['chat', 'gone', 'msg'].includes(e.k)), true, 'the poll answer is a list of events');
+  eq((await a.G('poll', 'ua')).body.ev.every(e => ['chat', 'gone', 'msg', 'epres', 'emute'].includes(e.k)), true, 'the poll answer is a list of events');
 });
 await test('chat: sending is rate limited', async () => {
   const a = await chatApp();
