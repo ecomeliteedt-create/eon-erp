@@ -1006,7 +1006,11 @@ async function chatSend(u, env, b) {
     env.DB.prepare('UPDATE chat_members SET seen = (SELECT last FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND uid = ?2').bind(room.id, u.op)]; // the sender has read up to their own message
   if (img) st.push(env.DB.prepare('INSERT INTO chat_imgs (msg, chat, data) SELECT last, id, ?2 FROM chat_rooms WHERE id = ?1').bind(room.id, img));
   st.push(env.DB.prepare('SELECT last FROM chat_rooms WHERE id = ?').bind(room.id));
-  const res = await env.DB.batch(st);
+  let res; try { res = await env.DB.batch(st); }
+  catch (e) { // nothing of the batch was saved. The same message arrived twice at the same moment (index chat_msgs_cid): answer with the one that was saved
+    const had = cid ? await env.DB.prepare('SELECT id FROM chat_msgs WHERE chat = ? AND uid = ? AND cid = ?').bind(room.id, u.op, cid).first() : null;
+    if (had) return json({ ok: true, msg: chatMsg(await one(had.id)) });
+    throw e; }
   return json({ ok: true, msg: chatMsg(await one(res[res.length - 1].results[0].last)) });
 }
 async function chatRead(u, env, b) {

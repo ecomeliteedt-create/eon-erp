@@ -20,6 +20,7 @@ export function makeDb() {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync(path.join(root, 'schema.sql'), 'utf8'));
   db.exec(readFileSync(path.join(root, 'schema-chat.sql'), 'utf8')); // team chat tables
+  db.exec(readFileSync(path.join(root, 'schema-chat-f.sql'), 'utf8')); // team chat: one message per device message id
   return {
     raw: db,
     prepare: sql => new Stmt(db, sql),

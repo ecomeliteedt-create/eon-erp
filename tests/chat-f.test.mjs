@@ -27,4 +27,20 @@ await test('chat f: an address that is a built-in object name answers "not found
     eq((await a.G(p, 'ua')).status, 404, 'GET chat/' + p);
   }
 });
+
+await test('chat f: the same message sent twice at the same moment is posted once', async () => {
+  const a = await chatApp(), c = await a.open('ua', 'ub');
+  const r = await Promise.all([1, 2, 3].map(() => a.P('send', { c, text: 'once only', cid: 'cid-same-0001' }, 'ua')));
+  eq(r.map(x => x.status), [200, 200, 200], 'every try gets an answer');
+  eq(n(a, "SELECT COUNT(*) AS n FROM chat_msgs WHERE chat = ?", c), 1, 'one message in the chat');
+  eq(new Set(r.map(x => x.body.msg.id)).size, 1, 'and every try is told the same message');
+  eq((await a.poll('ub')).chats[0].unread, 1, 'one unread for the other person');
+  // with a photo: one photo, on the right message
+  const p = await Promise.all([1, 2].map(() => a.P('send', { c, text: 'pic', img: PIC, cid: 'cid-same-0002' }, 'ua')));
+  eq(p.map(x => x.status), [200, 200]); eq(n(a, 'SELECT COUNT(*) AS n FROM chat_imgs'), 1, 'one photo');
+  eq((await a.G('img/' + p[0].body.msg.id, 'ub')).body.img, PIC);
+  // another user with the same device id is another message
+  eq((await a.P('send', { c, text: 'mine', cid: 'cid-same-0001' }, 'ub')).body.msg.u, 'ub');
+  eq(n(a, "SELECT COUNT(*) AS n FROM chat_msgs WHERE chat = ?", c), 3);
+});
 done();
