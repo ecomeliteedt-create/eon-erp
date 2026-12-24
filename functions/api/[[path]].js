@@ -31,7 +31,7 @@ const RENEW = 60000; // the cookie is given again at most once a minute (sliding
 // No script-src: the app uses inline handlers (onerror=...), which it would block.
 export const SEC = { 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': "frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'",
   'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'strict-transport-security': 'max-age=31536000; includeSubDomains',
-  'permissions-policy': 'camera=(self), microphone=(), geolocation=(), payment=()' };
+  'permissions-policy': 'camera=(self), microphone=(self), geolocation=(), payment=()' }; // microphone: voice notes in team chat
 
 const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...SEC, ...headers } });
 const fail = (status, code, msg, headers) => json({ error: { code, message: msg || code } }, status, headers);
@@ -1073,6 +1073,74 @@ async function chatLeave(u, env, b) {
 // More routes: CHAT_GET.name = async (u, env, url, parts) => Response for GET /api/chat/name[/...]; CHAT_POST.name = async (u, env, body) => Response.
 // Each must call chatRoom() / chatOfMsg() itself before it reads or changes anything of a chat.
 const CHAT_GET = {}, CHAT_POST = { send: chatSend, read: chatRead, del: chatDel, open: chatOpen, group: chatGroup, edit: chatEdit, leave: chatLeave };
+// ---- chat a: files and voice notes ----
+// A file or a voice note is a message of kind 'file' / 'voice'. Its bytes are kept as base64 text in chat_files, cut into pieces of
+// 1,000,000 letters (a D1 row holds 2 MB at most), under a random file id (fid) that only the message's meta knows.
+// A device never asks by fid: GET /api/chat/file/<message id> checks membership of that message's chat (chatOfMsg) first.
+// The answer is always "a file to save" (octet-stream, attachment, nosniff, sandbox): nothing uploaded is ever shown as a page by the browser.
+const CHATA_MAX = 3_000_000, CHATA_VOICE_MAX = 1_000_000, CHATA_VOICE_S = 120, CHATA_PIECE = 1_000_000, CHATA_PER_MIN = 5, CHATA_PER_DAY = 100;
+// file endings that are accepted, and how such a file must begin where that is known (P = zip, O = old Office, else the letters)
+const CHATA_EXT = { pdf: '%PDF', xlsx: 'P', docx: 'P', pptx: 'P', odt: 'P', ods: 'P', odp: 'P', zip: 'P', xls: 'O', doc: 'O', ppt: 'O', csv: '', txt: '', rtf: '{\\rt', jpg: '\xff\xd8', jpeg: '\xff\xd8', png: '\x89PNG', webp: 'RIFF' };
+const CHATA_AUDIO = { 'audio/webm': '\x1a\x45\xdf\xa3', 'audio/ogg': 'OggS', 'audio/mp4': 'ftyp' };
+const chataName = v => { let s = typeof v === 'string' ? v.normalize('NFC').replace(/[\u0000-\u001f\u007f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').replace(/^[.\s]+/, '').trim() : ''; const ext = (s.match(/\.([A-Za-z0-9]{1,5})$/) || [])[1] || '';
+  if (s.length > 120) s = s.slice(0, 120 - ext.length - 1).trim() + '.' + ext; return { name: s, ext: ext.toLowerCase() }; };
+const chataHead = b64 => { try { return atob(b64.slice(0, 24)); } catch (e) { return ''; } };
+async function chataStore(u, env, room, b, kind) {
+  const f = b.meta && typeof b.meta === 'object' && !Array.isArray(b.meta) ? b.meta : null, data = f && f.data;
+  if (typeof data !== 'string' || !data) return { err: 'No file was sent' };
+  const max = kind === 'voice' ? CHATA_VOICE_MAX : CHATA_MAX, pad = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0, size = data.length / 4 * 3 - pad;
+  if (data.length > Math.ceil(max / 3) * 4) return { err: kind === 'voice' ? 'The voice note is too long' : 'The file is too large (3 MB at most)' };
+  if (data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data) || size < 1) return { err: 'The file was not accepted' };
+  const head = chataHead(data); let meta, text;
+  if (kind === 'voice') {
+    const mime = String(f.mime || '').split(';')[0].trim().toLowerCase(), sig = CHATA_AUDIO[Object.prototype.hasOwnProperty.call(CHATA_AUDIO, mime) ? mime : ''], dur = Math.round(+f.dur);
+    if (!sig || !(mime === 'audio/mp4' ? head.slice(4, 8) === sig : head.startsWith(sig))) return { err: 'This recording cannot be used' };
+    if (!(dur >= 1 && dur <= CHATA_VOICE_S + 2)) return { err: 'A voice note can be ' + CHATA_VOICE_S / 60 + ' minutes at most' };
+    meta = { size, dur: Math.min(dur, CHATA_VOICE_S), mime }; text = '';
+  } else {
+    const { name, ext } = chataName(f.name), sig = Object.prototype.hasOwnProperty.call(CHATA_EXT, ext) ? CHATA_EXT[ext] : null;
+    if (!name || sig == null) return { err: 'This kind of file cannot be sent. Allowed: PDF, Excel, CSV, Word, PowerPoint, text, ZIP and photos.' };
+    if (sig && !head.startsWith(sig === 'P' ? 'PK' : sig === 'O' ? '\xd0\xcf\x11\xe0' : sig)) return { err: 'The file is not a real .' + ext + ' file' };
+    meta = { name, ext, size }; text = typeof b.text === 'string' ? b.text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim() : '';
+    if (text.length > CHAT_TEXT) return { err: 'The message is too long' };
+    text = text || name; // without a caption the name is the message's text (the chat list shows it)
+  }
+  // limits per user (checked before anything is stored): files in a minute and in a day, and the message limit of the chat itself
+  const now = Date.now(), c = await env.DB.prepare("SELECT SUM(at > ?2) AS m, SUM(at > ?2 AND kind IN ('file','voice')) AS fm, SUM(kind IN ('file','voice')) AS fd FROM chat_msgs WHERE uid = ?1 AND at > ?3").bind(u.op, now - 60000, now - 86400000).first();
+  if ((c.m || 0) >= CHAT_PER_MIN || (c.fm || 0) >= CHATA_PER_MIN) return { err: 'Too many files in a short time. Wait a minute and try again.' };
+  if ((c.fd || 0) >= CHATA_PER_DAY) return { err: 'You have sent ' + CHATA_PER_DAY + ' files today. Try again tomorrow.' };
+  if (b.re != null && !(chatInt(b.re) > 0 && await env.DB.prepare('SELECT id FROM chat_msgs WHERE id = ? AND chat = ?').bind(chatInt(b.re), room.id).first())) return { err: 'The message you reply to is not in this chat' };
+  const fid = chatNew();
+  // pieces that no message points to (a send that failed half way, a deleted message) are cleared, an hour old at least
+  await env.DB.prepare("DELETE FROM chat_files WHERE at < ? AND NOT EXISTS (SELECT 1 FROM chat_msgs m WHERE m.kind IN ('file','voice') AND json_extract(m.meta,'$.fid') = chat_files.fid)").bind(now - 3600000).run();
+  for (let n = 0; n * CHATA_PIECE < data.length; n++) await env.DB.prepare('INSERT INTO chat_files (fid, n, chat, uid, at, data) VALUES (?, ?, ?, ?, ?, ?)').bind(fid, n, room.id, u.op, now, data.slice(n * CHATA_PIECE, (n + 1) * CHATA_PIECE)).run();
+  return { text, meta: { fid, ...meta } };
+}
+CHAT_KINDS.file = (u, env, room, b) => chataStore(u, env, room, b, 'file');
+CHAT_KINDS.voice = (u, env, room, b) => chataStore(u, env, room, b, 'voice');
+// The bytes of a file or voice note, for a member of the message's chat only.
+CHAT_GET.file = async (u, env, url, parts) => {
+  const x = await chatOfMsg(env, u, parts[2]);
+  if (!x || x.m.del || (x.m.kind !== 'file' && x.m.kind !== 'voice')) return fail(404, 'not_found', 'File not found');
+  const row = await env.DB.prepare('SELECT meta FROM chat_msgs WHERE id = ?').bind(x.m.id).first(), meta = chatMeta(row && row.meta), fid = meta && typeof meta.fid === 'string' && CHAT_ID.test(meta.fid) ? meta.fid : '';
+  const out = []; let len = 0;
+  for (let n = 0; fid && n < 8; n++) { const p = await env.DB.prepare('SELECT data FROM chat_files WHERE fid = ? AND n = ?').bind(fid, n).first(); if (!p) break; // one piece at a time: each answer from the database stays small
+    const bin = Uint8Array.from(atob(p.data), ch => ch.charCodeAt(0)); out.push(bin); len += bin.length; if (p.data.length < CHATA_PIECE) break; }
+  if (!len) return fail(404, 'not_found', 'File not found');
+  const all = new Uint8Array(len); let at = 0; for (const b of out) { all.set(b, at); at += b.length; }
+  const name = x.m.kind === 'voice' ? 'voice-note.' + ({ 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' }[meta.mime] || 'bin') : chataName(meta.name).name || 'file';
+  return new Response(all, { headers: { ...SEC, 'content-type': 'application/octet-stream', 'content-disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(name).replace(/['()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase()),
+    'content-length': String(len), 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } });
+};
+// Deleting a file or voice message removes its bytes at once (when no other message points to them).
+{ const baseDel = CHAT_POST.del;
+  CHAT_POST.del = async (u, env, b) => {
+    const x = await chatOfMsg(env, u, b.id), row = x && !x.m.del && (x.m.kind === 'file' || x.m.kind === 'voice') ? await env.DB.prepare('SELECT meta FROM chat_msgs WHERE id = ?').bind(x.m.id).first() : null, fid = ((row && chatMeta(row.meta)) || {}).fid;
+    const res = await baseDel(u, env, b);
+    if (res.status === 200 && typeof fid === 'string' && CHAT_ID.test(fid)) await env.DB.prepare("DELETE FROM chat_files WHERE fid = ?1 AND NOT EXISTS (SELECT 1 FROM chat_msgs m WHERE m.kind IN ('file','voice') AND json_extract(m.meta,'$.fid') = ?1)").bind(fid).run();
+    return res;
+  }; }
+// ---- end chat a ----
 async function chat(u, env, request, url, parts) {
   if (!has(u, 'chat', 'v')) return fail(403, 'permission_denied', 'Chat is not switched on for your role');
   const b = parts[1] || '', get = request.method === 'GET' || request.method === 'HEAD';

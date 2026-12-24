@@ -1660,7 +1660,12 @@
     "Try again|फिर कोशिश करें|ફરી પ્રયાસ કરો",
     "Save name|नाम सेव करें|નામ સેવ કરો",
     "You can rename this group and add or remove people.|आप इस ग्रुप का नाम बदल सकते हैं और लोग जोड़ या हटा सकते हैं।|તમે આ ગ્રુપનું નામ બદલી શકો છો અને લોકો ઉમેરી કે દૂર કરી શકો છો.",
-    "Team chat (messages, photos, groups)|टीम चैट (संदेश, फोटो, ग्रुप)|ટીમ ચેટ (સંદેશ, ફોટો, ગ્રુપ)"
+    "Team chat (messages, photos, groups)|टीम चैट (संदेश, फोटो, ग्रुप)|ટીમ ચેટ (સંદેશ, ફોટો, ગ્રુપ)",
+    /* chat a: files and voice notes */
+    "Add file|फ़ाइल जोड़ें|ફાઇલ ઉમેરો",
+    "Record a voice note|वॉइस नोट रिकॉर्ड करें|વૉઇસ નોટ રેકોર્ડ કરો",
+    "Recording|रिकॉर्डिंग|રેકોર્ડિંગ",
+    "(2 minutes at most)|(अधिकतम 2 मिनट)|(વધુમાં વધુ 2 મિનિટ)"
   ].join("\n");
   const LANGS = ['hi', 'gu'], MAP = { hi: new Map(), gu: new Map() };
   const norm = s => s.replace(/\s+/g, ' ').trim().toLowerCase();
