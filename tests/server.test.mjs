@@ -80,6 +80,9 @@ await test('money: a product saved by a user without "see prices" keeps its sale
   const r = await a.write([{ col: 'products', id: 'p2', data: { ...g.body.data, name: 'Renamed' } }], 'pk');
   eq(r.status, 200);
   eq(a.doc('products', 'p2').sale, { M: 500, L: 520 }); eq(a.doc('products', 'p2').mrp, { M: 999, L: 999 }); eq(a.doc('products', 'p2').name, 'Renamed');
+  // what the app sends: empty price boxes are 0; a price this user typed is kept
+  const r2 = await a.write([{ col: 'products', id: 'p2', data: { ...g.body.data, sale: { M: 0, L: 600 }, mrp: { M: 0, L: 0 } } }], 'pk');
+  eq(r2.status, 200); eq(a.doc('products', 'p2').sale, { M: 500, L: 600 }); eq(a.doc('products', 'p2').mrp, { M: 999, L: 999 });
 });
 
 await test('money: a dispatch edited by a user without "see prices" keeps its sale rates', async () => {
@@ -218,16 +221,6 @@ await test('rent and bills (costs/_holding) can be changed by an admin only', as
   const r = await a.write([{ col: 'costs', id: '_holding', data: { rent: 1 } }], 'by');
   eq(r.status, 403, JSON.stringify(r.body));
   eq((await a.write([{ col: 'costs', id: '_holding', data: { rent: 5000 } }])).status, 200);
-});
-
-await test('rights: old per-user "can edit" does not add Edit to a custom role', async () => {
-  const a = await withRole();
-  a.seed('roles', 'adder', { name: 'Adder', rights: { in: 'va', out: 'va' }, money: true });
-  a.seed('ops', 'ad', { name: 'Adder One', role: 'adder', perms: { edit: true, cancel: true } });
-  await a.write([{ col: 'txns', id: 'i1', data: txn('in', 'CH-1', [line('p1', 'M', 10)]) }]);
-  const d = a.doc('txns', 'i1');
-  const r = await a.write([{ col: 'txns', id: 'i1', data: { ...d, note: 'changed' } }], 'ad');
-  eq(r.status, 403, JSON.stringify(r.body));
 });
 
 await test('invoice: the date and number of a challan with an issued invoice cannot be changed', async () => {

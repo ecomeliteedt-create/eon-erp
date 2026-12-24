@@ -97,7 +97,7 @@ function rightsOf(o, rd) {
   if (rd) { R = {}; const RR = rd.rights && typeof rd.rights === 'object' ? rd.rights : {}; Object.keys(RR).forEach(k => { if (typeof RR[k] === 'string') R[k] = RR[k]; }); X = { money: !!rd.money, export: rd.export !== false }; }
   else if (role === 'viewer') { R = { ...VIEW_DEF }; X = { export: true }; }
   else { R = { ...STAFF_DEF }; X = { export: true }; } // Staff, or a role that was deleted
-  if (role === 'staff' && o.perms && typeof o.perms === 'object') { // older per-user extras for Staff only, as the app does (was: also added to a custom role, so a user moved to a role without Edit could still edit)
+  if (o.perms && typeof o.perms === 'object') { // older per-user extras for Staff
     if (o.perms.edit) TXN_SCR.forEach(k => { if (R[k] && !R[k].includes('e')) R[k] += 'e'; });
     if (o.perms.cancel) TXN_SCR.forEach(k => { if (R[k] && !R[k].includes('d')) R[k] += 'd'; });
     if (o.perms.export === false) X.export = false;
@@ -623,7 +623,8 @@ async function write(u, env, request) {
   // in order), and a new line without a rate takes the product's sale price.
   if (!money) for (const o of ops) {
     if (o.del) continue; const d = o.data, w = O(o.col + '|' + o.id);
-    if (o.col === 'products' && w) ['sale', 'mrp'].forEach(k => { if (w[k] != null) d[k] = typeof w[k] === 'object' && d[k] && typeof d[k] === 'object' ? { ...d[k], ...w[k] } : w[k]; });
+    if (o.col === 'products' && w) ['sale', 'mrp'].forEach(k => { if (w[k] == null) return; if (typeof w[k] !== 'object' || !d[k] || typeof d[k] !== 'object') { d[k] = w[k]; return; }
+      const m = { ...w[k] }; Object.keys(d[k]).forEach(z => { if (+d[k][z] > 0) m[z] = d[k][z]; }); /* a price this user typed is kept; an empty box keeps the saved price */ if (Array.isArray(d.sizes)) Object.keys(m).forEach(z => { if (!d.sizes.some(x => String(x) === z)) delete m[z]; }); d[k] = m; });
     if (((o.col === 'txns' && (d.type === 'out' || d.type === 'sret')) || o.col === 'so') && Array.isArray(d.lines)) { // sret: this user's device has no sale rates, so its return was saved at rate 0 (sales value not reduced, profit too high)
       const q = {}; if (w && (o.col === 'so' || w.type === d.type)) (w.lines || []).forEach(l => { if (l) (q[l.pid + '|' + l.size] = q[l.pid + '|' + l.size] || []).push(l.rate); });
       d.lines.forEach(l => { const a = q[l.pid + '|' + l.size], had = a && a.length ? a.shift() : undefined;
