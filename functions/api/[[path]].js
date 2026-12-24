@@ -1073,6 +1073,91 @@ async function chatLeave(u, env, b) {
 // More routes: CHAT_GET.name = async (u, env, url, parts) => Response for GET /api/chat/name[/...]; CHAT_POST.name = async (u, env, body) => Response.
 // Each must call chatRoom() / chatOfMsg() itself before it reads or changes anything of a chat.
 const CHAT_GET = {}, CHAT_POST = { send: chatSend, read: chatRead, del: chatDel, open: chatOpen, group: chatGroup, edit: chatEdit, leave: chatLeave };
+// ---- chat e: message info (who has read, and when), mute a chat, presence and "typing…" ----
+// Tables: schema-chat-e.sql (chat_e_seen, chat_e_mute, chat_e_pres, chat_e_typing). Nothing here changes what the base routes answer.
+// Presence and typing ride on the poll (one more event function, below): no extra request from the device, and a user hears
+// only about people who are in a chat with them. Typing is one small row per member and chat, written at most every 2 s.
+const CHAT_E = { PRES: 60000, DELTA: 70000, TYPE: 6000, TYPE_GAP: 2000, MUTE_PER_MIN: 12, MUTE: { '8h': 8 * 3600000, '1w': 7 * 86400000, on: 0, off: -1 },
+  pres: new Map(), typ: new Map() }; // pres / typ: this server instance's memory of its last write, so most asks cost no write at all (the SQL has the same limit for the other instances)
+// Read time: the base route moves the marker; this notes when it moved and from where (the messages in between were read then).
+{ const baseRead = CHAT_POST.read;
+  CHAT_POST.read = async (u, env, b) => {
+    let was = null; // the member's marker before (also the membership check for the write below: no row, nothing is written)
+    try { if (b && typeof b.c === 'string' && CHAT_ID.test(b.c)) was = await env.DB.prepare('SELECT seen FROM chat_members WHERE chat = ? AND uid = ? AND gone = 0').bind(b.c, u.op).first(); } catch (e) {}
+    const res = await baseRead(u, env, b);
+    if (was && res.status === 200) try { await env.DB.prepare(`INSERT INTO chat_e_seen (chat, uid, seen, prev, at) SELECT chat, uid, seen, ?3, ?4 FROM chat_members WHERE chat = ?1 AND uid = ?2 AND gone = 0 AND seen > ?3
+      ON CONFLICT(chat, uid) DO UPDATE SET seen = excluded.seen, prev = excluded.prev, at = excluded.at WHERE excluded.seen > chat_e_seen.seen`).bind(b.c, u.op, was.seen, Date.now()).run(); } catch (e) {}
+    return res;
+  }; }
+// GET /api/chat/einfo/<message id>: who of the chat has read my message. Only the sender asks; { who: [{ id, read, at }] }, at = 0 when the time is not known.
+CHAT_GET.einfo = async (u, env, url, parts) => {
+  const x = await chatOfMsg(env, u, parts[2]);
+  if (!x || x.m.del) return fail(404, 'not_found', 'Message not found');
+  if (x.m.uid !== u.op) return fail(403, 'permission_denied', 'Only the sender can see who has read a message');
+  const id = x.m.id, { results } = await env.DB.prepare('SELECT m.uid, m.seen, s.seen AS s, s.prev, s.at FROM chat_members m LEFT JOIN chat_e_seen s ON s.chat = m.chat AND s.uid = m.uid WHERE m.chat = ? AND m.gone = 0 AND m.uid != ? ORDER BY m.at, m.uid').bind(x.m.chat, u.op).all();
+  return json({ id, c: x.m.chat, at: x.m.at, who: results.map(r => ({ id: r.uid, read: r.seen >= id ? 1 : 0, at: r.seen >= id && r.s != null && r.s >= id && r.prev < id ? r.at : 0 })) });
+};
+// POST /api/chat/emute { c, for: '8h' | '1w' | 'on' (until turned back on) | 'off' }: my own setting for a chat I am in.
+CHAT_POST.emute = async (u, env, b) => {
+  const room = await chatRoom(env, u, b.c); if (!room) return chatGone();
+  if (typeof b.for !== 'string' || !Object.prototype.hasOwnProperty.call(CHAT_E.MUTE, b.for)) return fail(400, 'invalid_argument', 'Choose 8 hours, 1 week, or until you turn it back on');
+  const now = Date.now(), d = CHAT_E.MUTE[b.for], until = d > 0 ? now + d : d;
+  const cur = await env.DB.prepare('SELECT COALESCE(SUM(CASE WHEN at > ?1 THEN n ELSE 0 END), 0) AS n, MAX(CASE WHEN chat = ?2 THEN until END) AS until FROM chat_e_mute WHERE uid = ?3').bind(now - 60000, room.id, u.op).first();
+  const muted = cur.until != null && (cur.until === 0 || cur.until > now);
+  if (until === -1 && !muted) return json({ ok: true, until: -1 }); // already not muted: nothing to save, nobody to tell
+  if (cur.n >= CHAT_E.MUTE_PER_MIN) return fail(429, 'rate_limited', 'Too many changes in a short time. Wait a minute and try again.');
+  await env.DB.batch([chatBump(env, room.id), // so my other devices hear of it
+    env.DB.prepare(`INSERT INTO chat_e_mute (chat, uid, until, at, n) VALUES (?1, ?2, ?3, ?4, 1) ON CONFLICT(chat, uid) DO UPDATE SET until = excluded.until,
+      n = CASE WHEN ?4 - chat_e_mute.at > 60000 THEN 1 ELSE chat_e_mute.n + 1 END, at = CASE WHEN ?4 - chat_e_mute.at > 60000 THEN ?4 ELSE chat_e_mute.at END`).bind(room.id, u.op, until, now)]);
+  return json({ ok: true, until });
+};
+// POST /api/chat/etyping { c, on: false to say "stopped" }: I am typing in this chat. The device sends it every 4 s at most while keys are pressed.
+CHAT_POST.etyping = async (u, env, b) => {
+  const room = await chatRoom(env, u, b.c); if (!room) return chatGone();
+  const now = Date.now(), on = b.on !== false && b.on !== 0, k = room.id + '|' + u.op, last = CHAT_E.typ.get(k) || 0;
+  if (on ? now - last < CHAT_E.TYPE_GAP : last === -1) return json({ ok: true }); // said a moment ago
+  if (CHAT_E.typ.size > 5000) CHAT_E.typ.clear(); CHAT_E.typ.set(k, on ? now : -1);
+  await env.DB.prepare(`INSERT INTO chat_e_typing (chat, uid, at) VALUES (?1, ?2, ?3) ON CONFLICT(chat, uid) DO UPDATE SET at = excluded.at
+    WHERE (excluded.at = 0 AND chat_e_typing.at > 0) OR excluded.at - chat_e_typing.at >= ?4`).bind(room.id, u.op, on ? now : 0, CHAT_E.TYPE_GAP).run();
+  return json({ ok: true });
+};
+// Does a message's meta say it mentions this user? Looked for: meta.mentions (also meta.mention / meta.men / meta.ats) as a list of user ids
+// (or of { id | u | uid }), or as an object with user ids as keys. No such field: no mention.
+const chatEMention = (meta, me) => { if (!meta || typeof meta !== 'object') return false;
+  for (const k of ['mentions', 'mention', 'men', 'ats']) { const v = meta[k]; if (!v || typeof v !== 'object') continue;
+    if (Array.isArray(v) ? v.some(x => x === me || (x && typeof x === 'object' && (x.id === me || x.u === me || x.uid === me))) : Object.prototype.hasOwnProperty.call(v, me) && !!v[me]) return true; }
+  return false; };
+// Rides on every poll. Events: { k: 'epres', now, on: { user id: last active (ms) }, typ: [[chat, user id, at]] } (left out when there is nothing to say) and,
+// when chats of mine changed, { k: 'emute', m: { chat id: until }, at: { chat id: id of the newest unread message that mentions me } } for those that are muted.
+// A failure here (say, the tables are not there yet) never breaks the poll: the base events go out without these.
+const chatEEvents = async (u, env, x) => {
+  try {
+    const now = Date.now(), me = u.op, st = [], ev = [], live = x.live || [];
+    if (now - (CHAT_E.pres.get(me) || 0) >= CHAT_E.PRES) { if (CHAT_E.pres.size > 5000) CHAT_E.pres.clear(); CHAT_E.pres.set(me, now); // at most one presence write a minute per user
+      st.push(env.DB.prepare('INSERT INTO chat_e_pres (uid, at) VALUES (?1, ?2) ON CONFLICT(uid) DO UPDATE SET at = excluded.at WHERE excluded.at - chat_e_pres.at >= ?3').bind(me, now, CHAT_E.PRES - 5000)); }
+    const i0 = st.length;
+    // who is typing in a chat of mine (both of us members now)
+    st.push(env.DB.prepare('SELECT t.chat, t.uid, t.at FROM chat_e_typing t JOIN chat_members a ON a.chat = t.chat AND a.uid = ?1 AND a.gone = 0 JOIN chat_members b ON b.chat = t.chat AND b.uid = t.uid AND b.gone = 0 WHERE t.at > ?2 AND t.uid != ?1').bind(me, now - CHAT_E.TYPE));
+    // presence: those who share a chat with me and were noted in the last 70 s (every device asks at least every 30 s, so it sees each note) …
+    st.push(env.DB.prepare('SELECT p.uid, p.at FROM chat_e_pres p WHERE p.at > ?2 AND p.uid != ?1 AND EXISTS (SELECT 1 FROM chat_members a JOIN chat_members b ON b.chat = a.chat AND b.uid = p.uid AND b.gone = 0 WHERE a.uid = ?1 AND a.gone = 0)').bind(me, now - CHAT_E.DELTA));
+    if (live.length) { const ids = JSON.stringify(live.map(r => r.id));
+      // … and, for the chats in this answer (all of them on a first ask), the last time of every member, for "last seen"
+      st.push(env.DB.prepare('SELECT p.uid, p.at FROM chat_e_pres p WHERE p.uid != ?1 AND p.uid IN (SELECT m.uid FROM chat_members m WHERE m.gone = 0 AND m.chat IN (SELECT value FROM json_each(?2)))').bind(me, ids));
+      st.push(env.DB.prepare('SELECT chat, until FROM chat_e_mute WHERE uid = ?1 AND chat IN (SELECT value FROM json_each(?2))').bind(me, ids)); }
+    const res = await env.DB.batch(st), typ = res[i0].results.map(r => [r.chat, r.uid, r.at]), on = {};
+    for (const r of res[i0 + 1].results.concat(live.length ? res[i0 + 2].results : [])) on[r.uid] = r.at;
+    if (typ.length || Object.keys(on).length) ev.push({ k: 'epres', now, on, typ });
+    const m = {}; if (live.length) for (const r of res[i0 + 3].results) if (r.until === 0 || r.until > now) m[r.chat] = r.until;
+    if (Object.keys(m).length) { const at = {}, q = live.filter(r => Object.prototype.hasOwnProperty.call(m, r.id) && r.unread > 0).slice(0, 10);
+      if (q.length) { const like = '%"' + me.replace(/[\\%_]/g, '\\$&') + '"%'; // a muted chat with unread messages: is one of them a mention of me?
+        const rs = await env.DB.batch(q.map(r => env.DB.prepare("SELECT id, meta FROM chat_msgs WHERE chat = ?1 AND id > ?2 AND uid != ?3 AND del = 0 AND meta LIKE ?4 ESCAPE '\\' ORDER BY id DESC LIMIT 20").bind(r.id, r.seen, me, like)));
+        q.forEach((r, i) => { const hit = rs[i].results.find(y => chatEMention(chatMeta(y.meta), me)); if (hit) at[r.id] = hit.id; }); }
+      ev.push({ k: 'emute', m, at }); }
+    return ev;
+  } catch (e) { return []; }
+};
+chatEEvents.always = true; CHAT_EVENTS.push(chatEEvents);
+// ---- end chat e ----
 async function chat(u, env, request, url, parts) {
   if (!has(u, 'chat', 'v')) return fail(403, 'permission_denied', 'Chat is not switched on for your role');
   const b = parts[1] || '', get = request.method === 'GET' || request.method === 'HEAD';

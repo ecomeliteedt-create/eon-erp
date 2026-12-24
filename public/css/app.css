@@ -1014,6 +1014,21 @@ dialog.edpph img{display:block;max-width:100%;max-height:78vh;margin:0 auto 10px
  .tcpic{width:220px;height:165px}.tciname{flex-wrap:wrap}.tciname button,.tcp .xs{min-height:44px}
  body.tcfull{overflow:hidden}body.tcfull #bnav{display:none}
 }
+/* chat e */
+.tcli.tcemu .tcn{background:var(--line);color:var(--mute)}
+.tcemi{margin-right:4px;font-size:11px;filter:grayscale(1);opacity:.75}.tceat{margin-right:4px;color:var(--ind);font-weight:700}
+.tcav.tceon{position:relative}.tcav.tceon::after{content:"";position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:var(--grn);border:2px solid var(--solid);box-sizing:border-box}
+.tclt small.tcety,.tcht small.tcest.on,.tcepr.on{color:var(--grn)}.tcli.tcetp .tclt small[data-noi18n],.tcht.tcehas small[data-noi18n]{display:none}
+.tchh{min-width:0}.tcht{min-width:0}#tcHeadBtns [data-ha="emute"]{min-width:40px;padding:4px 8px;font-size:16px;line-height:1}
+.tcetyp{display:flex;gap:8px;align-items:center;padding:0 14px 6px;background:var(--soft);color:var(--mute);font-size:13px}.tcetyp[hidden]{display:none}
+.tcedots{display:inline-flex;gap:3px}.tcedots i{width:5px;height:5px;border-radius:50%;background:var(--mute);animation:tcedot 1.2s infinite ease-in-out}.tcedots i:nth-child(2){animation-delay:.2s}.tcedots i:nth-child(3){animation-delay:.4s}
+@keyframes tcedot{0%,60%,100%{opacity:.3}30%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.tcedots i{animation:none;opacity:.6}}
+.tcepn{flex:1 1 auto;display:grid;min-width:0}.tcepr{color:var(--mute);font-size:12.5px}
+.tceq{display:grid;gap:2px;padding:6px 10px;border-left:3px solid var(--ind);border-radius:6px;background:var(--soft)}.tceq>span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}.tceq small{color:var(--mute);font-size:12.5px}
+.tceh{display:block;margin:8px 0 2px;padding:0 8px;font-size:13px;color:var(--mute)}.tceh .tck{letter-spacing:-2px;margin:0 4px 0 0}.tcetm{flex:none;color:var(--mute);font-size:12.5px;white-space:nowrap}
+.tcemo{display:grid;gap:8px}.tcemo button{min-height:44px}#tceMuteOff[hidden]{display:none}
+@media (max-width:700px){#tcHeadBtns [data-ha="emute"]{min-width:44px}.tcetyp{padding:0 10px 6px}}
 /* A user with only the EDP right: no search, no stock alerts, no SJIT link */
 .edponly #searchBtn,.edponly #bell,.edponly .sjitlink,.edponly #kpis{display:none!important}
 /* phone parity: the label window's stock note (phones hide the In stock column) and the Sort box of card tables (no header row to tap) */
