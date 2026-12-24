@@ -958,12 +958,12 @@ async function chatPoll(u, env, url) {
   let reset = false; const mine = live.some(r => r.id === open);
   if (live.length) {
     const ids = JSON.stringify(live.map(r => r.id)), st = [
-      env.DB.prepare("SELECT m.chat, m.uid, m.seen, m.gone, json_extract(d.data,'$.name') AS n FROM chat_members m LEFT JOIN docs d ON d.col = 'ops' AND d.id = m.uid AND d.deleted = 0 WHERE m.chat IN (SELECT value FROM json_each(?)) ORDER BY m.at, m.uid").bind(ids),
+      env.DB.prepare("SELECT m.chat, m.uid, m.seen, m.gone, json_extract(d.data,'$.name') AS n, COALESCE(json_extract(d.data,'$.active'), 1) AS act FROM chat_members m LEFT JOIN docs d ON d.col = 'ops' AND d.id = m.uid AND d.deleted = 0 WHERE m.chat IN (SELECT value FROM json_each(?)) ORDER BY m.at, m.uid").bind(ids),
       env.DB.prepare('SELECT id, chat, uid, at, kind, substr(body, 1, 140) AS body, img, del FROM chat_msgs WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(live.map(r => r.last).filter(Boolean)))];
     if (mine) st.push(env.DB.prepare(CHAT_MSG + ' WHERE m.chat = ? AND m.ver > ? ORDER BY m.id LIMIT 101').bind(open, since));
     const [mem, last, chg] = await env.DB.batch(st);
     const M = {}, L = {};
-    mem.results.forEach(r => (M[r.chat] = M[r.chat] || []).push({ id: r.uid, name: r.n == null ? (r.uid === 'dev' ? 'Admin' : 'Former user') : String(r.n), ...(r.gone ? { gone: 1 } : { seen: r.seen }) })); // those who left: the name only, for their old messages
+    mem.results.forEach(r => (M[r.chat] = M[r.chat] || []).push({ id: r.uid, name: r.n == null ? (r.uid === 'dev' ? 'Admin' : 'Former user') : String(r.n), ...(r.gone ? { gone: 1 } : { seen: r.seen, ...((r.n == null && r.uid !== 'dev') || !r.act ? { off: 1 } : {}) }) })); // off: deleted or paused, cannot read any more ("read by everyone" does not wait for them) // those who left: the name only, for their old messages
     last.results.forEach(r => L[r.chat] = { id: r.id, u: r.uid, at: r.at, kind: r.kind || 'text', t: r.del ? '' : r.body || '', img: r.del ? 0 : r.img ? 1 : 0, del: r.del ? 1 : 0 });
     live.forEach(r => ev.push({ k: 'chat', chat: { id: r.id, kind: r.kind, name: r.kind === 'g' ? r.name || '' : '', by: r.by, seen: r.seen, unread: r.unread, last: L[r.id] || null, members: M[r.id] || [] } }));
     if (mine) { if (chg.results.length > 100) reset = true; else chg.results.forEach(r => ev.push({ k: 'msg', m: chatMsg(r) })); }

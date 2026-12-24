@@ -103,4 +103,19 @@ await test('chat f: when the group\'s maker leaves, a user who was deleted or pa
   eq((await a.P('leave', { c: h }, 'uc')).status, 200);
   eq(a.DB.raw.prepare('SELECT by FROM chat_rooms WHERE id = ?').get(h).by, 'ub');
 });
+
+await test('chat f: a deleted or paused member is marked, so "read by everyone" does not wait for them', async () => {
+  const a = await chatApp();
+  a.seed('ops', 'up', { name: 'Paused Test', role: 'staff' }); a.seed('ops', 'uq', { name: 'Deleted Test', role: 'staff' });
+  const g = (await a.P('group', { name: 'Tick Team', members: ['ub', 'up', 'uq'] }, 'ua')).body.c;
+  a.DB.raw.prepare("UPDATE docs SET data = json_set(data, '$.active', json('false')) WHERE col = 'ops' AND id = 'up'").run();
+  a.DB.raw.prepare("UPDATE docs SET deleted = 1 WHERE col = 'ops' AND id = 'uq'").run();
+  const m = await a.say(g, 'ua', 'did you all see this?');
+  await a.P('read', { c: g, id: m.id }, 'ub');
+  const mem = (await a.poll('ua')).chats[0].members, by = id => mem.find(x => x.id === id);
+  eq([by('ub').off, by('ua').off], [undefined, undefined], 'active members are not marked');
+  eq([by('up').off, by('uq').off], [1, 1], 'the paused and the deleted user are marked');
+  eq(by('up').name, 'Paused Test'); eq(by('uq').name, 'Former user');
+  ok(mem.filter(x => x.id !== 'ua' && !x.off).every(x => x.seen >= m.id), 'everyone who can still read has read it');
+});
 done();

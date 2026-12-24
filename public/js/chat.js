@@ -116,7 +116,7 @@ function tcDrawList() {
     || `<p class="empty">${q ? 'No chat with this name.' : TC.first ? 'Loading…' : 'No chats yet. Press “New chat” to message someone.'}</p>`;
   if (TC.sigL !== h) { TC.sigL = h; $('tcList').innerHTML = h; }
 }
-const tcTick = (c, m) => { if (m.pend) return m.fail ? '<i class="tck bad" title="Not sent">⚠</i>' : '<i class="tck" title="Sending">🕓</i>'; const o = tcOthers(c); return o.length && o.every(x => x.seen >= m.id) ? `<i class="tck rd" title="${c.kind === 'g' ? 'Read by everyone' : 'Read'}">✓✓</i>` : '<i class="tck" title="Sent">✓</i>'; };
+const tcTick = (c, m) => { if (m.pend) return m.fail ? '<i class="tck bad" title="Not sent">⚠</i>' : '<i class="tck" title="Sending">🕓</i>'; const o = tcOthers(c).filter(x => !x.off || c.kind !== 'g'); return o.length && o.every(x => x.seen >= m.id) ? `<i class="tck rd" title="${c.kind === 'g' ? 'Read by everyone' : 'Read'}">✓✓</i>` : '<i class="tck" title="Sent">✓</i>'; };
 function tcMsgHtml(c, m, showWho, by) {
   const mine = m.u === TC.me, sel = TC.sel === m.id, re = m.re && by && by.get(m.re.id) && by.get(m.re.id).del ? { ...m.re, del: 1, t: '', img: 0 } : m.re; // a quoted message that was deleted since shows as deleted
   const q = re ? `<button type="button" class="tcq" data-q="${re.id}" data-noi18n><b>${esc(tcWho(c, re.u))}</b><span>${esc(tcPrev(c, re))}</span></button>` : '';
