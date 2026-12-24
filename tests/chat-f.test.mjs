@@ -58,4 +58,18 @@ await test('chat f: a member removed while their message is on its way does not 
   eq(n(a, 'SELECT COUNT(*) AS n FROM chat_imgs'), 0, 'and no photo was kept');
   eq((await a.poll('ua')).chats[0].last.t, 'before');
 });
+
+await test('chat f: the per-minute limits hold when many messages are sent at the same moment', async () => {
+  const a = await chatApp(), c = await a.open('ua', 'ub');
+  const r = await Promise.all(Array.from({ length: 45 }, (_, i) => a.P('send', { c, text: 'burst ' + i }, 'ua')));
+  eq(r.filter(x => x.status === 200).length, 30, '30 messages a minute, not more');
+  eq(r.filter(x => x.status === 429).length, 15, 'the rest are told to wait');
+  eq(n(a, "SELECT COUNT(*) AS n FROM chat_msgs WHERE uid = 'ua'"), 30);
+  const p = await Promise.all(Array.from({ length: 14 }, () => a.P('send', { c, img: PIC }, 'ub')));
+  eq(p.filter(x => x.status === 200).length, 10, '10 photos a minute'); eq(p.filter(x => x.status === 429).length, 4);
+  eq(n(a, 'SELECT COUNT(*) AS n FROM chat_imgs'), 10);
+  eq((await a.P('send', { c, text: 'text still goes' }, 'ub')).status, 200, 'the photo limit does not stop a text');
+  a.DB.raw.prepare("UPDATE chat_msgs SET at = at - 61000").run();
+  eq((await a.P('send', { c, text: 'a minute later' }, 'ua')).status, 200);
+});
 done();
