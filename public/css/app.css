@@ -1014,6 +1014,10 @@ dialog.edpph img{display:block;max-width:100%;max-height:78vh;margin:0 auto 10px
  .tcpic{width:220px;height:165px}.tciname{flex-wrap:wrap}.tciname button,.tcp .xs{min-height:44px}
  body.tcfull{overflow:hidden}body.tcfull #bnav{display:none}
 }
+/* chat f */
+/* a long group or user name is cut with … instead of pushing the header's buttons off the screen */
+.tchh,.tcht{min-width:0}.tch>.ib,.tchb{flex:none}
+/* end chat f */
 /* A user with only the EDP right: no search, no stock alerts, no SJIT link */
 .edponly #searchBtn,.edponly #bell,.edponly .sjitlink,.edponly #kpis{display:none!important}
 /* phone parity: the label window's stock note (phones hide the In stock column) and the Sort box of card tables (no header row to tap) */
