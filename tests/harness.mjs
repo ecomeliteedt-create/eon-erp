@@ -19,6 +19,7 @@ class Stmt {
 export function makeDb() {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync(path.join(root, 'schema.sql'), 'utf8'));
+  db.exec(readFileSync(path.join(root, 'schema-chat.sql'), 'utf8')); // team chat tables
   return {
     raw: db,
     prepare: sql => new Stmt(db, sql),

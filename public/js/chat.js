@@ -1,0 +1,336 @@
+/* ---------- Team chat ----------
+   Direct chats between two users and group chats, for the staff of this app only.
+   Nothing here goes through the app's data sync: the server keeps chats in their own tables and this file asks
+   GET /api/chat/poll?since=V ("what changed for me after change number V") every 4 s while the Chat screen is open and
+   the page is in front, every 30 s otherwise (for the unread badge and pop-ups), and loads a chat's messages a page at a time.
+   Photos use the same small-JPEG rules as the app's other photos (imgToData, 700,000 letters at most) and are fetched when shown.
+   Right: 'chat' (Roles & rights; on unless unticked). The server checks membership on every request. Loaded after edp.js. */
+const TC = { on: false, v: 0, me: '', chats: {}, M: {}, open: '', sel: 0, re: null, ph: '', imgs: {}, t: 0, p: null, fails: 0, mark: 0, first: true, q: '', draft: {}, sigL: null, sigM: null, sigH: null, reading: false, people: [], nd: { mode: 'one', q: '', pick: new Set() }, info: { add: false, pick: new Set() } };
+/* ----- places where another feature plugs in (each from its own file, loaded after this one) -----
+   TC_KIND[kind] = { html(c, m) → HTML of the message's body (escape what you show: esc()), prev(m) → one line of text for the chat list and quotes }
+       how a message of that kind is drawn (m.kind, m.meta come from the server: CHAT_KINDS in the API file). 'text' is built in.
+   TC_ACT.push({ id, label(c, m) → text, show(c, m) → true/false, run(c, m) })   one more button in the row under a tapped message
+   TC_BTN.push({ id, icon, title, show(c) → true/false, run(c) })                one more button beside the photo button of the message box
+   TC_HEAD.push({ id, label(c) → text, show(c) → true/false, run(c) })           one more button in the open chat's header
+   TC_EV[k] = (e, x) => …        what to do with a poll event { k, … }; x = { since, c: the chat the 'msg' events are for, msgs: [] };
+       return false when nothing on screen changes. Built in: 'chat', 'gone', 'msg'.
+   Helpers for them: tcApi(path, body) (GET without body, POST with), tcPush(chatId, { text, kind, meta, img, re }) sends a message,
+   tcDraw() draws the screen again, tcNow() asks the server at once, TC.chats[id] / TC.M[id].list / TC.me / TC.open hold the state. */
+const TC_KIND = {}, TC_ACT = [], TC_BTN = [], TC_HEAD = [], TC_EV = {};
+const TC_FAST = 4000, TC_SLOW = 30000, TC_MAX = 4000, TC_IMG = 700000;
+const tcApi = async (p, body) => (await window.cfApi('chat/' + p, body ? { method: 'POST', body: JSON.stringify(body) } : undefined)).json();
+const tcOn = () => typeof window.cfApi === 'function' && !local && ready && tabOK('chat') && !document.body.classList.contains('gated') && !document.body.classList.contains('locked');
+const tcPhone = () => matchMedia('(max-width:700px)').matches;
+const tcOthers = c => (c.members || []).filter(m => m.id !== TC.me);
+const tcTitle = c => c.kind === 'g' ? c.name || 'Group' : (tcOthers(c)[0] || {}).name || 'User';
+const tcWho = (c, id) => id === TC.me ? 'You' : ((c.all || c.members || []).find(m => m.id === id) || {}).name || 'Former member'; // all: with those who left, so their old messages keep their name
+const tcIni = n => { const w = String(n || '?').trim().split(/\s+/); return ((w[0] || '?')[0] + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase(); };
+const tcHue = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
+const tcAv = (c, cls = '') => c.kind === 'g' ? `<span class="tcav g ${cls}" aria-hidden="true">👥</span>` : `<span class="tcav ${cls}" style="--h:${tcHue(tcTitle(c))}" aria-hidden="true" data-noi18n>${esc(tcIni(tcTitle(c)))}</span>`;
+const tcDayOf = t => ymd(new Date(t));
+const tcDayName = d => d === today() ? 'Today' : d === addDays(today(), -1) ? 'Yesterday' : fD(d);
+const tcWhen = t => { const d = tcDayOf(t); return d === today() ? fT(t) : d === addDays(today(), -1) ? 'Yesterday' : fD(d).slice(0, 6); };
+// Message text: everything is escaped; only http(s) links become links.
+function tcText(s) {
+  return String(s || '').split(/(https?:\/\/[^\s<>"']+)/g).map((p, i) => { if (!(i % 2)) return esc(p);
+    const m = p.match(/^(.*?)([.,;:!?)\]]*)$/), u = m[1]; return /^https?:\/\/[^.\s]+/.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow">${esc(u)}</a>${esc(m[2])}` : esc(p); }).join('');
+}
+const tcPrev = (c, m) => !m ? '' : m.del ? 'Message deleted' : m.kind && m.kind !== 'text' ? (TC_KIND[m.kind] && TC_KIND[m.kind].prev ? String(TC_KIND[m.kind].prev(m, c) || '') : String(m.t || 'Message')).slice(0, 90) : (m.img ? '📷 ' + (m.t ? '' : 'Photo') : '') + String(m.t || '').replace(/\s+/g, ' ').slice(0, 90);
+const tcUnread = () => Object.values(TC.chats).reduce((a, c) => a + (c.unread || 0), 0);
+function tcBadge() {
+  const n = tcOn() ? tcUnread() : 0, txt = n > 99 ? '99+' : String(n);
+  ['tcTabN', 'tcBnN', 'tcMoreN'].forEach(id => { const el = $(id); if (!el) return; el.textContent = txt; el.hidden = !n || (id === 'tcMoreN' && !!$('bnChat') && !$('bnChat').classList.contains('hide')); });
+}
+
+/* ----- asking the server ----- */
+function tcLoop() {
+  clearTimeout(TC.t); if (!TC.on) return;
+  // in the background the app asks only when a pop-up could be shown (notifications on and allowed); otherwise it waits until the page is in front again
+  if (document.hidden && !(ntOn() && ((typeof DESK === 'object' && DESK && DESK.notification) || ('Notification' in window && Notification.permission === 'granted')))) return;
+  const base = !document.hidden && tab === 'chat' ? TC_FAST : TC_SLOW;
+  TC.t = setTimeout(tcPoll, TC.fails ? Math.min(60000, base * 2 ** TC.fails) : base);
+}
+function tcPoll() { // one request at a time; whoever asks while one is running gets that one
+  clearTimeout(TC.t);
+  if (!tcOn()) { TC.on = false; return Promise.resolve(); }
+  if (TC.p) return TC.p;
+  const open = tab === 'chat' && TC.M[TC.open] && TC.M[TC.open].loaded ? TC.open : '', since = TC.v;
+  return TC.p = tcApi('poll?since=' + since + (open ? '&c=' + encodeURIComponent(open) : '')).then(j => { TC.fails = 0; tcTake(j, since); },
+    e => { TC.fails++; if (e && (e.code === 'permission_denied' || e.code === 'unauthenticated')) { TC.on = false; tcBadge(); } }).finally(() => { TC.p = null; tcLoop(); });
+}
+const tcNow = async () => { if (TC.p) await TC.p; await tcPoll(); }; // after a change of my own: ask again, once the running request is back
+TC_EV.gone = e => { const was = TC.chats[e.c]; delete TC.chats[e.c]; delete TC.M[e.c]; if (TC.open === e.c) { TC.open = ''; if (tab === 'chat') { location.hash = 'chat'; if (was) toast('You are no longer in ' + tcTitle(was) + '.'); } } };
+TC_EV.chat = (e, x) => { const c = e.chat, prev = TC.chats[c.id]; c.all = c.members || []; c.members = c.all.filter(m => !m.gone); TC.chats[c.id] = c;
+  if (x.since > 0 && c.last && !c.last.del && c.last.u !== TC.me && c.unread > 0 && (!prev || !prev.last || c.last.id > prev.last.id)) tcNotify(c);
+  // this answer has no messages for the chat: what is loaded of it is out of date
+  if (c.id !== x.c && TC.M[c.id] && TC.M[c.id].loaded && (!prev || (c.last && c.last.id) !== (prev.last && prev.last.id) || (c.last && c.last.del) !== (prev.last && prev.last.del))) { if (c.id === TC.open && tab === 'chat') tcLoad(c.id); else delete TC.M[c.id]; } };
+TC_EV.msg = (e, x) => { x.msgs.push(e.m); };
+function tcTake(j, since) {
+  if (j.reset) { TC.v = 0; TC.chats = {}; TC.M = {}; TC.first = true; TC.fails = 1; return; } // the server's numbers started again: load everything again on the next ask
+  if (j.me) TC.me = j.me;
+  const x = { since, c: j.c || '', msgs: [] }; let chg = false;
+  for (const e of j.ev || []) { const f = TC_EV[e.k]; if (f) try { if (f(e, x) !== false) chg = true; } catch (err) { console.error(err); } }
+  if (x.c && TC.M[x.c] && TC.M[x.c].loaded) { if (j.stale) tcLoad(x.c); else if (x.msgs.length) tcMerge(TC.M[x.c], x.msgs); }
+  TC.v = j.v;
+  if (chg || TC.first) { TC.first = false; tcBadge(); if (tab === 'chat') renderTab(); }
+}
+function tcMerge(S, msgs) {
+  const by = new Map(S.list.map(m => [m.id, m]));
+  msgs.forEach(m => by.set(m.id, m));
+  S.list = [...by.values()].sort((a, b) => (a.pend ? 1 : 0) - (b.pend ? 1 : 0) || (a.pend ? a.at - b.at : a.id - b.id));
+}
+async function tcLoad(c, older) {
+  const S = TC.M[c] = TC.M[c] || { list: [], more: false, loaded: false, busy: false };
+  if (S.busy) { if (!older) S.again = true; return; }
+  S.busy = true;
+  try {
+    const first = older ? (S.list.find(m => !m.pend) || {}).id || 0 : 0, j = await tcApi('msgs?c=' + encodeURIComponent(c) + (first ? '&before=' + first : ''));
+    if (TC.M[c] !== S) return;
+    if (older) { TC.keep = true; tcMerge(S, j.msgs); S.more = j.more; }
+    else { const have = S.list.filter(m => !m.pend), joins = S.loaded && have.length && j.msgs.length && j.msgs[0].id <= have[have.length - 1].id; // the new page reaches what is already shown: the older pages stay
+      if (!joins) { S.list = S.list.filter(m => m.pend); S.more = j.more; } tcMerge(S, j.msgs); S.loaded = true; S.err = ''; }
+  } catch (e) { if (TC.M[c] === S) { S.err = e && e.code === 'unavailable' ? 'No connection. Messages will load when it is back.' : failMsg(e); if (!S.loaded) setTimeout(() => { if (TC.open === c && tab === 'chat' && TC.M[c] === S && !S.loaded) tcLoad(c); }, 5000); } }
+  finally { S.busy = false; }
+  if (TC.M[c] !== S) return;
+  const sum = TC.chats[c], top = (S.list.filter(m => !m.pend).pop() || {}).id || 0;
+  if (S.again || (S.loaded && !older && sum && sum.last && sum.last.id > top)) { S.again = false; return tcLoad(c); } // a message came while this page was on its way
+  if (tab === 'chat' && TC.open === c) tcDraw();
+}
+function tcNotify(c) {
+  if (!ntOn() || !document.hidden || typeof ntPop !== 'function') return;
+  const who = tcWho(c, c.last.u); ntPop('💬 ' + (c.kind === 'g' ? tcTitle(c) + ' · ' + who : who) + ': ' + tcPrev(c, c.last));
+}
+async function tcRead(c, id) {
+  if (TC.reading) return; TC.reading = true;
+  try { const j = await tcApi('read', { c, id }); const s = TC.chats[c]; if (s) { s.seen = Math.max(s.seen || 0, j.seen || 0); s.unread = 0; tcBadge(); tcDrawList(); } } catch (e) {}
+  TC.reading = false;
+}
+
+/* ----- drawing ----- */
+function tcDrawList() {
+  const q = TC.q.trim().toLowerCase();
+  const list = Object.values(TC.chats).filter(c => (c.last || c.kind === 'g' || c.id === TC.open || c.by === TC.me) && (!q || tcTitle(c).toLowerCase().includes(q) || (c.kind === 'g' && tcOthers(c).some(m => String(m.name).toLowerCase().includes(q)))))
+    .sort((a, b) => ((b.last && b.last.at) || 0) - ((a.last && a.last.at) || 0) || cmp(tcTitle(a), tcTitle(b)));
+  const h = list.map(c => { const m = c.last, pre = !m ? 'No messages yet' : (m.u === TC.me ? 'You: ' : c.kind === 'g' ? tcWho(c, m.u).split(' ')[0] + ': ' : '') + tcPrev(c, m);
+    return `<button type="button" class="tcli${c.id === TC.open ? ' on' : ''}" data-c="${esc(c.id)}">${tcAv(c)}<span class="tclt"><b data-noi18n>${esc(tcTitle(c))}</b><small data-noi18n>${esc(pre)}</small></span><span class="tclr"><small>${m ? esc(tcWhen(m.at)) : ''}</small>${c.unread ? `<i class="tcn" aria-label="${c.unread} unread">${c.unread > 99 ? '99+' : c.unread}</i>` : ''}</span></button>`; }).join('')
+    || `<p class="empty">${q ? 'No chat with this name.' : TC.first ? 'Loading…' : 'No chats yet. Press “New chat” to message someone.'}</p>`;
+  if (TC.sigL !== h) { TC.sigL = h; $('tcList').innerHTML = h; }
+}
+const tcTick = (c, m) => { if (m.pend) return m.fail ? '<i class="tck bad" title="Not sent">⚠</i>' : '<i class="tck" title="Sending">🕓</i>'; const o = tcOthers(c); return o.length && o.every(x => x.seen >= m.id) ? `<i class="tck rd" title="${c.kind === 'g' ? 'Read by everyone' : 'Read'}">✓✓</i>` : '<i class="tck" title="Sent">✓</i>'; };
+function tcMsgHtml(c, m, showWho, by) {
+  const mine = m.u === TC.me, sel = TC.sel === m.id, re = m.re && by && by.get(m.re.id) && by.get(m.re.id).del ? { ...m.re, del: 1, t: '', img: 0 } : m.re; // a quoted message that was deleted since shows as deleted
+  const q = re ? `<button type="button" class="tcq" data-q="${re.id}" data-noi18n><b>${esc(tcWho(c, re.u))}</b><span>${esc(tcPrev(c, re))}</span></button>` : '';
+  const src = m.img ? (m.local || TC.imgs[m.id] || '') : '', pic = m.img ? `<button type="button" class="tcpic" data-pic="${esc(m.id)}" aria-label="Open photo"><img alt="Photo"${typeof src === 'string' && src ? ` src="${esc(src)}"` : ''}></button>` : '';
+  const K = m.kind && m.kind !== 'text' ? TC_KIND[m.kind] : null;
+  const body = m.del ? '<div class="tctx tcdel">🚫 Message deleted</div>' : K && K.html ? K.html(c, m) : m.kind && m.kind !== 'text' && !m.t ? '<div class="tctx tcdel">This kind of message needs the newest version of the app. Reload the page.</div>' : (m.t ? `<div class="tctx" data-noi18n>${tcText(m.t)}</div>` : '');
+  const acts = sel && !m.del ? `<div class="tca">${m.pend ? (m.fail ? '<button type="button" data-ma="retry">Try again</button><button type="button" data-ma="drop">Remove</button>' : '') : `<button type="button" data-ma="reply">↩ Reply</button>${m.t ? '<button type="button" data-ma="copy">Copy</button>' : ''}${TC_ACT.filter(a => a.show(c, m)).map(a => `<button type="button" data-ma="x:${esc(a.id)}">${esc(a.label(c, m))}</button>`).join('')}${mine ? '<button type="button" data-ma="del" class="tcdanger">Delete</button>' : ''}`}</div>` : '';
+  return `<div class="tcb ${mine ? 'me' : 'ot'}${sel ? ' sel' : ''}${m.fail ? ' fail' : ''}" data-m="${esc(m.id)}"><div class="tcbb">${showWho ? `<b class="tcwho" data-noi18n style="--h:${tcHue(tcWho(c, m.u))}">${esc(tcWho(c, m.u))}</b>` : ''}${q}${pic}${body}<small class="tct">${m.fail ? 'Not sent · tap to try again ' : ''}${esc(fT(m.at))}${mine && !m.del ? ' ' + tcTick(c, m) : ''}</small></div>${acts}</div>`;
+}
+function tcDrawConv() {
+  const c = TC.chats[TC.open], box = $('tcMsgs');
+  $('tc').classList.toggle('open', !!c); $('tcEmpty').hidden = !!c; $('tcV').hidden = !c;
+  if (!c) { TC.sigM = TC.sigH = null; return; }
+  const sub = c.kind === 'g' ? (() => { const o = tcOthers(c).map(m => String(m.name).split(' ')[0]); return ['You', ...o.slice(0, 4)].join(', ') + (o.length > 4 ? ' +' + (o.length - 4) : ''); })() : '';
+  const hh = tcAv(c) + `<div class="tcht"><b data-noi18n>${esc(tcTitle(c))}</b><small data-noi18n>${esc(sub)}</small></div>`;
+  if (TC.sigH !== hh) { TC.sigH = hh; $('tcHead').innerHTML = hh; } $('tcInfo').hidden = c.kind !== 'g';
+  { const hb = TC_HEAD.filter(a => a.show(c)).map(a => `<button type="button" class="ib" data-ha="${esc(a.id)}">${esc(a.label(c))}</button>`).join(''), cb = TC_BTN.filter(a => a.show(c)).map(a => `<button type="button" class="tcatt" data-ba="${esc(a.id)}" title="${esc(a.title)}" aria-label="${esc(a.title)}">${esc(a.icon)}</button>`).join('');
+    if (TC.sigX !== hb + '|' + cb) { TC.sigX = hb + '|' + cb; $('tcHeadBtns').innerHTML = hb; $('tcBtns').innerHTML = cb; } }
+  const S = TC.M[c.id]; let h = '';
+  if (!S || !S.loaded) h = `<p class="empty">${S && S.err ? esc(S.err) : 'Loading messages…'}</p>`;
+  else {
+    if (S.more) h += '<div class="tcmore"><button type="button" id="tcOlder" class="xs">Show older messages</button></div>';
+    let day = '', lastU = '', marked = false; const by = new Map(S.list.map(m => [m.id, m]));
+    for (const m of S.list) {
+      const d = tcDayOf(m.at); if (d !== day) { day = d; lastU = ''; h += `<div class="tcd"><span>${esc(tcDayName(d))}</span></div>`; }
+      if (!marked && TC.mark > 0 && !m.pend && m.id > TC.mark && m.u !== TC.me) { marked = true; lastU = ''; h += '<div class="tcd tcnew"><span>New messages</span></div>'; }
+      h += tcMsgHtml(c, m, c.kind === 'g' && m.u !== TC.me && m.u !== lastU, by); lastU = m.u;
+    }
+    if (!S.list.length) h = '<p class="empty">No messages yet. Say hello.</p>';
+  }
+  if (TC.sigM !== h) {
+    const near = box.scrollHeight - box.scrollTop - box.clientHeight < 90, oldH = box.scrollHeight, oldT = box.scrollTop, fresh = TC.sigM === null || TC.jump;
+    TC.sigM = h; box.innerHTML = h;
+    if (fresh) { TC.jump = false; const nm = box.querySelector('.tcnew'); if (nm) nm.scrollIntoView({ block: 'center' }); else box.scrollTop = box.scrollHeight; }
+    else if (TC.keep) { TC.keep = false; box.scrollTop = oldT + (box.scrollHeight - oldH); } // older messages were added above: what was on screen stays where it is
+    else if (near) box.scrollTop = box.scrollHeight;
+    else if (box.scrollHeight > oldH) $('tcDown').hidden = false;
+    tcPics();
+  }
+  if (box.scrollHeight - box.scrollTop - box.clientHeight < 90) $('tcDown').hidden = true;
+  // the reply and photo strips above the message box
+  $('tcRe').hidden = !TC.re; if (TC.re) { $('tcReWho').textContent = tcWho(c, TC.re.u); $('tcReTx').textContent = tcPrev(c, TC.re); }
+  $('tcPh').hidden = !TC.ph; if (TC.ph && $('tcPhImg').getAttribute('src') !== TC.ph) $('tcPhImg').src = TC.ph;
+  // read mark: the chat is open and in front, so everything loaded counts as read
+  if (S && S.loaded && tab === 'chat' && !document.hidden) { const top = S.list.filter(m => !m.pend && m.u !== TC.me).pop(); if (top && top.id > (c.seen || 0)) tcRead(c.id, top.id); }
+}
+function tcDraw() { if (tab !== 'chat') return; tcDrawList(); tcDrawConv(); tcSize(); }
+// Photos are fetched when their message is on screen, and kept for as long as the page is open.
+function tcPics() {
+  $('tcMsgs').querySelectorAll('.tcpic img:not([src])').forEach(async im => {
+    const id = +im.closest('[data-pic]').dataset.pic; if (!id) return;
+    try { const p = TC.imgs[id] && typeof TC.imgs[id] !== 'string' ? TC.imgs[id] : (TC.imgs[id] = tcApi('img/' + id).then(j => safeImg(j.img) || '')); const src = await p; TC.imgs[id] = src;
+      const el = $('tcMsgs').querySelector(`[data-pic="${id}"] img`); if (el && src) el.src = src; else if (el) el.closest('.tcpic').classList.add('gone'); }
+    catch (e) { delete TC.imgs[id]; im.closest('.tcpic').classList.add('gone'); }
+  });
+}
+// The chat box fills the screen under the menu; on a phone an open chat takes the whole visible screen (above the keyboard).
+function tcSize() {
+  document.body.classList.toggle('tcfull', tab === 'chat' && !!TC.chats[TC.open] && tcPhone());
+  if (tab !== 'chat') return; const el = $('tc'), vv = window.visualViewport;
+  if (tcPhone()) { el.style.height = ''; const h = vv ? vv.height : innerHeight; el.style.setProperty('--tcvh', h + 'px'); el.style.setProperty('--tcvt', (vv ? vv.offsetTop : 0) + 'px'); el.classList.toggle('kb', h < innerHeight - 120); }
+  else el.style.height = Math.max(380, innerHeight - (el.getBoundingClientRect().top + scrollY) - 62) + 'px';
+}
+addEventListener('resize', tcSize);
+if (window.visualViewport) { visualViewport.addEventListener('resize', tcSize); visualViewport.addEventListener('scroll', tcSize); }
+
+/* ----- opening a chat, sending ----- */
+function tcOpen(id) {
+  if (TC.open && $('tcIn')) TC.draft[TC.open] = $('tcIn').value;
+  TC.open = TC.chats[id] ? id : ''; TC.sel = 0; TC.re = null; TC.ph = ''; TC.sigM = null; $('tcDown').hidden = true;
+  const c = TC.chats[TC.open]; TC.mark = c && c.unread ? c.seen || 0 : 0;
+  $('tcIn').value = (c && TC.draft[c.id]) || ''; tcGrow();
+  if (c && !(TC.M[c.id] && TC.M[c.id].loaded)) tcLoad(c.id);
+}
+function tcGrow() { const t = $('tcIn'); t.style.height = 'auto'; t.style.height = Math.min(132, Math.max(44, t.scrollHeight + 2)) + 'px'; }
+async function tcPost(c, m) {
+  m.fail = false; if (tab === 'chat' && TC.open === c) tcDraw();
+  try {
+    const j = await tcApi('send', { c, text: m.t, img: m.local || null, re: m.re ? m.re.id : null, cid: m.cid, ...(m.kind && m.kind !== 'text' ? { kind: m.kind, meta: m.meta } : {}) });
+    const S = TC.M[c]; if (j.msg.img && m.local) TC.imgs[j.msg.id] = m.local;
+    if (S) { S.list = S.list.filter(x => x !== m && x.id !== m.id); tcMerge(S, [j.msg]); }
+    const s = TC.chats[c]; if (s && (!s.last || s.last.id < j.msg.id)) s.last = { id: j.msg.id, u: j.msg.u, at: j.msg.at, kind: j.msg.kind, t: j.msg.t, img: j.msg.img, del: 0 };
+  } catch (e) { m.fail = true; if (e && e.code !== 'unavailable') { toast(failMsg(e)); if (e.code === 'not_found') tcPoll(); } }
+  if (tab === 'chat') tcDraw();
+}
+// Send a message into a chat: it shows at once as "sending" and goes to the server. f = { text, img (data URL), re (a message), kind, meta }.
+function tcPush(cid0, f) {
+  const c = TC.chats[cid0]; if (!c) return null;
+  const S = TC.M[c.id] = TC.M[c.id] || { list: [], more: false, loaded: false, busy: false }; // may be sent while the older messages are still loading
+  const cid = uid('m'), r = f.re, m = { id: 'p' + cid, cid, pend: true, c: c.id, u: TC.me, at: Date.now(), kind: f.kind || 'text', meta: f.meta ?? null, t: f.text || '', img: f.img ? 1 : 0, local: f.img || '', re: r ? { id: r.id, u: r.u, kind: r.kind, t: r.t, img: r.img, del: r.del } : null, del: 0 };
+  S.list.push(m); if (c.id === TC.open) { TC.sel = 0; TC.mark = 0; TC.jump = true; }
+  tcPost(c.id, m); return m;
+}
+function tcSend() {
+  const c = TC.chats[TC.open]; if (!c) return;
+  const text = $('tcIn').value.replace(/\r\n?/g, '\n').trim(); if (!text && !TC.ph) return;
+  if (text.length > TC_MAX) return toast('The message is too long (4,000 letters at most).');
+  const f = { text, img: TC.ph, re: TC.re }; $('tcIn').value = ''; delete TC.draft[c.id]; TC.re = null; TC.ph = ''; tcGrow();
+  tcPush(c.id, f);
+}
+$('tcForm').onsubmit = e => { e.preventDefault(); tcSend(); $('tcIn').focus(); };
+$('tcIn').addEventListener('input', tcGrow);
+$('tcIn').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !tcPhone()) { e.preventDefault(); tcSend(); } });
+$('tcFile').onchange = async () => {
+  const f = $('tcFile').files[0]; $('tcFile').value = ''; if (!f) return;
+  try { let d = await imgToData(f, 1400, 1400, .7); if (d.length > TC_IMG) d = await imgToData(f, 1000, 1000, .6);
+    if (d.length > TC_IMG || !safeImg(d)) return toast('Photo is too large. Try a smaller photo.');
+    TC.ph = d; tcDraw(); $('tcIn').focus(); }
+  catch (e) { toast('This file is not a photo the app can read.'); }
+};
+$('tcPhX').onclick = () => { TC.ph = ''; tcDraw(); };
+$('tcReX').onclick = () => { TC.re = null; tcDraw(); };
+$('tcDown').onclick = () => { const b = $('tcMsgs'); b.scrollTop = b.scrollHeight; $('tcDown').hidden = true; };
+$('tcMsgs').addEventListener('scroll', () => { const b = $('tcMsgs'); if (b.scrollHeight - b.scrollTop - b.clientHeight < 90) $('tcDown').hidden = true;
+  const S = TC.M[TC.open]; if (b.scrollTop < 60 && S && S.loaded && S.more && !S.busy) tcLoad(TC.open, true); }, { passive: true });
+$('tcMsgs').addEventListener('click', async e => {
+  const t = e.target, c = TC.chats[TC.open], S = c && TC.M[c.id]; if (!c || !S) return;
+  if (t.closest('a')) return;
+  if (t.closest('#tcOlder')) return tcLoad(c.id, true);
+  const row = t.closest('[data-m]'), m = row && S.list.find(x => String(x.id) === row.dataset.m);
+  const pic = t.closest('[data-pic]'); if (pic && m) { const src = m.local || (typeof TC.imgs[m.id] === 'string' ? TC.imgs[m.id] : ''); if (src) { $('tcBigImg').src = src; $('tcBigDlg').showModal(); } return; }
+  const q = t.closest('[data-q]'); if (q) { const el = $('tcMsgs').querySelector(`[data-m="${q.dataset.q}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); } else toast('That message is further up. Show older messages to see it.'); return; }
+  const a = t.closest('[data-ma]');
+  if (a && m) { const k = a.dataset.ma; TC.sel = 0;
+    if (k.startsWith('x:')) { const x = TC_ACT.find(y => y.id === k.slice(2)); tcDraw(); return x && x.run(c, m); }
+    if (k === 'reply') { TC.re = m; tcDraw(); return $('tcIn').focus(); }
+    if (k === 'copy') { try { await navigator.clipboard.writeText(m.t); toast('Copied'); } catch (x) { toast('Could not copy.'); } return tcDraw(); }
+    if (k === 'retry') return tcPost(c.id, m);
+    if (k === 'drop') { S.list = S.list.filter(x => x !== m); return tcDraw(); }
+    if (k === 'del') { if (!(await confirm2('Delete this message?', 'It is removed for everyone in the chat. They will see “Message deleted”.', 'Delete'))) return tcDraw();
+      try { await tcApi('del', { id: m.id }); m.del = 1; m.t = ''; m.img = 0; delete TC.imgs[m.id]; const s = TC.chats[c.id]; if (s && s.last && s.last.id === m.id) s.last = { ...s.last, del: 1, t: '', img: 0 }; } catch (x) { toast(failMsg(x)); } return tcDraw(); }
+  }
+  if (!row || !m || m.del || !t.closest('.tcbb')) { if (TC.sel) { TC.sel = 0; tcDraw(); } return; }
+  if (m.pend && !m.fail) return;
+  TC.sel = TC.sel === m.id ? 0 : m.id; tcDraw();
+  if (TC.sel) { const el = $('tcMsgs').querySelector('.tcb.sel'); if (el) el.scrollIntoView({ block: 'nearest' }); }
+});
+$('tcBigX').onclick = () => $('tcBigDlg').close();
+$('tcBigDlg').addEventListener('click', e => { if (e.target === $('tcBigDlg') || e.target === $('tcBigImg')) $('tcBigDlg').close(); });
+$('tcList').onclick = e => { const b = e.target.closest('[data-c]'); if (b) location.hash = 'chat/' + b.dataset.c; };
+$('tcQ').oninput = () => { TC.q = $('tcQ').value; tcDrawList(); };
+$('tcBack').onclick = () => { location.hash = 'chat'; };
+$('tcHeadBtns').onclick = e => { const b = e.target.closest('[data-ha]'), c = TC.chats[TC.open], a = b && TC_HEAD.find(y => y.id === b.dataset.ha); if (a && c) a.run(c); };
+$('tcBtns').onclick = e => { const b = e.target.closest('[data-ba]'), c = TC.chats[TC.open], a = b && TC_BTN.find(y => y.id === b.dataset.ba); if (a && c) a.run(c); };
+
+/* ----- new chat / new group ----- */
+const tcPeople = async () => { try { TC.people = (await tcApi('people')).people.sort((a, b) => cmp(a.name, b.name)); } catch (e) { toast(failMsg(e)); } };
+function tcDrawNew() {
+  const N = TC.nd, q = N.q.trim().toLowerCase(), list = TC.people.filter(p => !q || String(p.name).toLowerCase().includes(q)), grp = N.mode === 'grp';
+  $('tcNewSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.nm === N.mode));
+  $('tcGName').hidden = !grp; $('tcNewGo').hidden = !grp; $('tcNewGo').textContent = 'Create group' + (N.pick.size ? ' (' + N.pick.size + ')' : '');
+  $('tcNewList').innerHTML = list.map(p => grp ? `<label class="tcp"><input type="checkbox" data-pk="${esc(p.id)}"${N.pick.has(p.id) ? ' checked' : ''}><span class="tcav" style="--h:${tcHue(p.name)}" aria-hidden="true" data-noi18n>${esc(tcIni(p.name))}</span><b data-noi18n>${esc(p.name)}</b></label>`
+    : `<button type="button" class="tcp" data-to="${esc(p.id)}"><span class="tcav" style="--h:${tcHue(p.name)}" aria-hidden="true" data-noi18n>${esc(tcIni(p.name))}</span><b data-noi18n>${esc(p.name)}</b></button>`).join('')
+    || `<p class="note">${TC.people.length ? 'No one with this name.' : 'No other users have chat yet. An admin adds users in Admin Panel → Users & PIN.'}</p>`;
+}
+$('tcNew').onclick = async () => { TC.nd = { mode: 'one', q: '', pick: new Set() }; $('tcNewQ').value = ''; $('tcGName').value = ''; $('tcNewErr').textContent = ''; $('tcNewList').innerHTML = '<p class="note">Loading…</p>'; $('tcNewDlg').showModal(); await tcPeople(); tcDrawNew(); };
+$('tcNewQ').oninput = () => { TC.nd.q = $('tcNewQ').value; tcDrawNew(); };
+$('tcNewSeg').onclick = e => { const b = e.target.closest('[data-nm]'); if (!b) return; TC.nd.mode = b.dataset.nm; $('tcNewErr').textContent = ''; tcDrawNew(); if (TC.nd.mode === 'grp') $('tcGName').focus(); };
+$('tcNewX').onclick = () => $('tcNewDlg').close();
+async function tcGo(p, body) { // make or open a chat, then show it
+  const j = await tcApi(p, body); await tcNow(); $('tcNewDlg').close(); location.hash = 'chat/' + j.c;
+}
+$('tcNewList').addEventListener('click', async e => { const b = e.target.closest('[data-to]'); if (!b || b.disabled) return; b.disabled = true; try { await tcGo('open', { to: b.dataset.to }); } catch (x) { $('tcNewErr').textContent = failMsg(x); b.disabled = false; } });
+$('tcNewList').addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.pk; if (!k) return; e.target.checked ? TC.nd.pick.add(k) : TC.nd.pick.delete(k); $('tcNewGo').textContent = 'Create group' + (TC.nd.pick.size ? ' (' + TC.nd.pick.size + ')' : ''); });
+$('tcNewGo').onclick = async () => {
+  const name = $('tcGName').value.replace(/\s+/g, ' ').trim(), er = $('tcNewErr'); er.textContent = '';
+  if (!name) { er.textContent = 'Enter a group name.'; return $('tcGName').focus(); }
+  if (/[<>]/.test(name)) return er.textContent = 'The group name cannot contain < or >.';
+  if (!TC.nd.pick.size) return er.textContent = 'Tick at least one person.';
+  $('tcNewGo').disabled = true; try { await tcGo('group', { name, members: [...TC.nd.pick] }); } catch (x) { er.textContent = failMsg(x); } $('tcNewGo').disabled = false;
+};
+
+/* ----- group info: name, members, leave ----- */
+function tcDrawInfo() {
+  const c = TC.chats[TC.open]; if (!c || c.kind !== 'g') { if ($('tcInfoDlg').open) $('tcInfoDlg').close(); return; }
+  const boss = c.by === TC.me || admin, I = TC.info, here = new Set(c.members.map(m => m.id));
+  $('tcIName').value = document.activeElement === $('tcIName') ? $('tcIName').value : c.name; $('tcIName').readOnly = !boss; $('tcISave').hidden = !boss; $('tcIAdd').hidden = !boss || I.add;
+  $('tcINote').textContent = boss ? 'You can rename this group and add or remove people.' : 'Only ' + tcWho(c, c.by) + ' (who looks after this group) or an admin in it can change it.';
+  $('tcIMem').innerHTML = `<b>${c.members.length} member${c.members.length === 1 ? '' : 's'}</b>` + c.members.map(m => `<div class="tcp"><span class="tcav" style="--h:${tcHue(m.name)}" aria-hidden="true" data-noi18n>${esc(tcIni(m.name))}</span><b data-noi18n>${esc(m.id === TC.me ? m.name + ' (you)' : m.name)}</b>${m.id === c.by ? '<span class="chip rt-ch">Group admin</span>' : ''}${boss && m.id !== TC.me ? `<button type="button" class="xs tcdanger" data-rm="${esc(m.id)}" aria-label="Remove ${esc(m.name)}">Remove</button>` : ''}</div>`).join('');
+  const can = TC.people.filter(p => !here.has(p.id));
+  $('tcIAddBox').hidden = !I.add; if (I.add) $('tcIAddList').innerHTML = can.map(p => `<label class="tcp"><input type="checkbox" data-ak="${esc(p.id)}"${I.pick.has(p.id) ? ' checked' : ''}><span class="tcav" style="--h:${tcHue(p.name)}" aria-hidden="true" data-noi18n>${esc(tcIni(p.name))}</span><b data-noi18n>${esc(p.name)}</b></label>`).join('') || '<p class="note">Everyone who has chat is already in this group.</p>';
+}
+const tcEdit = async body => { const er = $('tcIErr'); er.textContent = ''; try { await tcApi('edit', { c: TC.open, ...body }); await tcNow(); tcDrawInfo(); return true; } catch (x) { er.textContent = failMsg(x); return false; } };
+$('tcInfo').onclick = () => { TC.info = { add: false, pick: new Set() }; $('tcIErr').textContent = ''; tcDrawInfo(); $('tcInfoDlg').showModal(); };
+$('tcIX').onclick = () => $('tcInfoDlg').close();
+$('tcISave').onclick = async () => { const name = $('tcIName').value.replace(/\s+/g, ' ').trim(); if (!name || /[<>]/.test(name)) return $('tcIErr').textContent = 'Enter a group name (no < or >).'; $('tcIName').blur(); if (await tcEdit({ name })) toast('Group renamed'); };
+$('tcIAdd').onclick = async () => { TC.info.add = true; TC.info.pick = new Set(); await tcPeople(); tcDrawInfo(); };
+$('tcIAddList').addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.ak; if (k) e.target.checked ? TC.info.pick.add(k) : TC.info.pick.delete(k); });
+$('tcIAddGo').onclick = async () => { if (!TC.info.pick.size) return $('tcIErr').textContent = 'Tick who to add.'; if (await tcEdit({ add: [...TC.info.pick] })) { TC.info = { add: false, pick: new Set() }; tcDrawInfo(); toast('Added to the group'); } };
+$('tcIMem').addEventListener('click', async e => { const b = e.target.closest('[data-rm]'); if (!b) return; const c = TC.chats[TC.open], m = c && c.members.find(x => x.id === b.dataset.rm); if (!m) return;
+  $('tcInfoDlg').close(); const yes = await confirm2('Remove ' + m.name + ' from ' + c.name + '?', 'They will no longer see this group or its messages.', 'Remove'); $('tcInfoDlg').showModal(); if (yes && await tcEdit({ remove: [m.id] })) toast(m.name + ' removed'); });
+$('tcILeave').onclick = async () => { const c = TC.chats[TC.open]; if (!c) return; $('tcInfoDlg').close();
+  if (!(await confirm2('Leave ' + c.name + '?', 'You will no longer see this group or its messages. Someone in the group can add you again.', 'Leave group'))) return $('tcInfoDlg').showModal();
+  try { await tcApi('leave', { c: c.id }); delete TC.chats[c.id]; delete TC.M[c.id]; TC.open = ''; location.hash = 'chat'; tcBadge(); toast('You left ' + c.name); } catch (x) { toast(failMsg(x)); } };
+
+/* ----- the screen, the badge, starting and stopping ----- */
+VIEWS.chat = () => {
+  const sub = location.hash.slice(1).split('/')[1] || '';
+  if (sub !== TC.open) { if (sub && !TC.chats[sub] && TC.first) { /* the list is still on its way: tcTake draws again */ } else if (sub && !TC.chats[sub]) { location.replace('#chat'); return; } else tcOpen(sub); }
+  tcDraw();
+};
+if (typeof MN_IC === 'object') MN_IC.chat = '💬';
+{ const m = $('bnMore'); if (m && !$('tcMoreN')) { const b = document.createElement('b'); b.className = 'tcn'; b.id = 'tcMoreN'; b.hidden = true; m.appendChild(b); }
+  // the More menu shows the unread count on its Chat button
+  if (m) m.addEventListener('click', () => setTimeout(() => { const b = document.querySelector('#mnGrid [data-mt="chat"]'), n = tcUnread(); if (b && n && !b.querySelector('.tcn')) b.insertAdjacentHTML('beforeend', `<b class="tcn">${n > 99 ? '99+' : n}</b>`); }, 0)); }
+HOOKS.push(() => {
+  // phone: Chat sits in the bottom bar when there is room (a user with few screens); otherwise it is in More, and More carries the unread count
+  const a = $('bnChat'); if (a) { const others = [...document.querySelectorAll('#bnav a[data-t]')].filter(x => x !== a && !x.classList.contains('hide')).length; a.classList.toggle('hide', !tabOK('chat') || others > 4); }
+  const on = tcOn();
+  if (on && !TC.on) { TC.on = true; TC.fails = 0; tcPoll(); }
+  else if (!on && TC.on) { TC.on = false; clearTimeout(TC.t); TC.v = 0; TC.chats = {}; TC.M = {}; TC.open = ''; TC.first = true; }
+  if (tab !== 'chat') document.body.classList.remove('tcfull');
+  tcBadge();
+});
+addEventListener('hashchange', () => { if (tab !== 'chat') document.body.classList.remove('tcfull'); if (TC.on && !TC.p) { clearTimeout(TC.t); tab === 'chat' ? tcPoll() : tcLoop(); } });
+document.addEventListener('visibilitychange', () => { if (!TC.on) return; if (document.hidden) tcLoop(); else { TC.fails = 0; tcPoll(); if (tab === 'chat') tcDraw(); } });
+addEventListener('online', () => { if (TC.on) { TC.fails = 0; tcPoll(); } });

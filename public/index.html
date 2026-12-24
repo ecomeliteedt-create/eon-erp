@@ -51,6 +51,7 @@
 <a href="#store" data-t="store"><span data-i18n="t_store">Store</span></a>
 <a href="#returns" data-t="returns"><span data-i18n="t_returns">Returns</span></a><a href="/sjit/" class="sjitlink" title="SJIT: piece tracking for SJIT warehouses"><span>SJIT</span></a>
 <a href="#edp" data-t="edp"><span>EDP</span></a>
+<a href="#chat" data-t="chat"><span data-i18n="t_chat">Chat</span><b class="tcn" id="tcTabN" hidden></b></a>
 <a href="#finance" data-t="finance"><span data-i18n="t_finance">Finance</span></a>
 <a href="#admin" data-t="admin" class="adm"><span data-i18n="t_admin">Admin Panel</span></a>
 <button class="setbtn" id="setBtn" aria-haspopup="true" aria-expanded="false" title="Settings">⚙ <span data-i18n="settings">Settings</span></button>
@@ -246,6 +247,22 @@
 <div class="edpdate" id="edpDateBox"><button type="button" id="edpPrev" aria-label="Day before">‹</button><input type="date" id="edpDate" aria-label="Report date"><button type="button" id="edpNext" aria-label="Day after">›</button><b id="edpDay"></b></div></div>
 <div id="edpBody"></div>
 <dialog id="edpPhDlg" class="edpph"><img id="edpPhImg" alt="Report photo"><div class="foot"><button type="button" id="edpPhX">Close</button></div></dialog>
+</section>
+
+<!-- Team chat: direct and group chats between the app's users; drawn by js/chat.js -->
+<section id="v-chat" hidden>
+<div class="tc card" id="tc">
+<aside class="tcl" aria-label="Chats"><div class="tclh"><input type="search" id="tcQ" placeholder="Search chats" aria-label="Search chats" autocomplete="off"><button type="button" class="b-ind" id="tcNew">+ New chat</button></div><div class="tcls" id="tcList"></div></aside>
+<div class="tcc"><p class="empty" id="tcEmpty">Choose a chat on the left, or press “New chat”.</p>
+<div class="tcv" id="tcV" hidden><div class="tch"><button type="button" class="tcback" id="tcBack" aria-label="Back to chats">‹</button><div class="tchh" id="tcHead"></div><span class="tchb" id="tcHeadBtns"></span><button type="button" class="ib" id="tcInfo" hidden>Group info</button></div>
+<div class="tcmw"><div class="tcm" id="tcMsgs" tabindex="0" role="log" aria-label="Messages"></div><button type="button" class="tcdown" id="tcDown" hidden>↓ New messages</button></div>
+<div class="tcstrip" id="tcRe" hidden><div><small>Replying to</small> <b id="tcReWho" data-noi18n></b><span id="tcReTx" data-noi18n></span></div><button type="button" id="tcReX" aria-label="Cancel reply">✕</button></div>
+<div class="tcstrip" id="tcPh" hidden><img id="tcPhImg" alt="Photo to send"><button type="button" id="tcPhX" aria-label="Remove photo">✕</button></div>
+<form class="tcf" id="tcForm" autocomplete="off"><label class="tcatt" title="Add photo"><span aria-hidden="true">📷</span><input type="file" id="tcFile" accept="image/*" aria-label="Add photo"></label><span class="tchb" id="tcBtns"></span><textarea id="tcIn" rows="1" maxlength="4000" placeholder="Message" aria-label="Message" enterkeyhint="enter"></textarea><button class="b-ind tcsend" id="tcSend" aria-label="Send" title="Send">➤</button></form></div></div>
+</div>
+<dialog id="tcBigDlg" class="edpph"><img id="tcBigImg" alt="Photo"><div class="foot"><button type="button" id="tcBigX">Close</button></div></dialog>
+<dialog id="tcNewDlg" class="sm"><div class="dlg"><h2>New chat</h2><div class="seg" id="tcNewSeg"><button type="button" data-nm="one">One person</button><button type="button" data-nm="grp">New group</button></div><input id="tcGName" maxlength="60" placeholder="Group name" aria-label="Group name" hidden><input type="search" id="tcNewQ" placeholder="Search people" aria-label="Search people" autocomplete="off"><div class="tcpl" id="tcNewList"></div><p class="err" id="tcNewErr"></p><div class="foot"><button type="button" id="tcNewX">Cancel</button><button type="button" class="b-ind" id="tcNewGo" hidden>Create group</button></div></div></dialog>
+<dialog id="tcInfoDlg" class="sm"><div class="dlg"><h2>Group info</h2><div class="tciname"><input id="tcIName" maxlength="60" aria-label="Group name"><button type="button" id="tcISave">Save name</button></div><p class="note" id="tcINote"></p><div class="tcpl" id="tcIMem"></div><button type="button" id="tcIAdd">+ Add people</button><div id="tcIAddBox" hidden><div class="tcpl" id="tcIAddList"></div><div class="foot"><button type="button" class="b-ind" id="tcIAddGo">Add to group</button></div></div><p class="err" id="tcIErr"></p><div class="foot"><button type="button" class="l tcdanger" id="tcILeave">Leave group</button><button type="button" id="tcIX">Close</button></div></div></dialog>
 </section>
 
 <!-- RETURNS: parcels that come back from Myntra, Shopdeck, Flipkart, Meesho -->
@@ -493,7 +510,7 @@
 <p class="note">Camera: if the phone asks, tap <b>Allow</b>. If live camera does not start, use <b>📸 Take photo of code</b>: the phone camera opens, you snap the label and it is read at once. A Bluetooth / USB barcode scanner also works on phones: it types the code into the scan box.</p>
 <div class="foot"><button class="b-ind" id="apClose">Close</button></div></div></dialog>
 <dialog id="mnDlg" class="mn"><div class="dlg"><div class="mnh"><b>Menu</b></div><div id="mnGrid" class="mng"></div></div></dialog>
-<nav id="bnav" aria-label="Phone navigation"><a href="#dashboard" data-t="dashboard"><i>⌂</i>Home</a><a href="#scan" data-t="scan"><i>📷</i>Quick Scan</a><a href="#overview" data-t="overview"><i>▦</i>Overview</a><a href="#inward" data-t="inward"><i>↘</i>Inward</a><a href="#outward" data-t="outward"><i>↗</i>Outward</a><a href="#edp" data-t="edp" id="bnEdp"><i>📝</i>EDP</a><a href="#" id="bnMore"><i>☰</i>More</a></nav>
+<nav id="bnav" aria-label="Phone navigation"><a href="#dashboard" data-t="dashboard"><i>⌂</i>Home</a><a href="#scan" data-t="scan"><i>📷</i>Quick Scan</a><a href="#overview" data-t="overview"><i>▦</i>Overview</a><a href="#inward" data-t="inward"><i>↘</i>Inward</a><a href="#outward" data-t="outward"><i>↗</i>Outward</a><a href="#edp" data-t="edp" id="bnEdp"><i>📝</i>EDP</a><a href="#chat" data-t="chat" id="bnChat"><i>💬</i>Chat<b class="tcn" id="tcBnN" hidden></b></a><a href="#" id="bnMore"><i>☰</i>More</a></nav>
 <datalist id="dlFac"></datalist><datalist id="dlBrand"></datalist><datalist id="dlCat"></datalist><datalist id="dlParty"></datalist><datalist id="dlVen"></datalist><datalist id="dlCus"></datalist><datalist id="dlSku"></datalist>
 <div class="keys" aria-hidden="true"><span><kbd>Alt+1…7</kbd>Menu · <kbd>Alt+8/9</kbd>In / Out</span><span><kbd>Alt+N</kbd>New</span><span><kbd>Ctrl+K</kbd>Search</span><span><kbd>Alt+Q</kbd>Quick scan</span><span><kbd>Enter</kbd>Next field</span><span><kbd>Ctrl+S</kbd>Save</span><span><kbd>Alt+E</kbd>Export PDF</span><span><kbd>Alt+L</kbd>Sign out</span><span><kbd>Esc</kbd>Cancel / Back</span></div>
 <div id="toast" role="status"></div>
@@ -511,5 +528,6 @@
 <script src="js/store.js?v=1216f"></script>
 <script src="js/returns.js?v=1216f"></script>
 <script src="js/edp.js?v=1216f"></script>
+<script src="js/chat.js?v=1216f"></script>
 </body>
 </html>
