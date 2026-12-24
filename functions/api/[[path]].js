@@ -916,7 +916,7 @@ async function chatOfMsg(env, u, id) {
 }
 // Message kinds. 'text' (with an optional photo) is built in. A feature adds its own: CHAT_KINDS.file = async (u, env, room, b) => ({ text, meta }) to save
 // (meta: a small object, kept as JSON), or ({ err: 'why not' }). The app draws a kind with TC_KIND in js/chat.js.
-const CHAT_KINDS = { text: null }, CHAT_META = 20000;
+const CHAT_KINDS = { text: null }, CHAT_META = 20000, CHAT_GROUPS_PER_MIN = 10;
 // More events for the poll answer: async (u, env, { since, v, open, live }) => [{ k: 'kind', ... }]. live = the user's chats that changed after `since`.
 // Called only when something changed (a change must give its chat the next change number: chatBump); set f.always = true to be called on every poll.
 const CHAT_EVENTS = [];
@@ -1048,6 +1048,10 @@ async function chatGroup(u, env, b) {
   const mem = list && list.filter(x => x !== u.op);
   if (!mem || !mem.length || mem.length > CHAT_GROUP - 1 || mem.some(x => !Object.prototype.hasOwnProperty.call(people, x))) return fail(400, 'invalid_argument', 'Choose 1 to ' + (CHAT_GROUP - 1) + ' members who are on chat');
   const id = chatNew(), now = Date.now();
+  // a few new groups a minute: each one lands in every member's list, so it must not be a way to flood people
+  // (the maker's member row has the group's own time, also after leaving; the group's "by" moves on when the maker leaves)
+  const made = await env.DB.prepare("SELECT COUNT(*) AS n FROM chat_members m JOIN chat_rooms r ON r.id = m.chat WHERE m.uid = ? AND r.kind = 'g' AND r.at > ? AND m.at = r.at").bind(u.op, now - 60000).first();
+  if (made.n >= CHAT_GROUPS_PER_MIN) return fail(429, 'rate_limited', 'Too many new groups in a short time. Wait a minute and try again.');
   await env.DB.batch([env.DB.prepare(`INSERT INTO chat_rooms (id, kind, name, by, at, ver, last) VALUES (?, 'g', ?, ?, ?, ${CHAT_NEXT}, 0)`).bind(id, name, u.op, now),
     env.DB.prepare('INSERT INTO chat_members (chat, uid, at) VALUES (?, ?, ?)').bind(id, u.op, now),
     env.DB.prepare('INSERT INTO chat_members (chat, uid, at) SELECT ?1, value, ?2 FROM json_each(?3)').bind(id, now + 1, JSON.stringify(mem))]);

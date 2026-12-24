@@ -72,4 +72,16 @@ await test('chat f: the per-minute limits hold when many messages are sent at th
   a.DB.raw.prepare("UPDATE chat_msgs SET at = at - 61000").run();
   eq((await a.P('send', { c, text: 'a minute later' }, 'ua')).status, 200);
 });
+
+await test('chat f: making groups is rate limited', async () => {
+  const a = await chatApp(), st = [];
+  for (let i = 0; i < 13; i++) st.push((await a.P('group', { name: 'Flood ' + i, members: ['ub', 'uc'] }, 'ua')).status);
+  eq(st.join(), [...Array(10).fill(200), 429, 429, 429].join(), '10 new groups a minute');
+  eq((await a.poll('ub')).chats.length, 10, 'the others are not flooded');
+  eq((await a.P('group', { name: 'Mine', members: ['ua'] }, 'ub')).status, 200, 'another user is not held back');
+  for (const g of (await a.poll('ua')).chats) await a.P('leave', { c: g.id }, 'ua');
+  eq((await a.P('group', { name: 'Again', members: ['ub'] }, 'ua')).status, 429, 'leaving the groups does not reset the limit');
+  a.DB.raw.prepare("UPDATE chat_rooms SET at = at - 61000").run();
+  eq((await a.P('group', { name: 'Later', members: ['ub'] }, 'ua')).status, 200, 'a minute later it works again');
+});
 done();
