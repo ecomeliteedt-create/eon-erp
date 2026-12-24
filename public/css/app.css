@@ -965,3 +965,5 @@ dialog{max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-b
 /* phones: the page must not bounce or slide around under the finger */
 html,body{overscroll-behavior:none}
 html{overflow-x:clip;-webkit-text-size-adjust:100%}
+/* the page colour runs to every edge of the phone (no black frame at the corners) */
+html{background:var(--bg);min-height:100%}
