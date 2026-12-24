@@ -84,4 +84,23 @@ await test('chat f: making groups is rate limited', async () => {
   a.DB.raw.prepare("UPDATE chat_rooms SET at = at - 61000").run();
   eq((await a.P('group', { name: 'Later', members: ['ub'] }, 'ua')).status, 200, 'a minute later it works again');
 });
+
+await test('chat f: when the group\'s maker leaves, a user who was deleted or paused does not become its keeper', async () => {
+  const a = await chatApp();
+  a.seed('ops', 'up', { name: 'Paused Test', role: 'staff' }); a.seed('ops', 'uq', { name: 'Deleted Test', role: 'staff' });
+  const g = (await a.P('group', { name: 'Heir Team', members: ['up', 'uq'] }, 'ua')).body.c;
+  a.DB.raw.prepare("UPDATE chat_members SET at = at - 5 WHERE chat = ? AND uid IN ('up', 'uq')").run(g); // the two oldest members after the maker
+  eq((await a.P('edit', { c: g, add: ['ub', 'uc'] }, 'ua')).status, 200);
+  a.DB.raw.prepare("UPDATE docs SET data = json_set(data, '$.active', json('false')) WHERE col = 'ops' AND id = 'up'").run();
+  a.DB.raw.prepare("UPDATE docs SET deleted = 1 WHERE col = 'ops' AND id = 'uq'").run();
+  eq((await a.P('leave', { c: g }, 'ua')).status, 200);
+  const by = (await a.poll('ub')).chats[0].by;
+  ok(by === 'ub' || by === 'uc', 'a user who can still sign in looks after the group, got ' + by);
+  eq((await a.P('edit', { c: g, name: 'Heir Team 2' }, by)).status, 200, 'and can change it');
+  // only paused or deleted users are left besides the one leaving: the group keeps a keeper all the same
+  const h = (await a.P('group', { name: 'Old Team', members: ['ub'] }, 'uc')).body.c;
+  a.DB.raw.prepare("UPDATE docs SET deleted = 1 WHERE col = 'ops' AND id = 'ub'").run();
+  eq((await a.P('leave', { c: h }, 'uc')).status, 200);
+  eq(a.DB.raw.prepare('SELECT by FROM chat_rooms WHERE id = ?').get(h).by, 'ub');
+});
 done();
