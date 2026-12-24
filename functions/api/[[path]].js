@@ -610,7 +610,7 @@ async function write(u, env, request) {
   }
   // Everything the checks need, in one trip: the rows as they are now, the challans behind bill photos, prices, settings.
   const keys = new Set(ops.map(o => o.col + '|' + o.id));
-  ops.forEach(o => { if (o.col === 'att') keys.add('txns|' + o.id); if (o.col === 'txns') keys.add('txnprice|' + o.id); if (o.col === 'txnprice') keys.add('txns|' + o.id); });
+  ops.forEach(o => { if (o.col === 'att') keys.add('txns|' + o.id); if (o.col === 'txns') { keys.add('txnprice|' + o.id); keys.add('inv|' + o.id); /* the issued-invoice check below never saw the invoice: it was not read */ } if (o.col === 'txnprice') keys.add('txns|' + o.id); });
   if (ops.some(o => o.col === 'txns' || o.col === 'txnprice')) keys.add('settings|main');
   ops.forEach(o => { if (o.col === 'storemv' && !o.del && typeof o.data.item === 'string' && ID_RE.test(o.data.item)) keys.add('store|' + o.data.item); }); // b1.9: the item of a store entry
   if (!money) ops.forEach(o => { if ((o.col === 'txns' || o.col === 'so') && !o.del && Array.isArray(o.data.lines)) o.data.lines.forEach(l => { if (typeof l.pid === 'string' && ID_RE.test(l.pid)) keys.add('products|' + l.pid); }); }); // sale prices for the lines below
@@ -643,7 +643,7 @@ async function write(u, env, request) {
   // b1.4: one challan, one GST invoice number. A second number for the same challan (two people pressing at once) replaced the first,
   // so an invoice already printed carried a number that belonged to nothing.
   if (!bulk) for (const o of ops) { const w = o.col === 'inv' && !o.del && !o.same ? O('inv|' + o.id) : null; if (w && w.no && String(w.no) !== String(o.data.no)) return fail(400, 'invalid_argument', 'This challan already has invoice number ' + w.no + '. Open the invoice again.'); }
-  if (!bulk) for (const o of ops) { const w = o.col === 'txns' && !o.del && !o.same ? O('inv|' + o.id) : null; if (w && w.no && (String(w.date || '') !== String(o.data.date || '') || String(w.txn || '') !== String(o.data.no || ''))) return fail(400, 'invalid_argument', 'This invoice is already issued: its date and number cannot be changed.'); }
+  if (!bulk) for (const o of ops) { const w = o.col === 'txns' && !o.del && !o.same ? O('inv|' + o.id) : null; const tw = w ? O('txns|' + o.id) : null; if (w && w.no && tw && (String(tw.date || '') !== String(o.data.date || '') || String(tw.no || '') !== String(o.data.no || '')) /* only a save that changes them (a challan changed before this check worked can still be edited) */ && (String(w.date || '') !== String(o.data.date || '') || String(w.txn || '') !== String(o.data.no || '').slice(0, 40))) return fail(400, 'invalid_argument', 'This invoice is already issued: its date and number cannot be changed.'); }
   const no = rightsClash(u, ops, old, ops); if (no) return fail(403, 'permission_denied', no);
   if (u.level === 'admin' && u.super && ops.some(o => o.col === 'ops' && (O('ops|' + o.id) || {}).role === 'super')) { // keep at least one active Super Admin
     const ids = new Set(ops.filter(o => o.col === 'ops').map(o => o.id));

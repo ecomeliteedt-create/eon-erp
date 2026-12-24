@@ -229,4 +229,15 @@ await test('rights: old per-user "can edit" does not add Edit to a custom role',
   const r = await a.write([{ col: 'txns', id: 'i1', data: { ...d, note: 'changed' } }], 'ad');
   eq(r.status, 403, JSON.stringify(r.body));
 });
+
+await test('invoice: the date and number of a challan with an issued invoice cannot be changed', async () => {
+  const a = await withRole();
+  await a.write([{ col: 'txns', id: 'i1', data: txn('in', 'CH-1', [line('p1', 'M', 10)]) }]);
+  await a.write([{ col: 'txns', id: 'o1', data: txn('out', 'D-1', [line('p1', 'M', 1, 'Main', { rate: 100 })]) }]);
+  eq((await a.call('POST', 'invoice', { id: 'o1' })).status, 200);
+  const d = a.doc('txns', 'o1');
+  eq((await a.write([{ col: 'txns', id: 'o1', data: { ...d, no: 'D-9' } }])).status, 400, 'number');
+  eq((await a.write([{ col: 'txns', id: 'o1', data: { ...d, date: '2026-12-01' } }])).status, 400, 'date');
+  eq((await a.write([{ col: 'txns', id: 'o1', data: { ...d, note: 'ok to change' } }])).status, 200, 'note');
+});
 done();
