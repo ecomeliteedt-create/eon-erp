@@ -500,7 +500,7 @@ dialog.lbld{width:min(860px,97vw)}
 .lbm{display:flex;flex-direction:column;align-items:stretch;gap:6px;margin:6px 0 10px}.lbm .note{text-align:center;margin:0}
 #qkSetP select{width:100%}
 #qkQB{justify-content:flex-end;align-items:center;margin-top:8px}
-@media (max-width:600px){.qkqt th:nth-child(3),.qkqt td:nth-child(3){display:none}.qkqt th,.qkqt td{padding:5px 4px}.qst{gap:2px}.qst input{width:46px;padding:4px}.qst button{width:28px}.qkqt .x{padding:2px}}
+@media (max-width:600px){.qkqt th.stk,.qkqt td.stk{display:none}.qkqt .qkstk{display:block;color:var(--mute);font-size:12px}.qkqt th,.qkqt td{padding:5px 4px}.qst{gap:2px}.qst input{width:46px;padding:4px}.qst button{width:28px}.qkqt .x{padding:2px}}
 .gacts{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}.gacts button{flex:1 1 auto;padding:4px 4px;font-size:11.5px;min-height:30px;white-space:nowrap}
 #catGal>.selbar{margin:0 0 8px}
 .agdup{border-left-color:var(--red,#dc2626)}
@@ -789,7 +789,7 @@ input.rtpan{width:84px;min-height:36px;text-align:right}
 .kpis.rt5 .kpi{display:flex;flex-direction:column;align-items:flex-start;gap:2px}.kpis.rt5 .kpi b{font-size:28px;line-height:1.15}.kpis.rt5 .kpi span{color:var(--mute);font-size:13px}
 .rtamb{color:var(--amb)}
 @media (max-width:1100px){.kpis.rt5{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media (max-width:600px){.kpis.rt5{grid-template-columns:repeat(2,minmax(0,1fr))}.kpis.rt5 .kpi span{display:none}}
+@media (max-width:600px){.kpis.rt5{grid-template-columns:repeat(2,minmax(0,1fr))}.kpis.rt5 .kpi span{font-size:12px;line-height:1.3;overflow-wrap:anywhere}}
 .rtform{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;align-items:end;border:1.5px dashed var(--ind);background:var(--indbg);border-radius:12px;padding:12px;margin-top:10px}
 .rtform label{min-width:0}.rtform input,.rtform select{width:100%;min-height:44px}.rtform #rtAwb{font-weight:700;font-size:16px}.rtform button{min-height:44px}
 .rtinfo{background:var(--indbg);color:var(--ind);border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:10px 0 0;font-size:13px}
@@ -949,3 +949,7 @@ dialog.edpph img{display:block;max-width:100%;max-height:78vh;margin:0 auto 10px
 
 /* A user with only the EDP right: no search, no stock alerts, no SJIT link */
 .edponly #searchBtn,.edponly #bell,.edponly .sjitlink,.edponly #kpis{display:none!important}
+/* phone parity: the label window's stock note (phones hide the In stock column) and the Sort box of card tables (no header row to tap) */
+.qkstk{display:none}
+.tsort{display:none}
+@media (max-width:1024px){.tsort{display:flex;align-items:center;gap:8px;margin:8px 10px;font-size:13px;color:var(--mute)}.tsort select{flex:1 1 auto;min-width:0;width:auto;max-width:340px;min-height:44px}}

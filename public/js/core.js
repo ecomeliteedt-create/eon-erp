@@ -502,6 +502,12 @@ function table(id, cols, rows, opt = {}) {
   const st = ST[id]; if (st && st.k) { const c = cols.find(c => c.k === st.k); const f = c && c.v || (r => r[st.k]); rows = rows.slice().sort((a, b) => cmp(f(a), f(b)) * st.d); }
   const lim = LIM[id] || 100, el = $(id); el.classList.add('cardt'); /* P81-P85: rows become cards on phones */
   el.tHead.innerHTML = '<tr>' + cols.map(c => `<th class="${c.n ? 'n' : ''}${c.c ? ' c' : ''}${c.s && st ? ' s' : ''}${st && st.k === c.k ? ' act' : ''}"${c.stick ? STICK : ''} data-k="${c.k || ''}">${c.head || (c.l ? esc(c.l) : '<span class="sr">Actions</span>')}${c.s && st ? ` <span class="ar">${st.k === c.k ? (st.d > 0 ? '▲' : '▼') : '▲▼'}</span>` : ''}</th>`).join('') + '</tr>';
+  /* Phones and tablets show the rows as cards, with no header row to tap: the same sorting is offered as a "Sort" box above the cards. */
+  { const sc = st ? cols.filter(c => c.s && c.k) : [], box = el.parentElement.classList.contains('scroll') ? el.parentElement : el; let sb = box.previousElementSibling; if (!(sb && sb.classList.contains('tsort'))) sb = null;
+    if (!sc.length) { if (sb) sb.remove(); }
+    else { if (!sb) { sb = document.createElement('label'); sb.className = 'tsort'; box.before(sb); }
+      const nm = c => c.l ? colL(c.l) : String(c.head || c.k).replace(/<[^>]*>/g, '').trim(), cur = st.k + '|' + st.d;
+      sb.innerHTML = `<span>Sort</span><select data-sortfor="${id}" aria-label="Sort the list">${sc.some(c => c.k === st.k) ? '' : '<option value="" selected>Default</option>'}${sc.map(c => [1, -1].map(d => `<option value="${esc(c.k)}|${d}"${cur === c.k + '|' + d ? ' selected' : ''}>${esc(nm(c))} ${d > 0 ? '▲' : '▼'}</option>`).join('')).join('')}</select>`; } }
   // The first rows that fill the screen are shown at once; the rest are added right after the screen is drawn.
   const html = rows.slice(0, lim).map((r, i) => `<tr${opt.attr ? ' ' + opt.attr(r) : ''}>${cols.map(c => `<td class="${c.n ? 'n' : ''}${c.c ? ' c' : ''}"${c.stick ? STICK : ''}${c.l ? ` data-l="${esc(colL(c.l))}"` : ''}>${c.h ? c.h(r, i) : esc(r[c.k])}</td>`).join('')}</tr>${opt.after ? opt.after(r, cols.length) : ''}`);
   const tok = el._tok = (el._tok || 0) + 1, FIRST = 30;
@@ -515,6 +521,7 @@ function table(id, cols, rows, opt = {}) {
   fillNames();
   return rows;
 }
+document.addEventListener('change', e => { const s = e.target.closest && e.target.closest('select[data-sortfor]'); if (!s || !s.value) return; const st = ST[s.dataset.sortfor], i = s.value.lastIndexOf('|'); if (!st) return; st.k = s.value.slice(0, i); st.d = +s.value.slice(i + 1) || 1; renderTab(); });
 document.addEventListener('click', e => {
   const th = e.target.closest('th.s'); if (th) { const id = th.closest('table').id, st = ST[id]; if (!st) return; st.d = st.k === th.dataset.k ? -st.d : 1; st.k = th.dataset.k; renderTab(); return; }
   const m = e.target.closest('[data-more]'); if (m) { LIM[m.dataset.more] = (LIM[m.dataset.more] || 100) + 200; renderTab(); }

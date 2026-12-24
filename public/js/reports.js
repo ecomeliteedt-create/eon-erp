@@ -46,9 +46,13 @@ function ageAt(k, facs) { if (!facs) return ageOf(k); const all = ageOf(k), out 
 
 /* ---------- small chart kit (HTML/SVG, theme colours, hover tooltips) ---------- */
 const tipEl = () => $('tip');
-document.addEventListener('pointerover', e => { const m = e.target.closest('[data-tip]'); if (!m) return; const t = tipEl(); t.innerHTML = m.dataset.tip; t.hidden = false; });
-document.addEventListener('pointermove', e => { const t = tipEl(); if (t.hidden) return; const x = Math.min(innerWidth - t.offsetWidth - 8, e.clientX + 14), y = Math.max(8, e.clientY - t.offsetHeight - 10); t.style.left = x + 'px'; t.style.top = y + 'px'; });
-document.addEventListener('pointerout', e => { if (e.target.closest('[data-tip]')) tipEl().hidden = true; });
+const tipAt = e => { const t = tipEl(), x = Math.max(8, Math.min(innerWidth - t.offsetWidth - 8, e.clientX + 14)), y = Math.max(8, e.clientY - t.offsetHeight - 10); t.style.left = x + 'px'; t.style.top = y + 'px'; };
+document.addEventListener('pointerover', e => { const m = e.target.closest('[data-tip]'); if (!m) return; const t = tipEl(); t.innerHTML = m.dataset.tip; t.hidden = false; tipAt(e); });
+document.addEventListener('pointermove', e => { if (!tipEl().hidden) tipAt(e); });
+/* Touch: a tap on a bar shows its numbers and they stay until the next tap elsewhere or a scroll (with a finger there is no hover, so they closed at once). */
+document.addEventListener('pointerout', e => { if (e.pointerType !== 'touch' && e.target.closest('[data-tip]')) tipEl().hidden = true; });
+document.addEventListener('pointerdown', e => { if (!tipEl().hidden && !e.target.closest('[data-tip]')) tipEl().hidden = true; });
+document.addEventListener('scroll', () => { const t = tipEl(); if (t && !t.hidden && matchMedia('(hover:none)').matches) t.hidden = true; }, true);
 const fmtV = (v, money) => money ? inr0(v) : num(Math.round(v));
 const nice = m => { if (m <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(m))), f = m / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; };
 /* vertical columns over time; series = [{n, cls, vals}] (max 2, grouped) */
