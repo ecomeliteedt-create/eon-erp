@@ -79,7 +79,7 @@ function edpClean(W) {
       doc.extra.push({ item: x.item === 'butter' ? 'butter' : 'white', size, qty: n }); }
   } else {
     doc.rows = [];
-    for (const r of d.rows) { if (edpRowEmpty(r, ['ch', 'job', 'party', ...EDP_NUM])) continue; const o = { ch: String(r.ch || '').trim(), job: String(r.job || '').trim(), party: String(r.party || '').trim() };
+    for (const r of d.rows) { edpRowTotal(r); if (edpRowEmpty(r, ['ch', 'job', 'party', ...EDP_NUM])) continue; const o = { ch: String(r.ch || '').trim(), job: String(r.job || '').trim(), party: String(r.party || '').trim() };
       for (const k of EDP_NUM) { const n = edpN(r[k]); if (Number.isNaN(n)) return { err: `Delivery challan row ${doc.rows.length + 1}: metres must be numbers, 0 or more.` }; o[k] = n; }
       doc.rows.push(o); }
     doc.purchase = [];
@@ -127,7 +127,7 @@ function edpMcHtml(W) {
   return `<div class="edplist">${EDP_MC.map(([k, t], i) => `<div class="edpitem">${edpTick(W, k, `<b class="edpno">${i + 1}</b>${esc(t)}`)}${k === 'c5' ? `<div class="edpinv">${inv}</div>` : ''}</div>`).join('')}</div>`;
 }
 function edpRowHtml(W, r, i) { const ed = edpCanEdit(W);
-  return `<div class="edprow" data-ri="${i}"><b class="edpsr">${i + 1}</b>${EDP_ROW.map(([k, l, max]) => k === 'tw' ? `<label><span>${l}</span><output data-tw>0</output></label>`
+  return `<div class="edprow" data-ri="${i}"><b class="edpsr">${i + 1}</b>${EDP_ROW.map(([k, l, max]) => k === 'tw' || k === 'total' ? `<label><span>${l}</span><output data-${k === 'tw' ? 'tw' : 'tot'}>0</output></label>`
     : `<label${k === 'party' ? ' class="w"' : ''}><span>${l}</span>${max ? `<input data-rf="${k}" maxlength="${max}" autocomplete="off" value="${esc(r[k] ?? '')}" aria-label="${l}"${edpDis(W)}>` : edpNumIn(`data-rf="${k}"`, r[k], l, W)}</label>`).join('')}${ed ? '<button type="button" class="xs edpdel" data-rdel aria-label="Remove this row">×</button>' : '<i></i>'}</div>`; }
 function edpPurHtml(W, r, i) { const ed = edpCanEdit(W);
   return `<div class="edprow pur" data-pi="${i}"><b class="edpsr">${i + 1}</b>${EDP_PUR.map(([k, l, max]) => `<label${k === 'details' ? ' class="w"' : ''}><span>${l}</span>${max ? `<input data-pf="${k}" maxlength="${max}" autocomplete="off" value="${esc(r[k] ?? '')}" aria-label="${l}"${edpDis(W)}>` : edpNumIn(`data-pf="${k}"`, r[k], l, W)}</label>`).join('')}${ed ? '<button type="button" class="xs edpdel" data-pdel aria-label="Remove this row">×</button>' : '<i></i>'}</div>`; }
@@ -144,11 +144,13 @@ function edpDrHtml(W) { const ed = edpCanEdit(W);
     <h4 class="edph">Fusing times</h4>
     <div class="edptimes">${EDP_TIMES.map(([k, l]) => `<label>${l}<input type="time" data-tm="${k}" value="${esc(W.d.times[k] || '')}"${edpDis(W)}></label>`).join('')}</div>`;
 }
+// Total mtr of a row = fresh + the three wastages (worked out, never typed). Empty while the row has no metres.
+function edpRowTotal(r) { const v = k => { const n = edpN(r[k]); return n && !Number.isNaN(n) ? n : 0; }; r.total = ['fab', 'fus', 'prn', 'fresh'].some(k => String(r[k] ?? '').trim() !== '') ? edpF(v('fab') + v('fus') + v('prn') + v('fresh')) : ''; }
 // Row totals and the TOTAL line of the delivery challan table (worked out, never typed).
 function edpSums() {
   const W = EDP.W; if (!W || W.kind !== 'dr' || !$('edpRows')) return; const T = { fab: 0, fus: 0, prn: 0, tw: 0, fresh: 0, total: 0 };
-  W.d.rows.forEach((r, i) => { const v = k => { const n = edpN(r[k]); return n && !Number.isNaN(n) ? n : 0; }, tw = v('fab') + v('fus') + v('prn');
-    EDP_NUM.forEach(k => T[k] += v(k)); T.tw += tw; const o = $('edpRows').querySelector(`[data-ri="${i}"] [data-tw]`); if (o) o.textContent = edpF(tw); });
+  W.d.rows.forEach((r, i) => { edpRowTotal(r); const v = k => { const n = edpN(r[k]); return n && !Number.isNaN(n) ? n : 0; }, tw = v('fab') + v('fus') + v('prn');
+    EDP_NUM.forEach(k => T[k] += v(k)); T.tw += tw; const o = $('edpRows').querySelector(`[data-ri="${i}"] [data-tw]`); if (o) o.textContent = edpF(tw); const ot = $('edpRows').querySelector(`[data-ri="${i}"] [data-tot]`); if (ot) ot.textContent = edpF(v('total')); });
   $('edpTot').innerHTML = `<b class="edpsr"></b><b class="edptl">TOTAL</b>${EDP_ROW.slice(3).map(([k, l]) => `<label><span>${l}</span><output>${edpF(T[k])}</output></label>`).join('')}<i></i>`;
 }
 function edpProgDraw() { const W = EDP.W, el = $('edpProg'); if (!W || !el) return; const [a, b] = edpProg({ kind: W.kind, ticks: W.d.ticks }); el.textContent = `${a}/${b} ticked`; el.className = 'chip ' + (a === b ? 'edpdone' : 'edppart'); }

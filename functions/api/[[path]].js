@@ -108,7 +108,7 @@ function rightsOf(o, rd) {
 }
 const has = (u, k, a) => u.level === 'admin' || !!(u.R && (u.R[k] || '').includes(a));
 // The level string changes when what the user may read changes; the app reloads on a change.
-const lvOf = u => u.level + (u.level === 'admin' ? (u.super ? '+s' : '') : (u.X.money ? '+m' : '') + (has(u, 'po', 'v') ? '+po' : '') + (has(u, 'finance', 'v') ? '+f' : '') + (has(u, 'edp', 'v') ? '+e' : '') + (u.facs ? '+L' + opNum(u.facs.slice().sort().join('|')) : '')); // +L: the facility list (a change must reload the device copy, which holds only those facilities' challans)
+const lvOf = u => u.level + (u.level === 'admin' ? (u.super ? '+s' : '') : (u.X.money ? '+m' : '') + (has(u, 'po', 'v') ? '+po' : '') + (has(u, 'finance', 'v') ? '+f' : '') + (has(u, 'edp', 'v') ? (edpOnly(u) ? '+eo' : '+e') : '') + (u.facs ? '+L' + opNum(u.facs.slice().sort().join('|')) : '')); // +L: the facility list (a change must reload the device copy, which holds only those facilities' challans)
 
 /* ---------- sessions: signed cookie {o: user id, p: part of PIN hash, j: session id, i: signed in at, l: last seen, k: keep signed in} ---------- */
 async function readSess(request, env) { // the cookie, if its signature is right
@@ -201,11 +201,14 @@ async function logout(env, request, url) {
 }
 
 /* ---------- what each role may do ---------- */
-const canRead = (u, col) => u.level === 'admin' || !ADMIN_ONLY.has(col)
+// A user whose role has the EDP right and nothing else: gets the EDP reports and what the app needs to start, no stock or sales data.
+const edpOnly = u => u.level !== 'admin' && !!u.R && !!u.R.edp && Object.keys(u.R).every(k => k === 'edp' || !u.R[k]);
+const EDP_ONLY_READ = new Set(['settings', 'team', 'ops', 'roles', 'edp', 'att']), EDP_ONLY_WRITE = new Set(['edp', 'att']);
+const canRead = (u, col) => edpOnly(u) ? EDP_ONLY_READ.has(col) : u.level === 'admin' || !ADMIN_ONLY.has(col)
   || ((col === 'costs' || col === 'txnprice') && !!u.X.money) || (col === 'po' && has(u, 'po', 'v')) || (col === 'pay' && has(u, 'finance', 'v')) || (col === 'edp' && has(u, 'edp', 'v'));
 // First check, by collection; write() then checks each record against the screen rights.
 const RIGHT_COLS = new Set(['txns', 'products', 'costs', 'txnprice', 'so', 'po', 'pay', 'tags']);
-const canWrite = (u, col) => u.level === 'admin' || (u.level === 'staff' && STAFF_COLS.has(col));
+const canWrite = (u, col) => u.level === 'admin' || (u.level === 'staff' && STAFF_COLS.has(col) && (!edpOnly(u) || EDP_ONLY_WRITE.has(col)));
 // PIN hashes never leave the server; phone numbers and sign-in times only go to admins.
 const LOGO_RE = /^data:image\/(png|jpeg|webp);base64,/; // no SVG logos (SVG can carry script)
 const logoLink = d => '/api/logo?v=' + (d.at || d.logo.length); // P15: the picture itself comes once from /api/logo (cached)
@@ -296,7 +299,7 @@ async function sync(u, env, url) {
 async function getDoc(u, env, col, id) {
   if (!COL_RE.test(col) || !ID_RE.test(id)) return fail(400, 'invalid_argument', 'Bad record name');
   if (!canRead(u, col)) return fail(403, 'permission_denied');
-  if (col === 'att' && EDP_ATT.test(id) && !has(u, 'edp', 'v')) return fail(403, 'permission_denied'); // a photo of an EDP report: only with the EDP right
+  if (col === 'att' && (EDP_ATT.test(id) ? !has(u, 'edp', 'v') : edpOnly(u))) return fail(403, 'permission_denied'); // a photo of an EDP report: only with the EDP right
   if (col === 'att' && !seesMoney(u)) { // c1.7: a vendor bill photo shows buy prices: without "see prices" only the user's own entry's photo opens
     const t = await env.DB.prepare("SELECT json_extract(data,'$.type') AS type, json_extract(data,'$.by') AS by FROM docs WHERE col='txns' AND id=? AND deleted=0").bind(id).first();
     if (t && (t.type === 'in' || t.type === 'pret') && t.by !== u.id) return fail(403, 'permission_denied');

@@ -946,3 +946,6 @@ dialog.edpph img{display:block;max-width:100%;max-height:78vh;margin:0 auto 10px
  .edphb::before{font-size:12px;color:var(--mute);font-weight:600}
  .edphr .edphb:nth-of-type(1)::before{content:"Morning Check"}.edphr .edphb:nth-of-type(2)::before{content:"Daily Report"}
 }
+
+/* A user with only the EDP right: no search, no stock alerts, no SJIT link */
+.edponly #searchBtn,.edponly #bell,.edponly .sjitlink,.edponly #kpis{display:none!important}

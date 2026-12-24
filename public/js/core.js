@@ -440,7 +440,9 @@ const canS = (k, a = 'v') => admin || !!(myR && (myR[k] || '').includes(a));
 const canAny = k => ['a', 'e', 'd'].some(a => canS(k, a));
 // main tab → can this user open it
 const tabOK = t => admin || ({ dashboard: canS('dashboard'), scan: canS('scan'), overview: canS('overview'), inward: canS('in'), outward: canS('out'), ops: ['sret', 'pret', 'tr', 'dmg', 'adj', 'count', 'conv'].some(k => canS(k)),
-  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), store: true, returns: true, admin: false })[t];
+  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), store: !edpOnly(), returns: !edpOnly(), admin: false })[t];
+// A user whose role has the EDP right and nothing else: sees only the EDP screen (the server sends that user no stock data).
+const edpOnly = () => !admin && !!myR && canS('edp') && Object.keys(myR).every(k => k === 'edp' || !myR[k]);
 const opNow = () => sess && sess.k === 'op' ? D.ops[sess.id] || null : null;
 function computeRole() {
   const t = me ? D.team[me] : null, teamOn = Object.keys(D.team).length > 0;
@@ -638,6 +640,7 @@ function refresh() {
   document.querySelectorAll('.mny').forEach(e => e.classList.toggle('hide', !seeMoney));
   // [data-r="screen:acts"]: shown when the user has any of those rights on that screen
   document.querySelectorAll('[data-r]').forEach(e => { const [k, a = 'v'] = e.dataset.r.split(':'); e.classList.toggle('hide', ![...a].some(x => canS(k, x))); });
+  document.body.classList.toggle('edponly', edpOnly());
   document.querySelectorAll('#tabs a[data-t],#bnav a[data-t]').forEach(a => { const t = a.dataset.t; if (t === 'admin') return; a.classList.toggle('hide', !(t === 'overview' ? STOCK_TABS.some(tabOK) : tabOK(t))); });
   document.querySelectorAll('#stkNav a[data-s]').forEach(a => { const s = a.dataset.s; a.classList.toggle('hide', !canS({ inward: 'in', outward: 'out', tr: 'tr' }[s] || s)); });
   document.querySelectorAll('.wr').forEach(e => e.disabled = !canWrite);

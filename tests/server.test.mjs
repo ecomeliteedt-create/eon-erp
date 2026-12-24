@@ -342,4 +342,20 @@ await test('edp: bad data is refused', async () => {
   eq((await edpW(a, 'e1', drDoc(T, { rows: [{ ch: '', job: '', party: '', fab: null, fus: '', prn: 0 }], times: { start: '', heat: null } }))).status, 200, 'empty boxes are fine');
   eq((await edpW(a, 'e1', drDoc(T, { rows: Array.from({ length: 100 }, (_, i) => ({ ch: 'DC-' + i, fresh: i })) }))).status, 200, '100 rows are fine');
 });
+
+await test('edp: a user with only the EDP right gets no stock data and can save only EDP', async () => {
+  const a = await withEdp();
+  a.seed('roles', 'edpmix', { name: 'EDP and stock', rights: { edp: 'vae', in: 'va', overview: 'v' } });
+  a.seed('ops', 'e5', { name: 'Edp Five', role: 'edpmix' });
+  eq((await a.write([{ col: 'txns', id: 't9', data: txn('in', 'CH-9', [line('p1', 'M', 3)]) }])).status, 200);
+  eq((await edpW(a, 'e1', mcDoc())).status, 200, 'EDP save still works');
+  const s = await a.call('GET', 'sync?since=0', null, 'e1'), cols = new Set(s.body.docs.map(d => d[0]));
+  ok(cols.has('edp') && cols.has('settings'), 'gets EDP reports and settings');
+  ok(!cols.has('products') && !cols.has('txns'), 'no products, no challans');
+  eq((await a.call('GET', 'doc/txns/t9', null, 'e1')).status, 403, 'cannot open a challan');
+  eq((await a.write([{ col: 'storemv', id: 'm1', data: { item: 'x', qty: 1, date: T } }], 'e1')).status, 403, 'cannot write store moves');
+  eq((await a.write([{ col: 'products', id: 'p7', data: prod('T700') }], 'e1')).status, 403, 'cannot write products');
+  const s5 = await a.call('GET', 'sync?since=0', null, 'e5'), c5 = new Set(s5.body.docs.map(d => d[0]));
+  ok(c5.has('products') && c5.has('txns') && c5.has('edp'), 'a user with EDP and stock rights gets both');
+});
 done();
