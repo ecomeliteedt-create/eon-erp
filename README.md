@@ -18,7 +18,7 @@ Everything runs on Cloudflare's free plans: Access is free for up to 50 users, a
 | `public/` | The ERP app. `js/cf-shim.js` connects it to this server instead of claude.ai. |
 | `functions/api/[[path]].js` | The API: sign-in check, roles, data, AI. |
 | `schema.sql` | The database table. |
-| `schema-chat.sql` | Team chat tables (new tables only). Run once: `npx wrangler d1 execute store-erp-apac --remote --file=schema-chat.sql`. |
+| `schema-chat-all.sql` | All team chat tables in one file (new tables and indexes only; safe to run again). Run once: `npx wrangler d1 execute store-erp-apac --remote --file=schema-chat-all.sql`. It is `schema-chat.sql` + `schema-chat-a.sql` … `schema-chat-f.sql` in order (kept as the parts it is built from; `tests/chat-all.test.mjs` checks they match). |
 | `wrangler.toml` | The Cloudflare settings. Fill these in during step 5. |
 
 ## Already set up (8 Dec 2026)

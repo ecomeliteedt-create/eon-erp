@@ -241,14 +241,14 @@ await test('poll cost: database trips for an idle ask and for an ask with news s
   ok(act.trips - base <= 8, 'with news: ' + (act.trips - base));
 });
 
-await test('schema-chat-all.sql is the six schema files in order, and can be run again', async () => {
-  const parts = ['schema-chat.sql', 'schema-chat-a.sql', 'schema-chat-b.sql', 'schema-chat-c.sql', 'schema-chat-d.sql', 'schema-chat-e.sql'].map(f => readFileSync(path.join(root, f), 'utf8'));
+await test('schema-chat-all.sql is the seven schema files in order, and can be run again', async () => {
+  const parts = ['schema-chat.sql', 'schema-chat-a.sql', 'schema-chat-b.sql', 'schema-chat-c.sql', 'schema-chat-d.sql', 'schema-chat-e.sql', 'schema-chat-f.sql'].map(f => readFileSync(path.join(root, f), 'utf8'));
   const all = readFileSync(path.join(root, 'schema-chat-all.sql'), 'utf8'), strip = s => s.split('\n').map(l => l.replace(/--.*$/, '').trimEnd()).filter(l => l.trim()).join('\n');
   eq(strip(all), strip(parts.join('\n')), 'the same statements in the same order');
   ok(!/\b(DROP|DELETE|UPDATE|INSERT)\b/i.test(strip(all)) && strip(all).split(';').every(st => !st.trim() || /^(CREATE (TABLE|INDEX|UNIQUE INDEX) IF NOT EXISTS|ALTER TABLE chat_\w+ ADD COLUMN)/.test(st.trim())), 'additive only');
   const tables = db => db.prepare("SELECT type, name, sql FROM sqlite_master WHERE name LIKE 'chat_%' ORDER BY name").all().map(r => ({ ...r }));
   const one = new DatabaseSync(':memory:'); one.exec(readFileSync(path.join(root, 'schema.sql'), 'utf8')); one.exec(all); const t1 = tables(one); one.exec(all); eq(tables(one), t1, 'a second run changes nothing');
-  const six = new DatabaseSync(':memory:'); six.exec(readFileSync(path.join(root, 'schema.sql'), 'utf8')); parts.forEach(s => six.exec(s)); eq(tables(six), t1, 'the same tables as the six files give');
+  const six = new DatabaseSync(':memory:'); six.exec(readFileSync(path.join(root, 'schema.sql'), 'utf8')); parts.forEach(s => six.exec(s)); eq(tables(six), t1, 'the same tables as the seven files give');
   eq(t1.filter(r => r.type === 'table').map(r => r.name), ['chat_ann', 'chat_c_rate', 'chat_e_mute', 'chat_e_pres', 'chat_e_seen', 'chat_e_typing', 'chat_files', 'chat_imgs', 'chat_members', 'chat_msgs', 'chat_pins', 'chat_rate', 'chat_reacts', 'chat_rooms', 'chat_tasks', 'chat_votes']);
 });
 done();

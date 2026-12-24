@@ -117,7 +117,7 @@ $('tcIn').addEventListener('input', () => {
 TC_ACT.push({ id: 'einfo', label: () => 'ⓘ Info', show: (c, m) => m.u === TC.me && !m.pend && !m.del, run: (c, m) => { TCE.info = { c: c.id, m, at: {}, sig: null }; $('tceInfoErr').textContent = ''; tceInfoDraw(); $('tceInfoDlg').showModal(); } });
 function tceInfoDraw() {
   const I = TCE.info, c = I && TC.chats[I.c]; if (!c) { if ($('tceInfoDlg').open) $('tceInfoDlg').close(); return; }
-  const o = tcOthers(c), rd = o.filter(x => x.seen >= I.m.id), no = o.filter(x => !(x.seen >= I.m.id)), sig = rd.map(x => x.id).join('|');
+  const o = tcOthers(c).filter(x => !x.off || x.seen >= I.m.id), rd = o.filter(x => x.seen >= I.m.id), no = o.filter(x => !(x.seen >= I.m.id)), sig = rd.map(x => x.id).join('|');
   if (sig !== I.sig) { I.sig = sig; // someone new has read it (or the window has just opened): ask for the times
     tcApi('einfo/' + I.m.id).then(j => { if (TCE.info !== I) return; I.at = {}; (j.who || []).forEach(w => { if (w.at) I.at[w.id] = w.at; }); $('tceInfoErr').textContent = ''; tceInfoDraw(); },
       e => { if (TCE.info === I) $('tceInfoErr').textContent = e && e.code === 'unavailable' ? 'No connection: the times will show when it is back.' : failMsg(e); }); }

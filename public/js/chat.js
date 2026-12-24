@@ -63,7 +63,8 @@ TC_EV.gone = e => { const was = TC.chats[e.c]; delete TC.chats[e.c]; delete TC.M
 TC_EV.chat = (e, x) => { const c = e.chat, prev = TC.chats[c.id]; c.all = c.members || []; c.members = c.all.filter(m => !m.gone); TC.chats[c.id] = c;
   if (x.since > 0 && c.last && !c.last.del && c.last.u !== TC.me && c.unread > 0 && (!prev || !prev.last || c.last.id > prev.last.id)) tcNotify(c);
   // this answer has no messages for the chat: what is loaded of it is out of date
-  if (c.id !== x.c && TC.M[c.id] && TC.M[c.id].loaded && (!prev || (c.last && c.last.id) !== (prev.last && prev.last.id) || (c.last && c.last.del) !== (prev.last && prev.last.del))) { if (c.id === TC.open && tab === 'chat') tcLoad(c.id); else delete TC.M[c.id]; } };
+  // (any change counts, not only a new newest message: an older message may have been deleted, and this device would go on showing it)
+  if (c.id !== x.c && TC.M[c.id] && TC.M[c.id].loaded) { if (c.id === TC.open && tab === 'chat') tcLoad(c.id); else { const S = TC.M[c.id]; S.loaded = false; S.more = false; S.list = S.list.filter(m => m.pend); if (S.busy) S.again = true; } } }; // loaded again when it is opened; messages still to be sent (or not sent) stay
 TC_EV.msg = (e, x) => { x.msgs.push(e.m); };
 function tcTake(j, since) {
   if (j.reset) { TC.v = 0; TC.chats = {}; TC.M = {}; TC.first = true; TC.fails = 1; return; } // the server's numbers started again: load everything again on the next ask
@@ -116,7 +117,7 @@ function tcDrawList() {
     || `<p class="empty">${q ? 'No chat with this name.' : TC.first ? 'Loading…' : 'No chats yet. Press “New chat” to message someone.'}</p>`;
   if (TC.sigL !== h) { TC.sigL = h; $('tcList').innerHTML = h; }
 }
-const tcTick = (c, m) => { if (m.pend) return m.fail ? '<i class="tck bad" title="Not sent">⚠</i>' : '<i class="tck" title="Sending">🕓</i>'; const o = tcOthers(c); return o.length && o.every(x => x.seen >= m.id) ? `<i class="tck rd" title="${c.kind === 'g' ? 'Read by everyone' : 'Read'}">✓✓</i>` : '<i class="tck" title="Sent">✓</i>'; };
+const tcTick = (c, m) => { if (m.pend) return m.fail ? '<i class="tck bad" title="Not sent">⚠</i>' : '<i class="tck" title="Sending">🕓</i>'; const o = tcOthers(c).filter(x => !x.off || c.kind !== 'g'); return o.length && o.every(x => x.seen >= m.id) ? `<i class="tck rd" title="${c.kind === 'g' ? 'Read by everyone' : 'Read'}">✓✓</i>` : '<i class="tck" title="Sent">✓</i>'; };
 function tcMsgHtml(c, m, showWho, by) {
   const mine = m.u === TC.me, sel = TC.sel === m.id, re = m.re && by && by.get(m.re.id) && by.get(m.re.id).del ? { ...m.re, del: 1, t: '', img: 0 } : m.re; // a quoted message that was deleted since shows as deleted
   const q = re ? `<button type="button" class="tcq" data-q="${re.id}" data-noi18n><b>${esc(tcWho(c, re.u))}</b><span>${esc(tcPrev(c, re))}</span></button>` : '';
@@ -186,7 +187,7 @@ if (window.visualViewport) { visualViewport.addEventListener('resize', tcSize); 
 /* ----- opening a chat, sending ----- */
 function tcOpen(id) {
   if (TC.open && $('tcIn')) TC.draft[TC.open] = $('tcIn').value;
-  TC.open = TC.chats[id] ? id : ''; TC.sel = 0; TC.re = null; TC.ph = ''; TC.sigM = null; $('tcDown').hidden = true;
+  TC.open = Object.prototype.hasOwnProperty.call(TC.chats, id) ? id : ''; TC.sel = 0; TC.re = null; TC.ph = ''; TC.sigM = null; $('tcDown').hidden = true;
   const c = TC.chats[TC.open]; TC.mark = c && c.unread ? c.seen || 0 : 0;
   $('tcIn').value = (c && TC.draft[c.id]) || ''; tcGrow();
   if (c && !(TC.M[c.id] && TC.M[c.id].loaded)) tcLoad(c.id);
@@ -315,7 +316,9 @@ $('tcILeave').onclick = async () => { const c = TC.chats[TC.open]; if (!c) retur
 /* ----- the screen, the badge, starting and stopping ----- */
 VIEWS.chat = () => {
   const sub = location.hash.slice(1).split('/')[1] || '';
-  if (sub !== TC.open) { if (sub && !TC.chats[sub] && TC.first) { /* the list is still on its way: tcTake draws again */ } else if (sub && !TC.chats[sub]) { location.replace('#chat'); return; } else tcOpen(sub); }
+  const own = Object.prototype.hasOwnProperty.call(TC.chats, sub); // #chat/constructor and the like are not chats
+  if (sub !== TC.open) { if (sub && !own && TC.first) { /* the list is still on its way: tcTake draws again */ } else if (sub && !own) { location.replace('#chat'); return; } else tcOpen(sub); }
+  else if (own && !(TC.M[sub] && (TC.M[sub].loaded || TC.M[sub].busy))) tcLoad(sub); // back on Chat: the open chat's messages were dropped meanwhile (it changed while another screen was shown)
   tcDraw();
 };
 if (typeof MN_IC === 'object') MN_IC.chat = '💬';

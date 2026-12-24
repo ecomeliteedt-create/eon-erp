@@ -1130,6 +1130,10 @@ button.tccchk:hover::before{box-shadow:0 0 0 4px color-mix(in srgb,var(--ind) 18
 .tceh{display:block;margin:8px 0 2px;padding:0 8px;font-size:13px;color:var(--mute)}.tceh .tck{letter-spacing:-2px;margin:0 4px 0 0}.tcetm{flex:none;color:var(--mute);font-size:12.5px;white-space:nowrap}
 .tcemo{display:grid;gap:8px}.tcemo button{min-height:44px}#tceMuteOff[hidden]{display:none}
 @media (max-width:700px){#tcHeadBtns [data-ha="emute"]{min-width:44px}.tcetyp{padding:0 10px 6px}}
+/* chat f */
+/* a long group or user name is cut with … instead of pushing the header's buttons off the screen */
+.tchh,.tcht{min-width:0}.tch>.ib,.tchb{flex:none}
+/* end chat f */
 /* A user with only the EDP right: no search, no stock alerts, no SJIT link */
 .edponly #searchBtn,.edponly #bell,.edponly .sjitlink,.edponly #kpis{display:none!important}
 /* phone parity: the label window's stock note (phones hide the In stock column) and the Sort box of card tables (no header row to tap) */
