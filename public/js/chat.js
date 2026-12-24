@@ -316,6 +316,7 @@ $('tcILeave').onclick = async () => { const c = TC.chats[TC.open]; if (!c) retur
 VIEWS.chat = () => {
   const sub = location.hash.slice(1).split('/')[1] || '';
   if (sub !== TC.open) { if (sub && !TC.chats[sub] && TC.first) { /* the list is still on its way: tcTake draws again */ } else if (sub && !TC.chats[sub]) { location.replace('#chat'); return; } else tcOpen(sub); }
+  else if (TC.chats[sub] && !(TC.M[sub] && (TC.M[sub].loaded || TC.M[sub].busy))) tcLoad(sub); // back on Chat: the open chat's messages were dropped meanwhile (it changed while another screen was shown)
   tcDraw();
 };
 if (typeof MN_IC === 'object') MN_IC.chat = '💬';
