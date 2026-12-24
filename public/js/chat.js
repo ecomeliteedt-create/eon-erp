@@ -187,7 +187,7 @@ if (window.visualViewport) { visualViewport.addEventListener('resize', tcSize); 
 /* ----- opening a chat, sending ----- */
 function tcOpen(id) {
   if (TC.open && $('tcIn')) TC.draft[TC.open] = $('tcIn').value;
-  TC.open = TC.chats[id] ? id : ''; TC.sel = 0; TC.re = null; TC.ph = ''; TC.sigM = null; $('tcDown').hidden = true;
+  TC.open = Object.prototype.hasOwnProperty.call(TC.chats, id) ? id : ''; TC.sel = 0; TC.re = null; TC.ph = ''; TC.sigM = null; $('tcDown').hidden = true;
   const c = TC.chats[TC.open]; TC.mark = c && c.unread ? c.seen || 0 : 0;
   $('tcIn').value = (c && TC.draft[c.id]) || ''; tcGrow();
   if (c && !(TC.M[c.id] && TC.M[c.id].loaded)) tcLoad(c.id);
@@ -316,8 +316,9 @@ $('tcILeave').onclick = async () => { const c = TC.chats[TC.open]; if (!c) retur
 /* ----- the screen, the badge, starting and stopping ----- */
 VIEWS.chat = () => {
   const sub = location.hash.slice(1).split('/')[1] || '';
-  if (sub !== TC.open) { if (sub && !TC.chats[sub] && TC.first) { /* the list is still on its way: tcTake draws again */ } else if (sub && !TC.chats[sub]) { location.replace('#chat'); return; } else tcOpen(sub); }
-  else if (TC.chats[sub] && !(TC.M[sub] && (TC.M[sub].loaded || TC.M[sub].busy))) tcLoad(sub); // back on Chat: the open chat's messages were dropped meanwhile (it changed while another screen was shown)
+  const own = Object.prototype.hasOwnProperty.call(TC.chats, sub); // #chat/constructor and the like are not chats
+  if (sub !== TC.open) { if (sub && !own && TC.first) { /* the list is still on its way: tcTake draws again */ } else if (sub && !own) { location.replace('#chat'); return; } else tcOpen(sub); }
+  else if (own && !(TC.M[sub] && (TC.M[sub].loaded || TC.M[sub].busy))) tcLoad(sub); // back on Chat: the open chat's messages were dropped meanwhile (it changed while another screen was shown)
   tcDraw();
 };
 if (typeof MN_IC === 'object') MN_IC.chat = '💬';
