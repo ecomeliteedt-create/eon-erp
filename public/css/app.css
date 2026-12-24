@@ -953,3 +953,12 @@ dialog.edpph img{display:block;max-width:100%;max-height:78vh;margin:0 auto 10px
 .qkstk{display:none}
 .tsort{display:none}
 @media (max-width:1024px){.tsort{display:flex;align-items:center;gap:8px;margin:8px 10px;font-size:13px;color:var(--mute)}.tsort select{flex:1 1 auto;min-width:0;width:auto;max-width:340px;min-height:44px}}
+/* iPhone: keep everything clear of the rounded corners, the notch and the home bar */
+@supports (padding:env(safe-area-inset-left)){
+body{padding-top:env(safe-area-inset-top);padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+#bnav{padding-left:max(2px,env(safe-area-inset-left));padding-right:max(2px,env(safe-area-inset-right))}
+.keys{padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right));padding-bottom:calc(6px + env(safe-area-inset-bottom))}
+#login{padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+#toast{margin-bottom:env(safe-area-inset-bottom)}
+dialog{max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 12px)}
+}
