@@ -624,8 +624,8 @@ async function write(u, env, request) {
   if (!money) for (const o of ops) {
     if (o.del) continue; const d = o.data, w = O(o.col + '|' + o.id);
     if (o.col === 'products' && w) ['sale', 'mrp'].forEach(k => { if (w[k] != null) d[k] = typeof w[k] === 'object' && d[k] && typeof d[k] === 'object' ? { ...d[k], ...w[k] } : w[k]; });
-    if (((o.col === 'txns' && d.type === 'out') || o.col === 'so') && Array.isArray(d.lines)) {
-      const q = {}; if (w && (o.col === 'so' || w.type === 'out')) (w.lines || []).forEach(l => { if (l) (q[l.pid + '|' + l.size] = q[l.pid + '|' + l.size] || []).push(l.rate); });
+    if (((o.col === 'txns' && (d.type === 'out' || d.type === 'sret')) || o.col === 'so') && Array.isArray(d.lines)) { // sret: this user's device has no sale rates, so its return was saved at rate 0 (sales value not reduced, profit too high)
+      const q = {}; if (w && (o.col === 'so' || w.type === d.type)) (w.lines || []).forEach(l => { if (l) (q[l.pid + '|' + l.size] = q[l.pid + '|' + l.size] || []).push(l.rate); });
       d.lines.forEach(l => { const a = q[l.pid + '|' + l.size], had = a && a.length ? a.shift() : undefined;
         if (!(+l.rate > 0)) { const p = O('products|' + l.pid), sp = p && p.sale; l.rate = had != null ? had : +(sp && typeof sp === 'object' ? sp[l.size] : sp) || 0; } });
     }

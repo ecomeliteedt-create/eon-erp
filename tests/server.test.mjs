@@ -200,4 +200,23 @@ await test('bill photo of another facility\'s challan is not given to a facility
   const g = await a.call('GET', 'doc/att/o1', null, 'pkf');
   ok(g.status === 403 || (g.body && g.body.exists === false), 'refused');
 });
+
+await test('money: a sales return saved by a user without "see prices" is not saved at rate 0', async () => {
+  const a = await withRole();
+  a.seed('products', 'p2', { ...prod('T200'), sale: { M: 500, L: 520 } });
+  await a.write([{ col: 'txns', id: 'i1', data: txn('in', 'CH-1', [line('p2', 'M', 10)]) }]);
+  await a.write([{ col: 'txns', id: 'o1', data: txn('out', 'D-1', [line('p2', 'M', 2, 'Main', { rate: 450 })]) }]);
+  const r = await a.write([{ col: 'txns', id: 'r1', data: txn('sret', 'SR-1', [line('p2', 'M', 1, 'Main', { rate: 0, cond: 'Good' })]) }], 'pk');
+  eq(r.status, 200, JSON.stringify(r.body));
+  eq(a.doc('txns', 'r1').lines[0].rate, 500, 'takes the product sale price');
+});
+
+await test('rent and bills (costs/_holding) can be changed by an admin only', async () => {
+  const a = await withRole();
+  a.seed('roles', 'buyer', { name: 'Buyer', rights: { in: 'vaed', catalog: 'vae' }, money: true });
+  a.seed('ops', 'by', { name: 'Buyer One', role: 'buyer' });
+  const r = await a.write([{ col: 'costs', id: '_holding', data: { rent: 1 } }], 'by');
+  eq(r.status, 403, JSON.stringify(r.body));
+  eq((await a.write([{ col: 'costs', id: '_holding', data: { rent: 5000 } }])).status, 200);
+});
 done();
