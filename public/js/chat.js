@@ -63,7 +63,8 @@ TC_EV.gone = e => { const was = TC.chats[e.c]; delete TC.chats[e.c]; delete TC.M
 TC_EV.chat = (e, x) => { const c = e.chat, prev = TC.chats[c.id]; c.all = c.members || []; c.members = c.all.filter(m => !m.gone); TC.chats[c.id] = c;
   if (x.since > 0 && c.last && !c.last.del && c.last.u !== TC.me && c.unread > 0 && (!prev || !prev.last || c.last.id > prev.last.id)) tcNotify(c);
   // this answer has no messages for the chat: what is loaded of it is out of date
-  if (c.id !== x.c && TC.M[c.id] && TC.M[c.id].loaded && (!prev || (c.last && c.last.id) !== (prev.last && prev.last.id) || (c.last && c.last.del) !== (prev.last && prev.last.del))) { if (c.id === TC.open && tab === 'chat') tcLoad(c.id); else { const S = TC.M[c.id]; S.loaded = false; S.more = false; S.list = S.list.filter(m => m.pend); if (S.busy) S.again = true; } } }; // loaded again when it is opened; messages still to be sent (or not sent) stay
+  // (any change counts, not only a new newest message: an older message may have been deleted, and this device would go on showing it)
+  if (c.id !== x.c && TC.M[c.id] && TC.M[c.id].loaded) { if (c.id === TC.open && tab === 'chat') tcLoad(c.id); else { const S = TC.M[c.id]; S.loaded = false; S.more = false; S.list = S.list.filter(m => m.pend); if (S.busy) S.again = true; } } }; // loaded again when it is opened; messages still to be sent (or not sent) stay
 TC_EV.msg = (e, x) => { x.msgs.push(e.m); };
 function tcTake(j, since) {
   if (j.reset) { TC.v = 0; TC.chats = {}; TC.M = {}; TC.first = true; TC.fails = 1; return; } // the server's numbers started again: load everything again on the next ask
