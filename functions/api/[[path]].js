@@ -1271,6 +1271,138 @@ CHAT_POST.fwd = async (u, env, b) => {
   return json({ ok: true, sent });
 };
 // ---- end chat b ----
+// ---- chat c: tasks and polls ----
+/* Tables: schema-chat-c.sql (chat_tasks, chat_votes, chat_c_rate). A task and a poll are each ONE chat message (kind 'task' / 'poll') drawn as a card;
+   the task's or poll's id is that message's id. The message's meta always holds the card's present state (task: title, to, due, st, db, da;
+   poll: q, opts, multi, closed, votes {user: [option numbers]}), written in the same database batch as the change and with the chat's new change
+   number, so the built-in 'msg' event carries it to everyone who has the chat open. These kinds are NOT in CHAT_KINDS: /api/chat/send cannot make or
+   forge one; they are made only by the routes below. Membership: chatRoom() / chatOfMsg() on every route; the task list joins chat_members (gone = 0),
+   so leaving or being removed from a chat takes its tasks away at once. A card whose message was deleted by its sender is gone for everyone. */
+const CHATC = { TITLE: 200, OPEN: 200, Q: 300, OPT: 100, OPTS: 10, ACTS: 60, LIST: 300, DONE: 50 };
+const chatcText = (v, max) => { const s = typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim() : ''; return s && s.length <= max ? s : ''; };
+// A due date: '' / null = none (null), a real YYYY-MM-DD date, or false = not accepted.
+const chatcDue = v => { if (v == null || v === '') return null; if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v < '2020-01-01' || v > '2099-12-31') return false;
+  const d = new Date(v + 'T00:00:00Z'); return !isNaN(d) && d.toISOString().slice(0, 10) === v ? v : false; };
+// Changes to a card (done, reopen, edit, vote, close): at most CHATC.ACTS a minute per user. One row per user, so the table does not grow.
+async function chatcBusy(env, u) {
+  const r = await env.DB.prepare('INSERT INTO chat_c_rate (uid, win, n) VALUES (?1, ?2, 1) ON CONFLICT(uid) DO UPDATE SET n = CASE WHEN win = excluded.win THEN n + 1 ELSE 1 END, win = excluded.win RETURNING n').bind(u.op, Math.floor(Date.now() / 60000)).first();
+  return r && r.n > CHATC.ACTS ? fail(429, 'rate_limited', 'Too many changes in a short time. Wait a minute and try again.') : null;
+}
+const chatcOne = (env, id) => env.DB.prepare(CHAT_MSG + ' WHERE m.id = ?').bind(id).first();
+const chatcMember = (env, c, uid) => typeof uid === 'string' && ID_RE.test(uid) ? env.DB.prepare('SELECT 1 AS y FROM chat_members WHERE chat = ? AND uid = ? AND gone = 0').bind(c, uid).first() : null;
+// Post a card as a message of the chat (the same steps and the same per-minute limit as a normal message). more(now) = the statements that save
+// the card's own row; in them the new message's id is (SELECT last FROM chat_rooms WHERE id = <chat>).
+async function chatcCard(u, env, room, b, kind, text, meta, more) {
+  const cid = typeof b.cid === 'string' && /^[\w-]{8,40}$/.test(b.cid) ? b.cid : null;
+  if (cid) { const had = await env.DB.prepare('SELECT id FROM chat_msgs WHERE chat = ? AND uid = ? AND cid = ?').bind(room.id, u.op, cid).first(); if (had) return json({ ok: true, msg: chatMsg(await chatcOne(env, had.id)) }); }
+  let re = null;
+  if (b.re != null) { re = chatInt(b.re); const q = re > 0 ? await env.DB.prepare('SELECT id FROM chat_msgs WHERE id = ? AND chat = ? AND del = 0').bind(re, room.id).first() : null; if (!q) return fail(400, 'invalid_argument', 'That message is not in this chat'); }
+  const now = Date.now(), c = await env.DB.prepare('SELECT COUNT(*) AS n FROM chat_msgs WHERE uid = ? AND at > ?').bind(u.op, now - 60000).first();
+  if (c.n >= CHAT_PER_MIN) return fail(429, 'rate_limited', 'Too many messages in a short time. Wait a minute and try again.');
+  const res = await env.DB.batch([chatBump(env, room.id),
+    env.DB.prepare('INSERT INTO chat_msgs (chat, uid, at, body, img, re, ver, cid, kind, meta) VALUES (?1, ?2, ?3, ?4, 0, ?5, (SELECT ver FROM chat_rooms WHERE id = ?1), ?6, ?7, ?8)').bind(room.id, u.op, now, text, re, cid, kind, JSON.stringify(meta)),
+    env.DB.prepare('UPDATE chat_rooms SET last = (SELECT MAX(id) FROM chat_msgs WHERE chat = ?1) WHERE id = ?1').bind(room.id),
+    env.DB.prepare('UPDATE chat_members SET seen = (SELECT last FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND uid = ?2').bind(room.id, u.op),
+    ...more(now), env.DB.prepare('SELECT last FROM chat_rooms WHERE id = ?').bind(room.id)]);
+  return json({ ok: true, msg: chatMsg(await chatcOne(env, res[res.length - 1].results[0].last)) });
+}
+// The card's message takes the task's present state (and the chat's new change number), in the same batch as the change.
+const chatcTaskSync = (env, c, id) => env.DB.prepare("UPDATE chat_msgs SET body = (SELECT title FROM chat_tasks WHERE msg = ?1), meta = (SELECT json_object('title', title, 'to', to_uid, 'due', due, 'st', st, 'db', done_by, 'da', done_at) FROM chat_tasks WHERE msg = ?1), ver = (SELECT ver FROM chat_rooms WHERE id = ?2) WHERE id = ?1 AND del = 0").bind(id, c);
+// New task: any member; the assignee must be a member of the same chat (yourself is fine). b.re = the message it was made from (shown as a quote).
+async function chatcTaskNew(u, env, b) {
+  const room = await chatRoom(env, u, b.c); if (!room) return chatGone();
+  const title = chatcText(b.title, CHATC.TITLE), due = chatcDue(b.due);
+  if (!title) return fail(400, 'invalid_argument', 'Write what is to be done (' + CHATC.TITLE + ' letters at most)');
+  if (due === false) return fail(400, 'invalid_argument', 'Choose a real due date, or leave it empty');
+  if (!(await chatcMember(env, room.id, b.to))) return fail(400, 'invalid_argument', 'Choose who does the task: someone who is in this chat');
+  const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM chat_tasks t JOIN chat_msgs x ON x.id = t.msg AND x.del = 0 WHERE t.chat = ? AND t.st = 'open'").bind(room.id).first();
+  if (n.n >= CHATC.OPEN) return fail(400, 'invalid_argument', 'This chat already has ' + CHATC.OPEN + ' open tasks. Finish or cancel some first.');
+  return await chatcCard(u, env, room, b, 'task', title, { title, to: b.to, due, st: 'open', db: null, da: null }, now => [
+    env.DB.prepare("INSERT INTO chat_tasks (msg, chat, by, to_uid, title, due, st, at, ver) SELECT last, id, ?2, ?3, ?4, ?5, 'open', ?6, ver FROM chat_rooms WHERE id = ?1").bind(room.id, u.op, b.to, title, due, now)]);
+}
+// Change a task. do: 'done' / 'open' (the assignee or the creator), 'edit' (title, to, due) / 'cancel' (the creator only).
+async function chatcTaskSet(u, env, b) {
+  const x = await chatOfMsg(env, u, b.id), t = x && x.m.kind === 'task' && !x.m.del ? await env.DB.prepare('SELECT msg, chat, by, to_uid, title, due, st FROM chat_tasks WHERE msg = ?').bind(x.m.id).first() : null;
+  if (!t || t.st === 'x') return fail(404, 'not_found', 'Task not found');
+  const act = String(b.do || ''), mine = t.by === u.op, now = Date.now(); let st;
+  const ver = '(SELECT ver FROM chat_rooms WHERE id = ?1)';
+  if (act === 'done' || act === 'open') {
+    if (!mine && t.to_uid !== u.op) return fail(403, 'permission_denied', 'Only the person the task is for, or the person who gave it, can mark it');
+    if (t.st === act) return json({ ok: true, msg: chatMsg(await chatcOne(env, t.msg)) });
+    st = act === 'done' ? env.DB.prepare(`UPDATE chat_tasks SET st = 'done', done_by = ?3, done_at = ?4, ver = ${ver} WHERE msg = ?2 AND st = 'open'`).bind(t.chat, t.msg, u.op, now)
+      : env.DB.prepare(`UPDATE chat_tasks SET st = 'open', done_by = NULL, done_at = NULL, ver = ${ver} WHERE msg = ?2 AND st = 'done'`).bind(t.chat, t.msg);
+  } else if (act === 'cancel') {
+    if (!mine) return fail(403, 'permission_denied', 'Only the person who gave the task can cancel it');
+    st = env.DB.prepare(`UPDATE chat_tasks SET st = 'x', ver = ${ver} WHERE msg = ?2 AND st != 'x'`).bind(t.chat, t.msg);
+  } else if (act === 'edit') {
+    if (!mine) return fail(403, 'permission_denied', 'Only the person who gave the task can change it');
+    if (t.st !== 'open') return fail(400, 'invalid_argument', 'A finished task cannot be changed. Open it again first.');
+    const title = b.title == null ? t.title : chatcText(b.title, CHATC.TITLE), due = b.due === undefined ? t.due : chatcDue(b.due), to = b.to == null ? t.to_uid : b.to;
+    if (!title) return fail(400, 'invalid_argument', 'Write what is to be done (' + CHATC.TITLE + ' letters at most)');
+    if (due === false) return fail(400, 'invalid_argument', 'Choose a real due date, or leave it empty');
+    if (to !== t.to_uid && !(await chatcMember(env, t.chat, to))) return fail(400, 'invalid_argument', 'Choose who does the task: someone who is in this chat');
+    if (title === t.title && due === t.due && to === t.to_uid) return json({ ok: true, msg: chatMsg(await chatcOne(env, t.msg)) });
+    st = env.DB.prepare(`UPDATE chat_tasks SET title = ?3, due = ?4, to_uid = ?5, ver = ${ver} WHERE msg = ?2 AND st = 'open'`).bind(t.chat, t.msg, title, due, to);
+  } else return fail(400, 'invalid_argument', 'Unknown change');
+  const busy = await chatcBusy(env, u); if (busy) return busy;
+  await env.DB.batch([chatBump(env, t.chat), st, chatcTaskSync(env, t.chat, t.msg)]);
+  return json({ ok: true, msg: chatMsg(await chatcOne(env, t.msg)) });
+}
+// What a user may see of tasks: those given to them or by them, in chats they are a member of NOW, whose card was not deleted, not cancelled.
+const CHATC_MINE = "FROM chat_tasks t JOIN chat_members m ON m.chat = t.chat AND m.uid = ?1 AND m.gone = 0 JOIN chat_msgs x ON x.id = t.msg AND x.del = 0 WHERE (t.to_uid = ?1 OR t.by = ?1) AND t.st != 'x'";
+// GET /api/chat/tasks: my tasks across all my chats (open ones, and the newest finished ones).
+async function chatcTasks(u, env) {
+  const cols = 'SELECT t.msg AS id, t.chat AS c, t.by, t.to_uid AS "to", t.title, t.due, t.st, t.at, t.done_by AS db, t.done_at AS da ';
+  const [a, d] = await env.DB.batch([env.DB.prepare(cols + CHATC_MINE + " AND t.st = 'open' ORDER BY t.msg DESC LIMIT ?2").bind(u.op, CHATC.LIST),
+    env.DB.prepare(cols + CHATC_MINE + " AND t.st = 'done' ORDER BY t.done_at DESC LIMIT ?2").bind(u.op, CHATC.DONE)]);
+  return json({ tasks: [...a.results, ...d.results] });
+}
+// Poll events: 'tasks' = how many open tasks are for me (n) and a mark that changes when my task list does (sig: the app then loads the list again);
+// sent to a user who has, or ever had, a task (no task ever: no event). 'cmsg' = a task or poll card that changed in one of my chats that is not the
+// open one (the open chat's cards come as 'msg' events).
+CHAT_EVENTS.push(async (u, env, x) => {
+  const r = await env.DB.prepare(`SELECT COUNT(*) AS a, COALESCE(SUM(v), 0) AS c, COALESCE(SUM(v AND st = 'open' AND to_uid = ?1), 0) AS n, COALESCE(MAX(CASE WHEN v THEN ver END), 0) AS tv, COALESCE(SUM(CASE WHEN v THEN msg END), 0) AS s
+    FROM (SELECT t.msg, t.st, t.to_uid, t.ver, (m.uid IS NOT NULL AND x.id IS NOT NULL AND t.st != 'x') AS v FROM chat_tasks t LEFT JOIN chat_members m ON m.chat = t.chat AND m.uid = ?1 AND m.gone = 0
+      LEFT JOIN chat_msgs x ON x.id = t.msg AND x.del = 0 WHERE t.to_uid = ?1 OR t.by = ?1)`).bind(u.op).first();
+  const ev = r.a ? [{ k: 'tasks', n: r.n, sig: r.c + '.' + r.tv + '.' + r.s }] : [], ids = x.live.map(c => c.id).filter(id => id !== x.open);
+  if (x.since > 0 && ids.length) { const { results } = await env.DB.prepare(CHAT_MSG + " WHERE m.chat IN (SELECT value FROM json_each(?1)) AND m.ver > ?2 AND m.kind IN ('task', 'poll') ORDER BY m.id LIMIT 60").bind(JSON.stringify(ids), x.since).all();
+    results.forEach(m => ev.push({ k: 'cmsg', m: chatMsg(m) })); }
+  return ev;
+});
+// New poll: a question and 2 to 10 different options; multi = more than one option may be ticked.
+async function chatcPollNew(u, env, b) {
+  const room = await chatRoom(env, u, b.c); if (!room) return chatGone();
+  const q = chatcText(b.q, CHATC.Q), opts = Array.isArray(b.opts) && b.opts.length <= CHATC.OPTS ? b.opts.map(o => chatcText(o, CHATC.OPT)) : null;
+  if (!q) return fail(400, 'invalid_argument', 'Write the question (' + CHATC.Q + ' letters at most)');
+  if (!opts || opts.length < 2 || opts.some(o => !o) || new Set(opts.map(o => o.toLowerCase())).size !== opts.length) return fail(400, 'invalid_argument', 'Give 2 to ' + CHATC.OPTS + ' different options (' + CHATC.OPT + ' letters each at most)');
+  return await chatcCard(u, env, room, { cid: b.cid }, 'poll', q, { q, opts, multi: b.multi ? 1 : 0, closed: 0, votes: {} }, () => []);
+}
+const chatcPoll = async (env, u, id) => { const x = await chatOfMsg(env, u, id); if (!x || x.m.kind !== 'poll' || x.m.del) return null;
+  const r = await env.DB.prepare('SELECT meta FROM chat_msgs WHERE id = ?').bind(x.m.id).first(), meta = chatMeta(r && r.meta); return meta && Array.isArray(meta.opts) ? { m: x.m, meta } : null; };
+// Vote: b.opts = the option numbers I tick now (it replaces my earlier vote; [] takes my vote back). Not after the poll is closed.
+async function chatcVote(u, env, b) {
+  const p = await chatcPoll(env, u, b.id); if (!p) return fail(404, 'not_found', 'Poll not found');
+  if (p.meta.closed) return fail(400, 'invalid_argument', 'This poll is closed');
+  const o = Array.isArray(b.opts) && b.opts.length <= CHATC.OPTS && b.opts.every(i => Number.isInteger(i) && i >= 0 && i < p.meta.opts.length) ? [...new Set(b.opts)].sort((a, c) => a - c) : null;
+  if (!o || (!p.meta.multi && o.length > 1)) return fail(400, 'invalid_argument', p.meta.multi ? 'Choose from the options of this poll' : 'Choose one option');
+  const busy = await chatcBusy(env, u); if (busy) return busy;
+  const open = "COALESCE(json_extract((SELECT meta FROM chat_msgs WHERE id = ?1 AND del = 0), '$.closed'), 1) = 0"; // checked again inside the batch: a vote cannot slip in after the close
+  await env.DB.batch([chatBump(env, p.m.chat),
+    o.length ? env.DB.prepare(`INSERT INTO chat_votes (msg, chat, uid, opts, at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE ${open} ON CONFLICT(msg, uid) DO UPDATE SET opts = excluded.opts, at = excluded.at`).bind(p.m.id, p.m.chat, u.op, JSON.stringify(o), Date.now())
+      : env.DB.prepare(`DELETE FROM chat_votes WHERE msg = ?1 AND uid = ?2 AND ${open}`).bind(p.m.id, u.op),
+    env.DB.prepare("UPDATE chat_msgs SET meta = json_set(meta, '$.votes', json((SELECT COALESCE(json_group_object(uid, json(opts)), '{}') FROM chat_votes WHERE msg = ?1))), ver = (SELECT ver FROM chat_rooms WHERE id = ?2) WHERE id = ?1 AND del = 0").bind(p.m.id, p.m.chat)]);
+  return json({ ok: true, msg: chatMsg(await chatcOne(env, p.m.id)) });
+}
+// Close: the person who made the poll. The result stays as it is; a closed poll is not opened again.
+async function chatcPollClose(u, env, b) {
+  const p = await chatcPoll(env, u, b.id); if (!p) return fail(404, 'not_found', 'Poll not found');
+  if (p.m.uid !== u.op) return fail(403, 'permission_denied', 'Only the person who made the poll can close it');
+  if (!p.meta.closed) await env.DB.batch([chatBump(env, p.m.chat), env.DB.prepare("UPDATE chat_msgs SET meta = json_set(meta, '$.closed', 1), ver = (SELECT ver FROM chat_rooms WHERE id = ?2) WHERE id = ?1 AND del = 0").bind(p.m.id, p.m.chat)]);
+  return json({ ok: true, msg: chatMsg(await chatcOne(env, p.m.id)) });
+}
+CHAT_GET.tasks = chatcTasks;
+Object.assign(CHAT_POST, { task: chatcTaskNew, taskset: chatcTaskSet, pollnew: chatcPollNew, vote: chatcVote, pollclose: chatcPollClose });
+// ---- end chat c ----
 async function chat(u, env, request, url, parts) {
   if (!has(u, 'chat', 'v')) return fail(403, 'permission_denied', 'Chat is not switched on for your role');
   const b = parts[1] || '', get = request.method === 'GET' || request.method === 'HEAD';
