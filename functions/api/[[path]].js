@@ -1001,7 +1001,7 @@ async function chatSend(u, env, b) {
   const now = Date.now(), c = await env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(img), 0) AS p FROM chat_msgs WHERE uid = ? AND at > ?').bind(u.op, now - 60000).first();
   if (c.n >= CHAT_PER_MIN || (img && c.p >= CHAT_IMG_PER_MIN)) return fail(429, 'rate_limited', 'Too many messages in a short time. Wait a minute and try again.');
   const st = [chatBump(env, room.id),
-    env.DB.prepare('INSERT INTO chat_msgs (chat, uid, at, body, img, re, ver, cid, kind, meta) VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT ver FROM chat_rooms WHERE id = ?1), ?7, ?8, ?9)').bind(room.id, u.op, now, text, img ? 1 : 0, re, cid, kind, meta),
+    env.DB.prepare('INSERT INTO chat_msgs (chat, uid, at, body, img, re, ver, cid, kind, meta) VALUES ((SELECT chat FROM chat_members WHERE chat = ?1 AND uid = ?2 AND gone = 0), ?2, ?3, ?4, ?5, ?6, (SELECT ver FROM chat_rooms WHERE id = ?1), ?7, ?8, ?9)').bind(room.id, u.op, now, text, img ? 1 : 0, re, cid, kind, meta), // still a member at the moment of saving, or the whole batch fails (chat is NOT NULL)
     env.DB.prepare('UPDATE chat_rooms SET last = (SELECT MAX(id) FROM chat_msgs WHERE chat = ?1) WHERE id = ?1').bind(room.id),
     env.DB.prepare('UPDATE chat_members SET seen = (SELECT last FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND uid = ?2').bind(room.id, u.op)]; // the sender has read up to their own message
   if (img) st.push(env.DB.prepare('INSERT INTO chat_imgs (msg, chat, data) SELECT last, id, ?2 FROM chat_rooms WHERE id = ?1').bind(room.id, img));
@@ -1010,6 +1010,7 @@ async function chatSend(u, env, b) {
   catch (e) { // nothing of the batch was saved. The same message arrived twice at the same moment (index chat_msgs_cid): answer with the one that was saved
     const had = cid ? await env.DB.prepare('SELECT id FROM chat_msgs WHERE chat = ? AND uid = ? AND cid = ?').bind(room.id, u.op, cid).first() : null;
     if (had) return json({ ok: true, msg: chatMsg(await one(had.id)) });
+    if (!(await chatRoom(env, u, room.id))) return chatGone(); // removed from the chat while the message was on its way
     throw e; }
   return json({ ok: true, msg: chatMsg(await one(res[res.length - 1].results[0].last)) });
 }

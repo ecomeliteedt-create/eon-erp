@@ -43,4 +43,19 @@ await test('chat f: the same message sent twice at the same moment is posted onc
   eq((await a.P('send', { c, text: 'mine', cid: 'cid-same-0001' }, 'ub')).body.msg.u, 'ub');
   eq(n(a, "SELECT COUNT(*) AS n FROM chat_msgs WHERE chat = ?", c), 3);
 });
+
+await test('chat f: a member removed while their message is on its way does not post into the group', async () => {
+  const a = await chatApp();
+  const g = (await a.P('group', { name: 'Race Team', members: ['ub', 'uc'] }, 'ua')).body.c;
+  await a.say(g, 'ub', 'before');
+  // the removal lands between the membership check and the save of ub's message
+  const batch = a.DB.batch.bind(a.DB); let hit = 0;
+  a.DB.batch = async list => { if (!hit && list.some(s => /INSERT INTO chat_msgs/.test(s.sql))) { hit = 1; a.DB.raw.prepare("UPDATE chat_members SET gone = 99 WHERE chat = ? AND uid = 'ub'").run(g); } return batch(list); };
+  const r = await a.P('send', { c: g, text: 'after I was removed', img: PIC }, 'ub');
+  a.DB.batch = batch;
+  eq(hit, 1); eq(r.status, 404, 'the removed member is told the chat is not there');
+  eq(n(a, "SELECT COUNT(*) AS n FROM chat_msgs WHERE chat = ?", g), 1, 'nothing was posted');
+  eq(n(a, 'SELECT COUNT(*) AS n FROM chat_imgs'), 0, 'and no photo was kept');
+  eq((await a.poll('ua')).chats[0].last.t, 'before');
+});
 done();
