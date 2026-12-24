@@ -21,6 +21,7 @@ export function makeDb() {
   db.exec(readFileSync(path.join(root, 'schema.sql'), 'utf8'));
   db.exec(readFileSync(path.join(root, 'schema-chat.sql'), 'utf8')); // team chat tables
   db.exec(readFileSync(path.join(root, 'schema-chat-a.sql'), 'utf8')); // chat a: files and voice notes
+  db.exec(readFileSync(path.join(root, 'schema-chat-b.sql'), 'utf8')); // team chat b: reactions, pins
   return {
     raw: db,
     prepare: sql => new Stmt(db, sql),

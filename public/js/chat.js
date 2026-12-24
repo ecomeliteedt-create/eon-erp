@@ -195,7 +195,7 @@ function tcGrow() { const t = $('tcIn'); t.style.height = 'auto'; t.style.height
 async function tcPost(c, m) {
   m.fail = false; if (tab === 'chat' && TC.open === c) tcDraw();
   try {
-    const j = await tcApi('send', { c, text: m.t, img: m.local || null, re: m.re ? m.re.id : null, cid: m.cid, ...(m.kind && m.kind !== 'text' ? { kind: m.kind, meta: m.meta } : {}) });
+    const j = await tcApi('send', { c, text: m.t, img: m.local || null, re: m.re ? m.re.id : null, cid: m.cid, ...(m.kind && m.kind !== 'text' ? { kind: m.kind, meta: m.meta } : m.meta ? { meta: m.meta } : {}) });
     const S = TC.M[c]; if (j.msg.img && m.local) TC.imgs[j.msg.id] = m.local;
     if (S) { S.list = S.list.filter(x => x !== m && x.id !== m.id); tcMerge(S, [j.msg]); }
     const s = TC.chats[c]; if (s && (!s.last || s.last.id < j.msg.id)) s.last = { id: j.msg.id, u: j.msg.u, at: j.msg.at, kind: j.msg.kind, t: j.msg.t, img: j.msg.img, del: 0 };
