@@ -941,11 +941,11 @@ const chatHeir = (env, c) => env.DB.prepare('UPDATE chat_rooms SET by = COALESCE
 const chatBump = (env, c) => env.DB.prepare(`UPDATE chat_rooms SET ver = ${CHAT_NEXT} WHERE id = ?`).bind(c);
 
 async function chatPoll(u, env, url) {
-  const since = Math.max(0, chatInt(url.searchParams.get('since') || '0')), open = String(url.searchParams.get('c') || '');
+  const since = Math.max(0, chatInt(url.searchParams.get('since') || '0')), open = String(url.searchParams.get('c') || ''), bg = url.searchParams.get('bg') === '1'; // bg: the page is not in front (it asks only for pop-ups): event functions get it as x.bg
   const top = await env.DB.prepare('SELECT COALESCE(MAX(ver), 0) AS v FROM chat_rooms').first(), v = top.v;
   if (v < since) return json({ v, reset: true, me: u.op, ev: [] }); // the device is ahead of the database (it was restored): start again
   const more = async (ev, x) => { for (const f of CHAT_EVENTS) if (x.v !== x.since || f.always) ev.push(...(await f(u, env, x) || [])); return ev; };
-  if (v === since) return json({ v, me: u.op, ev: await more([], { since, v, open, live: [] }) }); // nothing new anywhere: one small read
+  if (v === since) return json({ v, me: u.op, ev: await more([], { since, v, open, live: [], bg }) }); // nothing new anywhere: one small read
   const { results: rooms } = await env.DB.prepare(`SELECT r.id, r.kind, r.name, r.by, r.last, m.seen, m.gone,
     (SELECT COUNT(*) FROM chat_msgs x WHERE x.chat = r.id AND x.id > m.seen AND x.uid != ?1 AND x.del = 0) AS unread
     FROM chat_members m JOIN chat_rooms r ON r.id = m.chat WHERE m.uid = ?1 AND ((m.gone = 0 AND r.ver > ?2) OR (?2 > 0 AND m.gone > ?2))`).bind(u.op, since).all();
@@ -965,7 +965,7 @@ async function chatPoll(u, env, url) {
     live.forEach(r => ev.push({ k: 'chat', chat: { id: r.id, kind: r.kind, name: r.kind === 'g' ? r.name || '' : '', by: r.by, seen: r.seen, unread: r.unread, last: L[r.id] || null, members: M[r.id] || [] } }));
     if (mine) { if (chg.results.length > 100) reset = true; else chg.results.forEach(r => ev.push({ k: 'msg', m: chatMsg(r) })); }
   }
-  await more(ev, { since, v, open: mine ? open : '', live });
+  await more(ev, { since, v, open: mine ? open : '', live, bg });
   // c: the chat whose changed messages are in this answer; stale: too many changed, the device loads that chat again
   return json({ v, me: u.op, ev, c: mine ? open : '', stale: reset });
 }
@@ -1361,12 +1361,13 @@ async function chatcTasks(u, env) {
 // sent to a user who has, or ever had, a task (no task ever: no event). 'cmsg' = a task or poll card that changed in one of my chats that is not the
 // open one (the open chat's cards come as 'msg' events).
 CHAT_EVENTS.push(async (u, env, x) => {
-  const r = await env.DB.prepare(`SELECT COUNT(*) AS a, COALESCE(SUM(v), 0) AS c, COALESCE(SUM(v AND st = 'open' AND to_uid = ?1), 0) AS n, COALESCE(MAX(CASE WHEN v THEN ver END), 0) AS tv, COALESCE(SUM(CASE WHEN v THEN msg END), 0) AS s
+  const ids = x.live.map(c => c.id).filter(id => id !== x.open), st = [env.DB.prepare(`SELECT COUNT(*) AS a, COALESCE(SUM(v), 0) AS c, COALESCE(SUM(v AND st = 'open' AND to_uid = ?1), 0) AS n, COALESCE(MAX(CASE WHEN v THEN ver END), 0) AS tv, COALESCE(SUM(CASE WHEN v THEN msg END), 0) AS s
     FROM (SELECT t.msg, t.st, t.to_uid, t.ver, (m.uid IS NOT NULL AND x.id IS NOT NULL AND t.st != 'x') AS v FROM chat_tasks t LEFT JOIN chat_members m ON m.chat = t.chat AND m.uid = ?1 AND m.gone = 0
-      LEFT JOIN chat_msgs x ON x.id = t.msg AND x.del = 0 WHERE t.to_uid = ?1 OR t.by = ?1)`).bind(u.op).first();
-  const ev = r.a ? [{ k: 'tasks', n: r.n, sig: r.c + '.' + r.tv + '.' + r.s }] : [], ids = x.live.map(c => c.id).filter(id => id !== x.open);
-  if (x.since > 0 && ids.length) { const { results } = await env.DB.prepare(CHAT_MSG + " WHERE m.chat IN (SELECT value FROM json_each(?1)) AND m.ver > ?2 AND m.kind IN ('task', 'poll') ORDER BY m.id LIMIT 60").bind(JSON.stringify(ids), x.since).all();
-    results.forEach(m => ev.push({ k: 'cmsg', m: chatMsg(m) })); }
+      LEFT JOIN chat_msgs x ON x.id = t.msg AND x.del = 0 WHERE t.to_uid = ?1 OR t.by = ?1)`).bind(u.op)];
+  if (x.since > 0 && ids.length) st.push(env.DB.prepare(CHAT_MSG + " WHERE m.chat IN (SELECT value FROM json_each(?1)) AND m.ver > ?2 AND m.kind IN ('task', 'poll') ORDER BY m.id LIMIT 60").bind(JSON.stringify(ids), x.since));
+  const res = await env.DB.batch(st), r = res[0].results[0]; // one trip to the database for both
+  const ev = r.a || x.since > 0 ? [{ k: 'tasks', n: r.n, sig: r.c + '.' + r.tv + '.' + r.s }] : []; // since > 0: also with no task (any more), so a count on the device can go back to 0
+  if (res[1]) res[1].results.forEach(m => ev.push({ k: 'cmsg', m: chatMsg(m) }));
   return ev;
 });
 // New poll: a question and 2 to 10 different options; multi = more than one option may be ticked.
@@ -1453,7 +1454,7 @@ CHAT_KINDS.dlink = async (u, env, room, b) => {
 // The announcement row of a chat, only for a member of it: { by, evr } or null (not an announcement chat, or not my chat).
 const chatdAnn = (env, u, c) => typeof c === 'string' && CHAT_ID.test(c) ? env.DB.prepare('SELECT r.by, a.evr FROM chat_ann a JOIN chat_rooms r ON r.id = a.chat JOIN chat_members m ON m.chat = a.chat AND m.uid = ?2 AND m.gone = 0 WHERE a.chat = ?1').bind(c, u.op).first() : null;
 // May this user post in this chat? (Any route that adds a message to a chat must ask this; 'send' does, below.)
-const chatdMayPost = async (env, u, c) => { const a = await chatdAnn(env, u, c); return !a || u.level === 'admin' || a.by === u.op; };
+const chatdMayPost = async (env, u, c) => { if (u.level === 'admin') return true; const a = await chatdAnn(env, u, c); return !a || a.by === u.op; };
 { const send = CHAT_POST.send, leave = CHAT_POST.leave, edit = CHAT_POST.edit;
   CHAT_POST.send = async (u, env, b) => (await chatdMayPost(env, u, b.c)) ? send(u, env, b) : fail(403, 'permission_denied', 'Only admins can post in this chat');
   CHAT_POST.leave = async (u, env, b) => { const a = await chatdAnn(env, u, b.c);
@@ -1566,7 +1567,8 @@ CHAT_POST.etyping = async (u, env, b) => {
 // Does a message's meta say it mentions this user? Looked for: meta.mentions (also meta.mention / meta.men / meta.ats) as a list of user ids
 // (or of { id | u | uid }), or as an object with user ids as keys. No such field: no mention.
 const chatEMention = (meta, me) => { if (!meta || typeof meta !== 'object') return false;
-  for (const k of ['mentions', 'mention', 'men', 'ats']) { const v = meta[k]; if (!v || typeof v !== 'object') continue;
+  if (meta.all === 1) return true; // chat b: meta.at = [user ids], meta.all = 1 (everyone in the group)
+  for (const k of ['at', 'mentions', 'mention', 'men', 'ats']) { const v = meta[k]; if (!v || typeof v !== 'object') continue;
     if (Array.isArray(v) ? v.some(x => x === me || (x && typeof x === 'object' && (x.id === me || x.u === me || x.uid === me))) : Object.prototype.hasOwnProperty.call(v, me) && !!v[me]) return true; }
   return false; };
 // Rides on every poll. Events: { k: 'epres', now, on: { user id: last active (ms) }, typ: [[chat, user id, at]] } (left out when there is nothing to say) and,
@@ -1575,7 +1577,7 @@ const chatEMention = (meta, me) => { if (!meta || typeof meta !== 'object') retu
 const chatEEvents = async (u, env, x) => {
   try {
     const now = Date.now(), me = u.op, st = [], ev = [], live = x.live || [];
-    if (now - (CHAT_E.pres.get(me) || 0) >= CHAT_E.PRES) { if (CHAT_E.pres.size > 5000) CHAT_E.pres.clear(); CHAT_E.pres.set(me, now); // at most one presence write a minute per user
+    if (!x.bg && now - (CHAT_E.pres.get(me) || 0) >= CHAT_E.PRES) { if (CHAT_E.pres.size > 5000) CHAT_E.pres.clear(); CHAT_E.pres.set(me, now); // at most one presence write a minute per user; x.bg: a page that is not in front asks too (for pop-ups), and that is not "online"
       st.push(env.DB.prepare('INSERT INTO chat_e_pres (uid, at) VALUES (?1, ?2) ON CONFLICT(uid) DO UPDATE SET at = excluded.at WHERE excluded.at - chat_e_pres.at >= ?3').bind(me, now, CHAT_E.PRES - 5000)); }
     const i0 = st.length;
     // who is typing in a chat of mine (both of us members now)
@@ -1592,7 +1594,7 @@ const chatEEvents = async (u, env, x) => {
     const m = {}; if (live.length) for (const r of res[i0 + 3].results) if (r.until === 0 || r.until > now) m[r.chat] = r.until;
     if (Object.keys(m).length) { const at = {}, q = live.filter(r => Object.prototype.hasOwnProperty.call(m, r.id) && r.unread > 0).slice(0, 10);
       if (q.length) { const like = '%"' + me.replace(/[\\%_]/g, '\\$&') + '"%'; // a muted chat with unread messages: is one of them a mention of me?
-        const rs = await env.DB.batch(q.map(r => env.DB.prepare("SELECT id, meta FROM chat_msgs WHERE chat = ?1 AND id > ?2 AND uid != ?3 AND del = 0 AND meta LIKE ?4 ESCAPE '\\' ORDER BY id DESC LIMIT 20").bind(r.id, r.seen, me, like)));
+        const rs = await env.DB.batch(q.map(r => env.DB.prepare("SELECT id, meta FROM chat_msgs WHERE chat = ?1 AND id > ?2 AND uid != ?3 AND del = 0 AND (meta LIKE ?4 ESCAPE '\\' OR meta LIKE '%\"all\":1%') ORDER BY id DESC LIMIT 20").bind(r.id, r.seen, me, like)));
         q.forEach((r, i) => { const hit = rs[i].results.find(y => chatEMention(chatMeta(y.meta), me)); if (hit) at[r.id] = hit.id; }); }
       ev.push({ k: 'emute', m, at }); }
     return ev;
@@ -1600,6 +1602,42 @@ const chatEEvents = async (u, env, x) => {
 };
 chatEEvents.always = true; CHAT_EVENTS.push(chatEEvents);
 // ---- end chat e ----
+// ---- chat all: the five parts together ----
+// What one part must know of another: who may post in an announcement chat (chat d) for every way of posting (forward of chat b, cards of chat c,
+// "typing" of chat e); forwarding (chat b) of files and voice notes (chat a) and of links (chat d); what deleting a message clears in the other parts' tables.
+// 1. Announcement chats. A reader may still react, vote in a poll, mark a task given to them as done, and mute; a reader may not add anything:
+//    no forward into the chat, no task or poll, no "typing". (Pins already follow the same people who may post: chatbBoss.)
+{ const fwd = CHAT_POST.fwd, task = CHAT_POST.task, pollnew = CHAT_POST.pollnew, typing = CHAT_POST.etyping;
+  const no = () => fail(403, 'permission_denied', 'Only admins can post in this chat');
+  CHAT_POST.fwd = async (u, env, b) => { // every chat it goes to; a chat that is not mine passes here and is answered "not found" by the route itself
+    if (Array.isArray(b.to) && b.to.length <= CHATB_FWD_TO) for (const c of b.to) if (!(await chatdMayPost(env, u, c))) return no();
+    return fwd(u, env, b); };
+  CHAT_POST.task = async (u, env, b) => (await chatdMayPost(env, u, b.c)) ? task(u, env, b) : no();
+  CHAT_POST.pollnew = async (u, env, b) => (await chatdMayPost(env, u, b.c)) ? pollnew(u, env, b) : no();
+  CHAT_POST.etyping = async (u, env, b) => (await chatdMayPost(env, u, b.c)) ? typing(u, env, b) : json({ ok: true });
+}
+// 2. Forwarding. A file or voice note: the new message points at the same stored bytes (meta.fid); they are read through the new message's id, so
+//    by the members of the chat it went to, and they stay until the last message that points at them is deleted (chat a's own rule).
+//    A link: made again for the chat it goes to with the forwarder's own rights (the same check as sending one). Tasks and polls are not in CHAT_FWD:
+//    they cannot be forwarded.
+for (const k of ['file', 'voice']) CHAT_FWD[k] = async (u, env, from) => {
+  const r = await env.DB.prepare('SELECT body, meta FROM chat_msgs WHERE id = ? AND del = 0').bind(from.m.id).first(), f = r && chatMeta(r.meta);
+  if (!f || typeof f !== 'object' || typeof f.fid !== 'string' || !CHAT_ID.test(f.fid) || !(await env.DB.prepare('SELECT 1 AS y FROM chat_files WHERE fid = ? AND n = 0').bind(f.fid).first())) return { err: 'This file is no longer there' };
+  const { fwd, ...meta } = f; return { text: r.body || '', meta };
+};
+CHAT_FWD.dlink = async (u, env, from, to) => {
+  const r = await env.DB.prepare('SELECT meta FROM chat_msgs WHERE id = ? AND del = 0').bind(from.m.id).first(), f = r && chatMeta(r.meta);
+  if (!f || typeof f !== 'object') return { err: 'This message cannot be forwarded' };
+  const k = await CHAT_KINDS.dlink(u, env, to, { meta: f }); return !k || k.err ? { err: (k && k.err) || 'This message cannot be forwarded' } : { text: k.text, meta: k.meta };
+};
+// 3. Deleting a message also removes what the parts keep about it: its reactions, its pin, its task, its poll's votes. (Its file: chat a, above. Run
+//    after the delete itself; a delete that is asked again clears again, so nothing is left behind when this step failed once.)
+{ const del = CHAT_POST.del;
+  CHAT_POST.del = async (u, env, b) => {
+    const res = await del(u, env, b), n = chatInt(b && b.id);
+    if (res.status === 200 && n > 0) await env.DB.batch(['chat_reacts', 'chat_pins', 'chat_tasks', 'chat_votes'].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE msg = ?1 AND EXISTS (SELECT 1 FROM chat_msgs WHERE id = ?1 AND del = 1)`).bind(n)));
+    return res; }; }
+// ---- end chat all ----
 async function chat(u, env, request, url, parts) {
   if (!has(u, 'chat', 'v')) return fail(403, 'permission_denied', 'Chat is not switched on for your role');
   const b = parts[1] || '', get = request.method === 'GET' || request.method === 'HEAD';

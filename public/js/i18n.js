@@ -1680,7 +1680,6 @@
     "Pinned message|पिन किया गया संदेश|પિન કરેલો સંદેશ",
     "Pinned messages|पिन किए गए संदेश|પિન કરેલા સંદેશ",
     "Go to the pinned message|पिन किए गए संदेश पर जाएँ|પિન કરેલા સંદેશ પર જાઓ",
-    "List|सूची|યાદી",
     "Message pinned|संदेश पिन किया गया|સંદેશ પિન કર્યો",
     "Message unpinned|संदेश का पिन हटाया गया|સંદેશનો પિન કાઢ્યો",
     "A chat can have 5 pinned messages at most.|एक चैट में ज़्यादा से ज़्यादा 5 संदेश पिन हो सकते हैं।|એક ચેટમાં વધુમાં વધુ 5 સંદેશ પિન થઈ શકે.",
@@ -1745,7 +1744,6 @@
     "No open tasks given to others.|दूसरों को दिया कोई काम बाकी नहीं।|બીજાને આપેલું કોઈ કામ બાકી નથી.",
     "To give a task, open a chat and press ☑ beside the message box, or tap a message and choose “Make a task”.|काम देने के लिए चैट खोलें और संदेश बॉक्स के पास ☑ दबाएँ, या किसी संदेश पर टैप करके “काम बनाएँ” चुनें।|કામ આપવા ચેટ ખોલો અને સંદેશ બોક્સ પાસે ☑ દબાવો, અથવા કોઈ સંદેશ પર ટેપ કરીને “કામ બનાવો” પસંદ કરો.",
     "No connection. Tasks will load when it is back.|कनेक्शन नहीं है। वापस आने पर काम लोड होंगे।|કનેક્શન નથી. પાછું આવે ત્યારે કામ લોડ થશે.",
-    "No connection. Try again when it is back.|कनेक्शन नहीं है। वापस आने पर फिर कोशिश करें।|કનેક્શન નથી. પાછું આવે ત્યારે ફરી પ્રયાસ કરો.",
     "Question|सवाल|સવાલ",
     "+ Add option|+ विकल्प जोड़ें|+ વિકલ્પ ઉમેરો",
     "Option {0}|विकल्प {0}|વિકલ્પ {0}",
@@ -1807,7 +1805,6 @@
     "Nothing in the newest messages.|नए संदेशों में कुछ नहीं मिला।|નવા સંદેશાઓમાં કંઈ મળ્યું નથી.",
     "Show more results|और नतीजे दिखाएँ|વધુ પરિણામ બતાવો",
     "Search older messages|पुराने संदेशों में खोजें|જૂના સંદેશાઓમાં શોધો",
-    "No connection. Try again when it is back.|कनेक्शन नहीं है। वापस आने पर फिर कोशिश करें।|કનેક્શન નથી. પાછું આવે ત્યારે ફરી પ્રયાસ કરો.",
     "This chat is no longer in your list.|यह चैट अब आपकी सूची में नहीं है।|આ ચેટ હવે તમારી યાદીમાં નથી.",
     "The chat could not be loaded. Try again.|चैट लोड नहीं हो सकी। फिर कोशिश करें।|ચેટ લોડ થઈ શકી નથી. ફરી પ્રયાસ કરો.",
     "That message is too far back to jump to. Show older messages to reach it.|वह संदेश बहुत पुराना है। उस तक पहुँचने के लिए पुराने संदेश दिखाएँ।|તે સંદેશ ઘણો જૂનો છે. તેના સુધી પહોંચવા જૂના સંદેશ બતાવો.",
@@ -1829,7 +1826,6 @@
     "There is no one else in this chat.|इस चैट में और कोई नहीं है।|આ ચેટમાં બીજું કોઈ નથી.",
     "No connection: the times will show when it is back.|कनेक्शन नहीं है: वापस आने पर समय दिखेगा।|કનેક્શન નથી: પાછું આવે ત્યારે સમય દેખાશે.",
     "Muted|म्यूट है|મ્યૂટ છે",
-    "You were mentioned|आपका ज़िक्र हुआ|તમારો ઉલ્લેખ થયો",
     "Mute this chat|इस चैट को म्यूट करें|આ ચેટ મ્યૂટ કરો",
     "Muted. Press to change.|म्यूट है। बदलने के लिए दबाएँ।|મ્યૂટ છે. બદલવા માટે દબાવો.",
     "8 hours|8 घंटे|8 કલાક",
@@ -1841,7 +1837,6 @@
     "A muted chat gives no pop-ups and is not counted on the Chat button. Its unread count still shows in the chat list. A message that mentions you still notifies you.|म्यूट की गई चैट की सूचना नहीं आती और वह चैट बटन की गिनती में नहीं जुड़ती। बिना पढ़े संदेशों की गिनती चैट सूची में दिखती रहती है। जिस संदेश में आपका ज़िक्र हो, उसकी सूचना फिर भी आती है।|મ્યૂટ કરેલી ચેટની સૂચના આવતી નથી અને તે ચેટ બટનની ગણતરીમાં ઉમેરાતી નથી. ન વાંચેલા સંદેશની ગણતરી ચેટ યાદીમાં દેખાતી રહે છે. જે સંદેશમાં તમારો ઉલ્લેખ હોય તેની સૂચના તો પણ આવે છે.",
     "This chat is muted until you turn it back on.|यह चैट तब तक म्यूट है जब तक आप इसे वापस चालू न करें।|તમે પાછું ચાલુ ન કરો ત્યાં સુધી આ ચેટ મ્યૂટ છે.",
     "This chat is muted until {0}.|यह चैट {0} तक म्यूट है।|આ ચેટ {0} સુધી મ્યૂટ છે.",
-    "Team chat (messages, photos, groups)|टीम चैट (संदेश, फोटो, ग्रुप)|ટીમ ચેટ (સંદેશ, ફોટો, ગ્રુપ)"
   ].join("\n");
   const LANGS = ['hi', 'gu'], MAP = { hi: new Map(), gu: new Map() };
   const norm = s => s.replace(/\s+/g, ' ').trim().toLowerCase();
