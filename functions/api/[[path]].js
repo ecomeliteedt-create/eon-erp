@@ -97,7 +97,7 @@ function rightsOf(o, rd) {
   if (rd) { R = {}; const RR = rd.rights && typeof rd.rights === 'object' ? rd.rights : {}; Object.keys(RR).forEach(k => { if (typeof RR[k] === 'string') R[k] = RR[k]; }); X = { money: !!rd.money, export: rd.export !== false }; }
   else if (role === 'viewer') { R = { ...VIEW_DEF }; X = { export: true }; }
   else { R = { ...STAFF_DEF }; X = { export: true }; } // Staff, or a role that was deleted
-  if (o.perms && typeof o.perms === 'object') { // older per-user extras for Staff
+  if (role === 'staff' && o.perms && typeof o.perms === 'object') { // older per-user extras for Staff only, as the app does (was: also added to a custom role, so a user moved to a role without Edit could still edit)
     if (o.perms.edit) TXN_SCR.forEach(k => { if (R[k] && !R[k].includes('e')) R[k] += 'e'; });
     if (o.perms.cancel) TXN_SCR.forEach(k => { if (R[k] && !R[k].includes('d')) R[k] += 'd'; });
     if (o.perms.export === false) X.export = false;

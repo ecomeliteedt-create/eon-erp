@@ -425,6 +425,7 @@ async function taxInvoice(t) {
   // Seller state = the state of the facility the line left from, else the company state: the same rule as the GST summary report.
   const sst = l => facInfo(l.loc).state || S.state || '', sameOf = l => !t.bstate || !sst(l) || t.bstate.trim().toLowerCase() === sst(l).trim().toLowerCase();
   const locs = [...new Set((t.lines || []).map(l => l.loc))], F = locs.length === 1 ? facInfo(locs[0]) : {}, selSt = F.state || S.state || '', ownG = !!(F.state && F.gstin); // all lines from one facility with its own GSTIN: print that one
+  if (!seeMoney) return toast('The GST invoice needs the “see prices” right: sale rates are not on this device.'); // was: every line printed at Rs. 0 and an invoice number was used up
   let no; try { no = await invNoOf(t); } catch (e) { return toast(e.code ? failMsg(e) : 'Could not make the invoice number. Try again.'); }
   let tot = { tx: 0, c: 0, s: 0, i: 0, amt: 0 }; const rows = (t.lines || []).map((l, i) => { const same = sameOf(l), p = D.products[l.pid] || {}, g = gstOf(p, +l.rate || 0, incl), amt = (+l.rate || 0) * l.qty, tx0 = incl ? amt / (1 + g / 100) : amt, tax0 = tx0 * g / 100;
     const tx = r2(tx0), tax = r2(tax0), cg = same ? r2(tax / 2) : 0, sg = same ? r2(tax - cg) : 0, ig = same ? 0 : tax, lt = r2(tx + tax); // paise: each line rounded once, the footer adds the rounded lines
