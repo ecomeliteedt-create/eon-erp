@@ -1091,6 +1091,30 @@ button.tccchk:hover::before{box-shadow:0 0 0 4px color-mix(in srgb,var(--ind) 18
 @media (max-width:700px){.tccvw{min-height:44px}.tcbb:has(.tccard){max-width:92%}}
 @media (prefers-reduced-motion:reduce){.tcco::before{transition:none}}
 /* end chat c */
+/* chat d: link cards, announcement chats, search in messages (js/chat-d.js) */
+.tcdcard{display:flex;gap:10px;align-items:center;min-width:190px;max-width:100%;min-height:52px;margin:2px 0 4px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--solid);color:var(--ink);text-align:left;font-weight:400;white-space:normal}
+.tcdcard:hover{border-color:var(--ind)}.tcdcard:focus-visible,.tcdhit:focus-visible,.tcdsr button:focus-visible{outline:2px solid var(--ind);outline-offset:-2px}
+.tcdcard i,.tcdic{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:8px;background:var(--indbg);color:var(--ind);font-style:normal;font-weight:800;font-size:16px}
+.tcdcard span,.tcdrt{flex:1 1 auto;display:grid;min-width:0}.tcdcard small,.tcdrt small{color:var(--mute);font-size:12px}.tcdcard b{font-size:15px;overflow-wrap:anywhere}.tcdcard em{flex:none;font-style:normal;font-size:20px;color:var(--mute)}
+.tcdrt small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tcdsug{flex-wrap:wrap;gap:8px}.tcdsug small{flex:none}.tcdsug .tcdsb{min-width:0;min-height:40px;padding:4px 12px;font-weight:400;font-size:14px;white-space:normal;text-align:left}.tcdsug .tcdsb span{display:inline;color:inherit}
+.tcdnote{display:none;margin:0;padding:14px 16px;border-top:1px solid var(--line);background:var(--solid);color:var(--mute);font-size:14px;text-align:center}
+.tc.tcdro .tcdnote{display:block}.tc.tcdro .tcf,.tc.tcdro .tcdsug,.tc.tcdro .tca [data-ma="reply"]{display:none}
+.tcht small.tcdsub{color:var(--ind);font-weight:600}
+#tcdINote{display:none}#tcInfoDlg.tcdevr #tcdINote{display:block}
+#tcInfoDlg.tcdevr #tcILeave,#tcInfoDlg.tcdevr #tcIAdd,#tcInfoDlg.tcdevr #tcIMem [data-rm],#tcInfoDlg.tcdkeep #tcILeave{display:none}
+.tcdanew{width:100%}.tcdanew[hidden]{display:none}.tcdall{border:1px solid var(--line)}#tcdAPick{display:grid;gap:10px}#tcdAPick[hidden]{display:none}
+.tcdsr{padding:8px 10px;border-bottom:1px solid var(--line)}.tcdsr button{width:100%;min-height:40px;justify-content:flex-start;text-align:left;font-weight:500;color:var(--mute);background:var(--soft)}
+.tcdres{display:grid;gap:10px;align-content:start;min-height:120px;max-height:min(58vh,520px);overflow-y:auto;overscroll-behavior:contain}
+.tcdgrp{border:1px solid var(--line);border-radius:12px;overflow:hidden}.tcdgrp h3{display:flex;gap:8px;align-items:center;margin:0;padding:6px 10px;background:var(--soft);font-size:14px}
+.tcdgrp h3 b{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tcdgrp h3 small{flex:none;color:var(--mute);font-weight:400}.tcdgrp h3 .tcav{width:28px;height:28px;font-size:11px}
+.tcdhit{display:grid;gap:2px;width:100%;min-height:52px;padding:8px 10px;border:0;border-top:1px solid var(--line);border-radius:0;background:none;text-align:left;font-weight:400;white-space:normal}
+.tcdhit:hover{background:var(--indbg)}.tcdhh{display:flex;gap:8px;justify-content:space-between;align-items:baseline}.tcdhh b{font-size:13px;font-weight:600;color:var(--ind)}.tcdhh small{flex:none;color:var(--mute);font-size:12px}
+.tcdhs{font-size:14px;overflow-wrap:anywhere}.tcdhs mark{background:var(--ambbg);color:inherit;font-weight:700;border-radius:3px;padding:0 1px}
+@media (max-width:700px){
+ .tcdsr button,.tcdsug .tcdsb,.tcdanew{min-height:44px}.tcdres{max-height:none}
+ .tc.open .tcdnote{padding-bottom:max(14px,env(safe-area-inset-bottom))}
+}
 /* A user with only the EDP right: no search, no stock alerts, no SJIT link */
 .edponly #searchBtn,.edponly #bell,.edponly .sjitlink,.edponly #kpis{display:none!important}
 /* phone parity: the label window's stock note (phones hide the In stock column) and the Sort box of card tables (no header row to tap) */
