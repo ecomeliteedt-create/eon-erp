@@ -55,7 +55,7 @@ function tcPoll() { // one request at a time; whoever asks while one is running 
   if (!tcOn()) { TC.on = false; return Promise.resolve(); }
   if (TC.p) return TC.p;
   const open = tab === 'chat' && TC.M[TC.open] && TC.M[TC.open].loaded ? TC.open : '', since = TC.v;
-  return TC.p = tcApi('poll?since=' + since + (open ? '&c=' + encodeURIComponent(open) : '')).then(j => { TC.fails = 0; tcTake(j, since); },
+  return TC.p = tcApi('poll?since=' + since + (open ? '&c=' + encodeURIComponent(open) : '') + (document.hidden ? '&bg=1' : '')).then(j => { TC.fails = 0; tcTake(j, since); },
     e => { TC.fails++; if (e && (e.code === 'permission_denied' || e.code === 'unauthenticated')) { TC.on = false; tcBadge(); } }).finally(() => { TC.p = null; tcLoop(); });
 }
 const tcNow = async () => { if (TC.p) await TC.p; await tcPoll(); }; // after a change of my own: ask again, once the running request is back

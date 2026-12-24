@@ -1130,6 +1130,27 @@ button.tccchk:hover::before{box-shadow:0 0 0 4px color-mix(in srgb,var(--ind) 18
 .tceh{display:block;margin:8px 0 2px;padding:0 8px;font-size:13px;color:var(--mute)}.tceh .tck{letter-spacing:-2px;margin:0 4px 0 0}.tcetm{flex:none;color:var(--mute);font-size:12.5px;white-space:nowrap}
 .tcemo{display:grid;gap:8px}.tcemo button{min-height:44px}#tceMuteOff[hidden]{display:none}
 @media (max-width:700px){#tcHeadBtns [data-ha="emute"]{min-width:44px}.tcetyp{padding:0 10px 6px}}
+/* chat all: the parts together (js/chat-all.js) */
+/* the chat list: Tasks and "Search in messages" share the second row */
+.tcdsr{display:flex;gap:8px;flex-wrap:wrap}.tcdsr button,.tcdsr #tccTasks{flex:1 1 auto;width:auto;min-height:40px;padding:4px 10px;justify-content:center;text-align:center;font-weight:500;color:var(--mute);background:var(--soft);white-space:nowrap}.tcdsr #tccTasks{color:var(--ink)}
+.tclh input{min-width:0}
+/* the open chat's header: one line under the name (typing, else announcements, else online / members) */
+.tchh,.tcht{min-width:0}.tch>.ib,.tchb{flex:none}.tcht:has(.tcdsub) small[data-noi18n],.tcht.tcehas .tcdsub{display:none}
+/* one mark for "you were mentioned" in the list (chat b's; chat e adds its own in a muted chat) */
+.tcli:has(.tcbm) .tceat{display:none}
+/* the message box: on a wide screen the buttons stay in a row; on a narrow one they open from "+" */
+.tcxplus{display:none}.tcxmenu{display:contents}.tcxmore{display:none}
+@media (max-width:1000px){
+ .tcf{position:relative}button.tcxplus{display:grid;font-size:22px;font-weight:600;color:var(--ind)}.tcf.tcxopen .tcxplus{background:var(--indbg);border-color:var(--ind)}
+ .tcxmenu{display:none;position:absolute;left:8px;bottom:calc(100% + 6px);z-index:5;min-width:230px;max-width:calc(100% - 16px);max-height:min(60vh,340px);overflow-y:auto;padding:6px;border:1px solid var(--line);border-radius:14px;background:var(--solid);box-shadow:0 8px 28px rgba(15,23,42,.22)}
+ .tcf.tcxopen .tcxmenu{display:grid;gap:2px}.tcxmenu .tchb{display:contents}
+ .tcxmenu .tcatt{display:flex;justify-content:flex-start;align-items:center;gap:12px;width:100%;height:auto;min-height:48px;padding:0 14px;border:0;border-radius:10px;font-size:20px;text-align:left}
+ .tcxmenu .tcatt::after{content:attr(title);font-size:15px;font-weight:500;color:var(--ink)}.tcxmenu .tcatt:hover{background:var(--soft)}
+ /* the row under a tapped message: two actions and More */
+ .tca .tcxmore{display:inline-flex}.tca:not(.tcxall) .tcxhide,.tca.tcxall .tcxmore{display:none}.tca button{min-height:44px}
+}
+@media (max-width:700px){.tcdsr button,.tcdsr #tccTasks{min-height:44px}}
+/* end chat all */
 /* chat f */
 /* a long group or user name is cut with … instead of pushing the header's buttons off the screen */
 .tchh,.tcht{min-width:0}.tch>.ib,.tchb{flex:none}

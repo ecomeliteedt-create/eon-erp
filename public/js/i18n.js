@@ -1837,6 +1837,22 @@
     "A muted chat gives no pop-ups and is not counted on the Chat button. Its unread count still shows in the chat list. A message that mentions you still notifies you.|म्यूट की गई चैट की सूचना नहीं आती और वह चैट बटन की गिनती में नहीं जुड़ती। बिना पढ़े संदेशों की गिनती चैट सूची में दिखती रहती है। जिस संदेश में आपका ज़िक्र हो, उसकी सूचना फिर भी आती है।|મ્યૂટ કરેલી ચેટની સૂચના આવતી નથી અને તે ચેટ બટનની ગણતરીમાં ઉમેરાતી નથી. ન વાંચેલા સંદેશની ગણતરી ચેટ યાદીમાં દેખાતી રહે છે. જે સંદેશમાં તમારો ઉલ્લેખ હોય તેની સૂચના તો પણ આવે છે.",
     "This chat is muted until you turn it back on.|यह चैट तब तक म्यूट है जब तक आप इसे वापस चालू न करें।|તમે પાછું ચાલુ ન કરો ત્યાં સુધી આ ચેટ મ્યૂટ છે.",
     "This chat is muted until {0}.|यह चैट {0} तक म्यूट है।|આ ચેટ {0} સુધી મ્યૂટ છે.",
+    /* chat, all parts together (and words of the base chat that had none) */
+    "Attach|जोड़ें|જોડો",
+    "⋯ More|⋯ और|⋯ વધુ",
+    "Chats|चैट|ચેટ",
+    "Messages|संदेश|સંદેશ",
+    "Read by everyone|सबने पढ़ लिया|બધાએ વાંચી લીધો",
+    "Sending|भेजा जा रहा है|મોકલાઈ રહ્યો છે",
+    "Not sent|नहीं भेजा गया|મોકલાયો નથી",
+    "Play voice note|वॉइस नोट चलाएँ|વૉઇસ નોટ ચલાવો",
+    "Pause voice note|वॉइस नोट रोकें|વૉઇસ નોટ રોકો",
+    "{0} members|{0} सदस्य|{0} સભ્યો",
+    "1 member|1 सदस्य|1 સભ્ય",
+    "{0} unread|{0} बिना पढ़े|{0} વાંચ્યા વગરના",
+    "Remove photo|फोटो हटाएँ|ફોટો દૂર કરો",
+    "Cancel reply|जवाब रद्द करें|જવાબ રદ કરો",
+    "Photo to send|भेजने के लिए फोटो|મોકલવા માટે ફોટો",
   ].join("\n");
   const LANGS = ['hi', 'gu'], MAP = { hi: new Map(), gu: new Map() };
   const norm = s => s.replace(/\s+/g, ' ').trim().toLowerCase();
