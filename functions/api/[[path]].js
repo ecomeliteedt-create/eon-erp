@@ -264,7 +264,8 @@ async function invoiceNo(u, env, request) {
   let j; try { j = await request.json(); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
   const id = String((j && j.id) || '');
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) return fail(400, 'invalid_argument', 'Bad invoice request');
-  if (u.level === 'view' || !(['a', 'e'].some(a => has(u, 'out', a)) || has(u, 'ledger', 'v'))) return fail(403, 'permission_denied', 'Not allowed');
+  // GST invoice numbers are used up for good: only Dispatch writers (or admins) may take one; a ledger viewer may not.
+  if (u.level === 'view' || !(['a', 'e'].some(a => has(u, 'out', a)))) return fail(403, 'permission_denied', 'Not allowed');
   const read = () => env.DB.prepare("SELECT data FROM docs WHERE col='inv' AND id=? AND deleted=0").bind(id).first();
   const have = await read(); if (have) return json(JSON.parse(have.data));
   // The challan itself decides, not the request: it must be a saved dispatch that is live; its date gives the invoice date and the
@@ -426,6 +427,8 @@ function rightsClash(u, ops, old, allOps) {
     if (col === 'att' && EDP_ATT.test(o.id)) { // a photo of an EDP report: with the edit right, or with add on a new report or the user's own
       const rid = edpOfAtt(o.id), rw = O('edp|' + rid), inOps = allOps.some(x => x.col === 'edp' && String(x.id) === rid && !x.del);
       if (!(has(u, 'edp', 'e') || (has(u, 'edp', 'a') && ((!rw && inOps) || (rw && (!rw.by || rw.by === u.id)))))) return 'Not allowed: EDP photo';
+      // a photo is removed from a report only together with the report save that takes it off (or by an admin)
+      if (o.del && u.level !== 'admin') { const pr = allOps.find(x => x.col === 'edp' && String(x.id) === rid && !x.del); if (!(pr && Array.isArray(pr.data && pr.data.photos) && !pr.data.photos.map(String).includes(String(o.id).slice(('edp-' + rid + '-').length)))) return 'Only an admin can delete an EDP photo that is still on its report'; }
       continue;
     }
     if (col === 'att') { // a bill photo belongs to a challan the user may add or edit
@@ -816,7 +819,7 @@ async function write(u, env, request) {
     if (col === 'txns') {
       const ch = !was || !sameLines(was, d) || was.date !== d.date;
       if (ch || was.status !== d.status) { const bad = ch ? txnBad(d, bulk) : (d.status != null && !TXN_ST.has(d.status) ? 'Unknown status' : null); if (bad) return fail(400, 'invalid_argument', bad); }
-      if (ch && u.level !== 'admin' && d.date > new Date(now + 19800000 + 86400000).toISOString().slice(0, 10)) return fail(400, 'invalid_argument', 'The date is in the future'); // India's date (IST) + one day of slack
+      if (ch && u.level !== 'admin' && d.date > new Date(now + 19800000).toISOString().slice(0, 10)) return fail(400, 'invalid_argument', 'The date is in the future'); // India's date (IST): no later days for staff
       // b1.10: the back-date limit (Settings) was checked only in the app. Same rule here, by India's date, with one day of slack.
       { const bd = Math.floor(+(O('settings|main') || {}).backDays) || 0;
         if (bd > 0 && !bulk && u.level !== 'admin' && (!was || was.date !== d.date) && typeof d.date === 'string' && d.date < new Date(now + 19800000 - (bd + 1) * 86400000).toISOString().slice(0, 10)) return fail(400, 'invalid_argument', 'You can enter dates up to ' + bd + ' day(s) back only. Ask an admin for older entries.'); }
@@ -847,7 +850,7 @@ async function write(u, env, request) {
     if (col === 'store' && !bulk) { const bad = storeBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
     if (!bulk && (col === 'po' || col === 'so')) { const bad = orderFieldsBad(d, was, (O('settings|main') || {}).facs); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'returns') { const bad = returnBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
-    if (col === 'edp' && !bulk) { const bad = edpBad(d, o.id) || (u.level !== 'admin' && (!was || was.date !== d.date) && d.date > new Date(now + 19800000 + 86400000).toISOString().slice(0, 10) ? 'The date is in the future' : null); if (bad) return fail(400, 'invalid_argument', bad); }
+    if (col === 'edp' && !bulk) { const bad = edpBad(d, o.id) || (u.level !== 'admin' && (!was || was.date !== d.date) && d.date > new Date(now + 19800000).toISOString().slice(0, 10) ? 'The date is in the future' : null); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'att' && EDP_ATT.test(o.id) && !bulk) { // a photo of an EDP report: a small picture, and its report is saved (or is in this save) and lists it
       const rid = edpOfAtt(o.id), slot = +o.id.slice(-1), rep = (ops.find(x => x.col === 'edp' && x.id === rid && !x.del) || {}).data || O('edp|' + rid);
       if (typeof d.img !== 'string' || d.img.length > 700000 || !EDP_IMG.test(d.img) || Object.keys(d).some(k => k !== 'img' && k !== 'at')) return fail(400, 'invalid_argument', 'The photo was not accepted. Use a smaller photo.');
@@ -1113,13 +1116,14 @@ async function chatSend(u, env, b) {
   if (!Object.prototype.hasOwnProperty.call(CHAT_KINDS, kind)) return fail(400, 'invalid_argument', 'Unknown kind of message');
   const img = kind !== 'text' || b.img == null || b.img === '' ? null : b.img;
   if (img != null && (typeof img !== 'string' || img.length > CHAT_IMG || !EDP_IMG.test(img))) return fail(400, 'invalid_argument', 'The photo was not accepted. Use a smaller photo.');
+  // the device's own id for this message: a retry of the same message answers with the saved one, before any file chunks are written (R59)
+  const cid = typeof b.cid === 'string' && /^[\w-]{8,40}$/.test(b.cid) ? b.cid : null; // the device's own id for this message: sending it again (weak signal) does not post it twice
+  const one = id => env.DB.prepare(CHAT_MSG('?2') + ' WHERE m.id = ?1').bind(id, u.op).first();
+  if (cid) { const had = await env.DB.prepare('SELECT id FROM chat_msgs WHERE chat = ? AND uid = ? AND cid = ?').bind(room.id, u.op, cid).first(); if (had) return json({ ok: true, msg: chatMsg(await one(had.id)) }); }
   if (kind !== 'text') { const r = await CHAT_KINDS[kind](u, env, room, b); if (!r || r.err) return fail(400, 'invalid_argument', (r && r.err) || 'Bad message');
     text = String(r.text || '').slice(0, CHAT_TEXT); meta = JSON.stringify(r.meta ?? null); if (meta.length > CHAT_META) return fail(413, 'too_large', 'The message is too large'); }
   else if (!text && !img) return fail(400, 'invalid_argument', 'Write a message');
   if (kind === 'text') for (const f of CHAT_TEXT_META) { const r = await f(u, env, room, b, text); if (r && r.err) return fail(400, 'invalid_argument', r.err); if (r && r.meta) meta = JSON.stringify({ ...(chatMeta(meta) || {}), ...r.meta }); } // chat b (base change): a text message may carry checked extras (mentions)
-  const cid = typeof b.cid === 'string' && /^[\w-]{8,40}$/.test(b.cid) ? b.cid : null; // the device's own id for this message: sending it again (weak signal) does not post it twice
-  const one = id => env.DB.prepare(CHAT_MSG('?2') + ' WHERE m.id = ?1').bind(id, u.op).first();
-  if (cid) { const had = await env.DB.prepare('SELECT id FROM chat_msgs WHERE chat = ? AND uid = ? AND cid = ?').bind(room.id, u.op, cid).first(); if (had) return json({ ok: true, msg: chatMsg(await one(had.id)) }); }
   let re = null;
   if (b.re != null) { re = await chatReOk(env, u, room.id, b.re); if (!re) return fail(400, 'invalid_argument', 'The message you reply to is not in this chat'); }
   const now = Date.now(), slow = () => fail(429, 'rate_limited', 'Too many messages in a short time. Wait a minute and try again.');
@@ -1150,7 +1154,8 @@ async function chatRead(u, env, b) {
 async function chatDel(u, env, b) {
   const x = await chatOfMsg(env, u, b.id), m = x && x.m, n = m && m.id;
   if (!m) return fail(404, 'not_found', 'Message not found');
-  if (m.uid !== u.op) return fail(403, 'permission_denied', 'You can delete only your own messages');
+  // an admin who is a member of a group may remove any message in it (moderation); the chat is kept as the group it is
+  if (m.uid !== u.op && !(u.level === 'admin' && x.room && x.room.kind === 'g')) return fail(403, 'permission_denied', 'You can delete only your own messages');
   if (!m.del) await env.DB.batch([chatBump(env, m.chat), env.DB.prepare('UPDATE chat_msgs SET del = 1, body = NULL, meta = NULL, img = 0, ver = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE id = ?2').bind(m.chat, n), env.DB.prepare('DELETE FROM chat_imgs WHERE msg = ?').bind(n)]);
   return json({ ok: true });
 }
@@ -2089,7 +2094,10 @@ async function taskList(u, env, url) {
   else if (view === 'given') conds.push(`t.by_uid = ${uid}`, "t.status != 'done'");
   else {
     conds.push(sees);
-    if (view === 'overdue') conds.push(`t.due != '' AND t.due < ${P(istToday())} AND t.status != 'done'`);
+    if (view === 'overdue') { // a task due today at a time (IST HH:MM) that has passed is overdue too
+      const today = istToday(), nowHm = new Date(Date.now() + 19800000).toISOString().slice(11, 16);
+      conds.push(`t.due != '' AND (t.due < ${P(today)} OR (t.due = ${P(today)} AND t.due_time != '' AND t.due_time < ${P(nowHm)})) AND t.status != 'done'`);
+    }
     else if (view === 'done') conds.push("t.status = 'done'");
   }
   if (status) conds.push('t.status = ' + P(status));
