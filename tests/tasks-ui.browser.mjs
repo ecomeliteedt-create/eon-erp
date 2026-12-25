@@ -323,6 +323,115 @@ for (const w of [390, 360, 820, 1366, 1919]) {
   await page.evaluate(() => document.getElementById('tkNewDlg').close());
   await close(); }
 
+/* 12. Tasks toolbar, Variant B (desktop): title, filter strip, search, view switch and New task on ONE line */
+const LIVE = process.env.LIVE_SHOTS || path.join(SHOTS, 'live');
+fs.mkdirSync(LIVE, { recursive: true });
+const topOf = (page, sel) => page.locator(sel).first().evaluate(e => { const r = e.getBoundingClientRect(); return Math.round(r.top + r.height / 2); });
+{ const { page, errors, close } = await open(1440, 900);
+  const tops = await Promise.all(['.tk-h', '#tkChips', '.tk-search', '#tkSeg', '#tkNew'].map(sel => topOf(page, sel)));
+  ok(Math.max(...tops) - Math.min(...tops) <= 3, 'toolbar at 1440: title, filters, search, view switch and New task on one line (centres ' + tops.join(',') + ')');
+  const wraps = await page.evaluate(() => { const c = document.getElementById('tkChips'); const ys = new Set([...c.querySelectorAll('.chip')].map(b => Math.round(b.getBoundingClientRect().top))); return ys.size; });
+  eq(wraps, 1, 'filter pills do not wrap at 1440');
+  ok(await page.evaluate(() => document.getElementById('tkChips').scrollWidth <= document.getElementById('tkChips').clientWidth + 1), 'filter pills all fit at 1440 (no sideways scroll in the strip)');
+  const sw = await page.locator('.tk-search').evaluate(e => Math.round(e.getBoundingClientRect().width));
+  ok(sw >= 240 && sw <= 270, 'search is about 260 px at 1440 (got ' + sw + ')');
+  ok(await page.locator('.tk-h').isVisible(), 'the word Tasks shows at 1440');
+  ok(await page.evaluate(() => document.getElementById('tkNew').getBoundingClientRect().width > 100), 'New task is the full button at 1440');
+  for (const k of ['all', 'mine', 'given', 'overdue', 'waiting', 'done']) {
+    await page.locator('#tkChips .chip[data-ch=' + k + ']').click(); await page.waitForTimeout(150);
+    eq(await page.locator('#tkChips .chip.on').getAttribute('data-ch'), k, 'pill ' + k + ' is the selected one after a click');
+  }
+  await page.locator('#tkChips .chip[data-ch=mine]').click(); await page.waitForTimeout(300);
+  eq(await page.locator('#tkBody .tk-card').count(), 4, 'Mine pill filters the board (Asha Demo is on 4 tasks, one of them done)');
+  await page.locator('#tkChips .chip[data-ch=all]').click(); await page.waitForTimeout(200);
+  await page.locator('#tkSeg button[data-vw=list]').click(); await page.waitForTimeout(100);
+  ok(await page.locator('#tkBody .tk-rows').count() === 1, 'view switch: List shows the list');
+  await page.locator('#tkSeg button[data-vw=cal]').click(); await page.waitForTimeout(100);
+  ok(await page.locator('#tkBody .tk-cal').count() === 1, 'view switch: Calendar shows the calendar');
+  await page.locator('#tkSeg button[data-vw=board]').click(); await page.waitForTimeout(100);
+  ok(await page.locator('#tkBody .tk-board').count() === 1, 'view switch: Board shows the board');
+  ok(errors.length === 0, 'desktop toolbar: no JS errors ' + errors.join(' | '));
+  await page.screenshot({ path: path.join(LIVE, 'desktop-1440.png') });
+  await close(); }
+/* the long-title side fix: a long title wraps inside its card */
+{ const { page, S, errors, close } = await open(1440, 900);
+  S.tasks.push(mkTask({ id: 'long1', title: 'A long made-up task title that goes on for a while so that it must wrap onto several lines inside the card on the board', project_id: 'p-godown', ass: ['u-asha'], by: 'u-asha' }));
+  await page.evaluate(() => tkLoad(true)); await page.waitForTimeout(300);
+  const c = await page.locator('.tk-card[data-id=long1]').evaluate(card => { const t = card.querySelector('.tk-t'), a = card.getBoundingClientRect(), b = t.getBoundingClientRect();
+    return { ws: getComputedStyle(card).whiteSpace, inside: b.right <= a.right + 1 && b.left >= a.left - 1, lines: Math.round(b.height / parseFloat(getComputedStyle(t).lineHeight || 20)) }; });
+  eq(c.ws, 'normal', 'task card allows wrapping (white-space normal)');
+  ok(c.inside, 'long title stays inside its card');
+  ok(c.lines >= 2, 'long title wraps onto more than one line (' + c.lines + ')');
+  await page.locator('.tk-card[data-id=long1]').scrollIntoViewIfNeeded();
+  await page.locator('.tk').screenshot({ path: path.join(LIVE, 'desktop-1440-long-title.png') }).catch(() => {});
+  ok(errors.length === 0, 'long title: no JS errors ' + errors.join(' | '));
+  await close(); }
+/* the one-line bar narrows: at 1280 the word Tasks leaves the line; at 1024 the rail is hidden and nothing wraps */
+for (const w of [1890, 1280, 1024]) {
+  const { page, errors, close } = await open(w, 900);
+  const tops = await page.evaluate(() => { const ys = ['#tkChips', '.tk-search', '#tkSeg', '#tkNew'].map(s => { const e = document.querySelector(s); const r = e.getBoundingClientRect(); return Math.round(r.top + r.height / 2); }); return ys; });
+  ok(Math.max(...tops) - Math.min(...tops) <= 3, `toolbar is one line at ${w} (centres ${tops.join(',')})`);
+  ok(await noSideScroll(page), `no sideways scroll at ${w}`);
+  await page.screenshot({ path: path.join(LIVE, `desktop-${w}.png`) });
+  if (w === 1280) ok(!(await page.locator('.tk-h').isVisible()), 'at 1280 the word Tasks leaves the line');
+  ok(errors.length === 0, `toolbar ${w}: no JS errors ` + errors.join(' | '));
+  await close(); }
+/* narrow Tasks area (under 860 px): search is an icon that opens over the line, New task is a + */
+{ const { page, errors, close } = await open(820, 900);
+  const sw = await page.locator('.tk-search').evaluate(e => Math.round(e.getBoundingClientRect().width));
+  ok(sw <= 40, 'narrow: search is an icon (width ' + sw + ')');
+  await page.locator('.tk-search').click(); await page.waitForTimeout(150);
+  const open1 = await page.locator('.tk-search').evaluate(e => Math.round(e.getBoundingClientRect().width));
+  ok(open1 > 200, 'narrow: search opens over the line when pressed (width ' + open1 + ')');
+  await page.keyboard.press('Escape'); await page.locator('#tkQ').blur();
+  ok(await noSideScroll(page), 'narrow: no sideways scroll');
+  await page.screenshot({ path: path.join(LIVE, 'desktop-820-narrow.png') });
+  ok(errors.length === 0, 'narrow toolbar: no JS errors ' + errors.join(' | '));
+  await close(); }
+
+/* 13. phone P1 (390 px): title and search/view icons on line 1, filters in one scrolling line with the project chip, round + for New task */
+{ const { page, S, errors, close } = await open(390, 800);
+  ok(await page.locator('.tk-h').isVisible(), 'phone: the title Tasks shows');
+  ok(!(await page.locator('#tkQ').isVisible()), 'phone: search field hidden until the icon is pressed');
+  await page.locator('#tkSBtn').click(); await page.waitForTimeout(150);
+  ok(await page.locator('#tkQ').isVisible(), 'phone: search opens with a full-width field');
+  ok(await page.evaluate(() => document.activeElement && document.activeElement.id === 'tkQ'), 'phone: search field has focus');
+  await page.locator('#tkQ').fill('ledger'); await page.waitForTimeout(150);
+  await page.screenshot({ path: path.join(LIVE, 'phone-390-search.png') });
+  await page.locator('#tkSBack').click(); await page.waitForTimeout(150);
+  ok(!(await page.locator('#tkQ').isVisible()), 'phone: Back closes the search');
+  eq(await page.locator('#tkQ').inputValue(), '', 'phone: Back clears the search text');
+  await page.locator('#tkVBtn').click(); await page.waitForTimeout(150);
+  ok(await page.locator('#tkSeg').isVisible(), 'phone: view button opens the Board / List / Calendar menu');
+  await page.screenshot({ path: path.join(LIVE, 'phone-390-view-menu.png') });
+  await page.locator('#tkSeg button[data-vw=list]').click(); await page.waitForTimeout(150);
+  ok(!(await page.locator('#tkSeg').isVisible()), 'phone: picking a view closes the menu');
+  ok(await page.locator('#tkBody .tk-rows').count() === 1, 'phone: the view menu switches to List');
+  await page.locator('#tkVBtn').click(); await page.locator('#tkSeg button[data-vw=board]').click(); await page.waitForTimeout(150);
+  ok(await page.locator('#tkBody .tk-board').count() === 1, 'phone: switching back to Board works');
+  const sc = await page.locator('#tkChips').evaluate(e => ({ scroll: e.scrollWidth > e.clientWidth + 1, top: Math.round(e.getBoundingClientRect().top), h: Math.round(e.getBoundingClientRect().height) }));
+  ok(sc.scroll, 'phone: the six filters scroll sideways');
+  const ids = await page.locator('#tkChips .chip').evaluateAll(els => new Set(els.map(e => Math.round(e.getBoundingClientRect().top))).size);
+  eq(ids, 1, 'phone: filters stay in one line');
+  await page.locator('#tkChips .chip[data-ch=done]').click(); await page.waitForTimeout(250);
+  eq(await page.locator('#tkChips .chip.on').getAttribute('data-ch'), 'done', 'phone: a filter pill can be picked');
+  eq(await page.locator('#tkBody .tk-card').count(), 2, 'phone: the Done pill filters the board');
+  await page.locator('#tkChips .chip[data-ch=all]').click(); await page.waitForTimeout(200);
+  const sizes = await page.evaluate(() => ['#tkSBtn', '#tkVBtn', '#tkNew', '#tkProjSel', '#tkChips .chip'].map(s => { const e = document.querySelector(s); const r = e.getBoundingClientRect(); return [s, Math.round(r.width), Math.round(r.height)]; }));
+  ok(sizes.every(([, w, h]) => w >= 44 && h >= 44), 'phone: icon buttons, pills, project chip and + are 44 px or larger ' + JSON.stringify(sizes));
+  const fab = await page.locator('#tkNew').evaluate(e => { const r = e.getBoundingClientRect(); return { right: innerWidth - r.right, bottomGap: innerHeight - r.bottom, w: r.width }; });
+  ok(fab.w >= 52 && fab.right >= 8 && fab.right <= 24, 'phone: New task is a round + at the right (' + JSON.stringify(fab) + ')');
+  await page.locator('#tkNew').click(); await page.waitForTimeout(150);
+  ok(await page.locator('#tkNewDlg').evaluate(d => d.open), 'phone: + opens the New task form');
+  await page.locator('#tkNT').fill('Phone made task'); await page.locator('#tkNSave').click(); await page.waitForTimeout(500);
+  ok(S.tasks.some(t => t.title === 'Phone made task'), 'phone: + creates a task');
+  await page.screenshot({ path: path.join(LIVE, 'phone-390.png') });
+  await page.evaluate(() => { canWrite = false; tkDraw(); }); await page.waitForTimeout(100);
+  ok(!(await page.locator('#tkNew').isVisible()), 'phone: a viewer sees no +');
+  ok(await noSideScroll(page), 'phone toolbar: no sideways scroll');
+  ok(errors.length === 0, 'phone P1: no JS errors ' + errors.join(' | '));
+  await close(); }
+
 console.log(`tasks-ui browser: ${pass} passed, ${fail} failed`);
 await browser.close(); srv.close();
 process.exit(fail ? 1 : 0);

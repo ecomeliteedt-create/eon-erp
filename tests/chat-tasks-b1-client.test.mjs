@@ -149,8 +149,8 @@ await test('CT50 + CT23 guard: the chat task date has the same range on the inpu
 await test('CT1 (tasks side): a new person on the tab gets the tasks loaded for them, not the old list', () => {
   const TK = { who: 'ua', all: [{ id: 'x' }], list: [{ id: 'x' }], projects: [1], people: [1], peopleAt: 5, det: null, open: '', ready: true, err: '', nw: {}, shown: 'x' };
   let reloaded = 0;
-  const ctx = { TK, canWrite: true, tkMe: () => 'ub', tab: 'tasks', tkCounts: () => ({}), tkRail() {}, TKCHIP: [], TKVIEW: [], tkVis: () => [], tkBoard: () => '', tkRows: () => '', tkCal: () => '', tkDetail() {}, tkLoad: () => { reloaded++; }, $: () => ({ innerHTML: '', hidden: false, querySelector: () => ({ classList: { toggle() {} } }) }), esc: s => s, TK_CHIP: null };
-  ctx.TKCHIP = []; ctx.TKVIEW = [];
+  const ctx = { TK, canWrite: true, tkMe: () => 'ub', tab: 'tasks', tkCounts: () => ({}), tkRail() {}, TKCHIP: [], TKVIEW: [], tkVis: () => [], tkBoard: () => '', tkRows: () => '', tkCal: () => '', tkDetail() {}, tkLoad: () => { reloaded++; }, $: () => ({ innerHTML: '', hidden: false, scrollWidth: 0, clientWidth: 0, classList: { toggle() {} }, setAttribute() {}, querySelector: () => ({ classList: { toggle() {} } }) }), esc: s => s, TK_CHIP: null };
+  ctx.TKCHIP = []; ctx.TKVIEW = []; ctx.TKVICO = {};
   const api = run([['tasks.js', 'function tkDraw()']], ['tkDraw'], ctx);
   api.tkDraw();
   eq(TK.all, [], 'the old list is dropped'); eq(TK.projects, [], 'projects dropped'); eq(reloaded, 1, 'and loaded again for the new person');

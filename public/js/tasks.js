@@ -8,6 +8,9 @@ const TKP = { low: 'Low', normal: 'Medium', high: 'High', urgent: 'Urgent' };
 const TKR = { never: 'Never', daily: 'Daily', weekly: 'Weekly' };
 const TKCHIP = [['all', 'All'], ['mine', 'Mine'], ['given', 'Given by me'], ['overdue', 'Overdue'], ['waiting', 'Waiting'], ['done', 'Done']];
 const TKVIEW = [['board', 'Board'], ['list', 'List'], ['cal', 'Calendar']];
+const TKVICO = { board: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="4.6" height="16" rx="1.4"/><rect x="9.7" y="4" width="4.6" height="10.5" rx="1.4"/><rect x="15.9" y="4" width="4.6" height="13.5" rx="1.4"/></svg>',
+  list: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.6" cy="6.5" r="1"/><circle cx="4.6" cy="12" r="1"/><circle cx="4.6" cy="17.5" r="1"/></svg>',
+  cal: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>' };
 const TKWD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 const tkMe = () => (window.TC && TC.me) || (typeof opNow === 'function' && opNow() ? opNow().id : '') || '';
@@ -106,7 +109,13 @@ function tkDraw() {
   if (tab !== 'tasks') return;
   const C = tkCounts(); tkRail(C);
   $('tkChips').innerHTML = TKCHIP.map(([k, n]) => `<button type="button" class="chip${TK.chip === k ? ' on' : ''}" data-ch="${k}" aria-pressed="${TK.chip === k}">${esc(n)}<span class="c">${C[k]}</span></button>`).join('');
+  $('tkChips').classList.toggle('more', $('tkChips').scrollWidth > $('tkChips').clientWidth + 1); // the fade at the right edge when the filters scroll (phone and narrow desktop)
   $('tkSeg').innerHTML = TKVIEW.map(([k, n]) => `<button type="button" class="${TK.v === k ? 'on' : ''}" data-vw="${k}" aria-pressed="${TK.v === k}">${esc(n)}</button>`).join('');
+  const vn = (TKVIEW.find(([k]) => k === TK.v) || [0, ''])[1]; // phone: the view button shows the current view and opens the view menu
+  $('tkVBtn').innerHTML = TKVICO[TK.v] || TKVICO.board;
+  $('tkVBtn').setAttribute('aria-label', 'View: ' + vn + '. Change view'); $('tkVBtn').setAttribute('aria-expanded', String(!!TK.vOpen));
+  $('tkSBtn').setAttribute('aria-expanded', String(!!TK.sOpen));
+  const bar = $('v-tasks').querySelector('.tk-bar'); bar.classList.toggle('s-open', !!TK.sOpen); bar.classList.toggle('v-open', !!TK.vOpen);
   const L = tkVis(), body = $('tkBody');
   if ($('tkNew')) $('tkNew').hidden = !canWrite; // CT98: a viewer does not see the new task button
   if (!TK.ready) body.innerHTML = '<p class="muted tk-none">Loading tasks…</p>';
@@ -191,7 +200,11 @@ function tkDetOp(el) { /* detail changes: a single field each */
     const t = e.target.closest('button,[data-id]'); if (!t) return;
     if (t.dataset.ch) { TK.chip = t.dataset.ch; tkDraw(); return tkLoad(true); } // the choice shows at once
     if (t.hasAttribute('data-pj')) { TK.proj = t.dataset.pj; tkDraw(); return tkLoad(true); }
-    if (t.dataset.vw) { TK.v = t.dataset.vw; return tkDraw(); }
+    if (t.dataset.vw) { TK.v = t.dataset.vw; TK.vOpen = false; return tkDraw(); } // a view picked from the phone menu closes it
+    if (t.id === 'tkVBtn') { TK.vOpen = !TK.vOpen; return tkDraw(); } // phone: the view menu
+    if (t.id === 'tkSBtn') { TK.sOpen = true; tkDraw(); return $('tkQ').focus(); } // phone: search opens over the line
+    if (t.id === 'tkSBack') { TK.sOpen = false; TK.q = ''; $('tkQ').value = ''; return tkDraw(); }
+    if (t.id === 'tkSClr') { TK.q = ''; $('tkQ').value = ''; tkDraw(); return $('tkQ').focus(); }
     if (t.dataset.cm) { TK.calM = tkShiftM(TK.calM || tkToday().slice(0, 7), +t.dataset.cm); TK.calDay = ''; return tkDraw(); } // CT43
     if (t.dataset.cal) { TK.calDay = t.dataset.cal; return tkDraw(); }
     if (t.dataset.new) return tkNewOpen();
@@ -222,6 +235,7 @@ function tkDetOp(el) { /* detail changes: a single field each */
     if (el.closest('#tkDet')) tkDetOp(el); });
   root.addEventListener('keydown', e => { if (e.key !== 'Enter') return; if (e.target.id === 'tkCmT') { e.preventDefault(); $('tkCmS').click(); } if (e.target.id === 'tkNewItem') { e.preventDefault(); $('tkAddI').click(); } if (e.target.id === 'tkNIt') { e.preventDefault(); $('tkNAddI').click(); } });
   root.addEventListener('input', e => { if (e.target.id === 'tkQ') { TK.q = e.target.value; tkDraw(); } });
+  root.addEventListener('keydown', e => { if (e.key !== 'Escape' || !(TK.vOpen || TK.sOpen)) return; e.preventDefault(); TK.vOpen = false; if (TK.sOpen) { TK.sOpen = false; TK.q = ''; } tkDraw(); }); // Escape closes the phone menu or search
   $('tkNewForm').addEventListener('submit', tkNewSave);
   $('tkNewDlg').addEventListener('change', e => { if (e.target.id === 'tkNPj' && TK.nw) TK.nw.proj = e.target.value; }); // CT18
   for (const id of ['tkNCancel', 'tkNCancelX']) $(id).onclick = () => { $('tkNewDlg').close(); TK.nw = null; };
