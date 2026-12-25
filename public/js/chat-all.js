@@ -33,15 +33,36 @@
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && form.classList.contains('tcxopen')) { shut(); plus.focus(); } });
   $('tcIn').addEventListener('focus', shut);
 
+  /* ----- the message box on a narrow screen, like a phone messenger: one round box holding "+", the text and a camera button;
+     beside it one round button: the microphone while the box is empty, Send as soon as there is text or a photo.
+     On a wide screen the microphone sits beside Send and the buttons stay in a row. ----- */
+  { const pill = document.createElement('div'), cam = document.createElement('button'), inp = $('tcIn'), v = TC_BTN.find(a => a.id === 'avoice');
+    pill.className = 'tcxpill'; inp.before(pill); pill.append(plus, inp, cam);
+    cam.type = 'button'; cam.className = 'tcatt tcxcam'; cam.id = 'tcxCam'; cam.textContent = '📷'; cam.title = 'Add photo'; cam.setAttribute('aria-label', 'Add photo');
+    cam.onclick = () => { shut(); $('tcFile').click(); }; // the phone itself asks: take a photo or pick one from the gallery
+    let can = false;
+    if (v) { const show = v.show, mic = document.createElement('button'); v.show = () => false; can = !!show();
+      mic.type = 'button'; mic.className = 'tcatt tcxmic'; mic.id = 'tcxMic'; mic.textContent = '🎤'; mic.title = 'Record a voice note'; mic.setAttribute('aria-label', 'Record a voice note');
+      mic.hidden = !can; $('tcSend').before(mic);
+      mic.onclick = () => { const c = TC.chats[TC.open]; shut(); if (c) v.run(c); }; }
+    form.classList.toggle('tcxnomic', !can);
+    const upd = () => form.classList.toggle('tcxtyped', !!(inp.value.trim() || TC.ph));
+    inp.addEventListener('input', upd);
+    { const g0 = tcGrow; tcGrow = function () { g0.apply(this, arguments); upd(); }; }
+    X.upd = upd; upd(); }
+
   /* ----- the row under a tapped message: two actions and "More" on a narrow screen ----- */
   const KEEP = ['reply', 'x:bfwd', 'x:cted', 'x:cpx', 'copy', 'x:einfo', 'del'];
   function fold() {
+    $('tcMsgs').classList.toggle('tcxsel', !!TC.sel && narrow()); // narrow: the actions are a menu list under the message, the other messages fade
+    { const r = TC.sel && narrow() && $('tcMsgs').querySelector('.tcb.sel .tca'); if (r && X.seen !== TC.sel) { X.seen = TC.sel; r.scrollIntoView({ block: 'nearest' }); } if (!TC.sel) X.seen = 0; }
+    return; // (the two-buttons-and-More row is no longer used)
     if (X.all && X.all !== TC.sel) X.all = 0;
     const row = $('tcMsgs').querySelector('.tcb.sel .tca'); if (!row) return;
     if (X.all === TC.sel) return; // opened with More: all of them, and no More button
     if (!row.querySelector('.tcxmore')) {
-      const bs = [...row.querySelectorAll('button[data-ma]')]; if (bs.length <= 3) return;
-      const keep = new Set(KEEP.filter(k => bs.some(b => b.dataset.ma === k)).slice(0, 2));
+      const bs = [...row.querySelectorAll('button[data-ma]')]; if (bs.length <= 3 || bs.every(b => b.dataset.ma === 'del' || KEEP.indexOf(b.dataset.ma) > -1 && KEEP.indexOf(b.dataset.ma) < 2) ) return;
+      const keep = new Set(KEEP.filter(k => bs.some(b => b.dataset.ma === k)).slice(0, 2)); keep.add('del'); // Delete (my own message) is always in sight
       bs.forEach(b => { if (!keep.has(b.dataset.ma)) b.classList.add('tcxhide'); });
       row.insertAdjacentHTML('beforeend', '<button type="button" class="tcxmore" data-xmore aria-expanded="false">⋯ More</button>');
     }
@@ -51,6 +72,18 @@
     X.all = TC.sel; const row = b.closest('.tca'), hid = [...row.querySelectorAll('.tcxhide')]; b.remove(); hid.forEach(h => h.classList.remove('tcxhide')); if (hid[0]) hid[0].focus({ preventScroll: true });
     row.closest('.tcb').scrollIntoView({ block: 'nearest' });
   }, true);
-  { const d0 = tcDrawConv; tcDrawConv = function () { d0(); fold(); if (!TC.chats[TC.open] || ro(TC.chats[TC.open])) shut(); }; }
+  /* ----- press and hold a message (a photo too) to open its actions, as in phone messengers; right click does the same on a computer.
+     A short tap still works as before (on a photo: opens the photo). ----- */
+  { const box = $('tcMsgs'); let tm = 0, x0 = 0, y0 = 0, held = 0;
+    const pick = row => { const c = TC.chats[TC.open], S = c && TC.M[c.id], m = S && S.list.find(x => String(x.id) === row.dataset.m); if (!m || m.del || m.pend) return false; TC.sel = m.id; X.all = 0; tcDraw(); if (navigator.vibrate) try { navigator.vibrate(12); } catch (e) {} return true; };
+    const stop = () => { clearTimeout(tm); tm = 0; };
+    box.addEventListener('pointerdown', e => { stop(); held = 0; if (e.pointerType === 'mouse' || e.target.closest('.tca,a,audio,input,textarea')) return; const row = e.target.closest('.tcb[data-m]'); if (!row) return;
+      x0 = e.clientX; y0 = e.clientY; tm = setTimeout(() => { tm = 0; if (pick(row)) held = Date.now(); }, 480); });
+    box.addEventListener('pointermove', e => { if (tm && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) stop(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(k => box.addEventListener(k, stop)); box.addEventListener('scroll', stop, { passive: true });
+    box.addEventListener('click', e => { if (held && Date.now() - held < 1200) { held = 0; e.stopPropagation(); e.preventDefault(); } }, true); // the finger lifting after a hold is not a tap
+    box.addEventListener('contextmenu', e => { const row = e.target.closest('.tcb[data-m]'); if (!row || e.target.closest('a,input,textarea')) return; e.preventDefault(); stop(); if (String(TC.sel) !== row.dataset.m && pick(row)) held = e.pointerType === 'mouse' || e.button === 2 ? 0 : Date.now(); }); }
+
+  { const d0 = tcDrawConv; tcDrawConv = function () { d0(); fold(); X.upd(); if (!TC.chats[TC.open] || ro(TC.chats[TC.open])) shut(); }; }
   addEventListener('resize', () => { if (!narrow()) shut(); });
 }

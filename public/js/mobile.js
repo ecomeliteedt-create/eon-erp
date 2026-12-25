@@ -82,3 +82,10 @@ $('mnGrid').onclick = e => { const b = e.target.closest('button'); if (!b) retur
   setTimeout(() => { const a = b.dataset.ma; if (a === 'sjit') location.href = '/sjit/'; else if (a === 'search') openPal(); else if (a === 'set') { openSet(true); if (typeof drawNt === 'function') drawNt(); } else if (a === 'out') lockNow(); }, 0); };
 $('bnMore').onclick = e => { e.preventDefault(); openMenu(); };
 if (!location.hash && phone()) location.hash = 'scan';
+
+/* ---------- turning the phone: some phones (iPhone) keep the page zoomed in after a turn to the side and back.
+   The page's own scale is set again after every turn, so it always comes back to fit the screen. ---------- */
+{ const vp = document.querySelector('meta[name="viewport"]'), base = vp && vp.content;
+  const fit = () => { if (!vp) return; vp.content = base + ',minimum-scale=1'; setTimeout(() => { vp.content = base; scrollTo(scrollX ? 0 : scrollX, scrollY); dispatchEvent(new Event('resize')); }, 350); };
+  addEventListener('orientationchange', fit);
+  if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', fit); }

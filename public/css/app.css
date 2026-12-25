@@ -1175,3 +1175,28 @@ html,body{overscroll-behavior:none}
 html{overflow-x:clip;-webkit-text-size-adjust:100%}
 /* the page colour runs to every edge of the phone (no black frame at the corners) */
 html{background:var(--bg);min-height:100%}
+
+/* chat: the message box. Wide: microphone beside Send. Narrow: one round box ("+", text, camera) and one round button (microphone, or Send once there is text or a photo) */
+.tcxpill{display:contents}.tcf .tcxcam{display:none}.tcf .tcxmic{flex:none;width:44px;height:44px;font-size:19px}.tcf .tcxmic[hidden]{display:none}
+@media(max-width:1000px){
+ .tcf .tcxpill{flex:1 1 auto;min-width:0;display:flex;align-items:flex-end;min-height:46px;padding:0 2px;border:1px solid var(--line);border-radius:23px;background:var(--soft)}
+ .tcf .tcxpill:focus-within{outline:2px solid var(--ind)}
+ .tcf .tcxpill textarea{min-width:0;border:0;background:none;padding:10px 2px;outline:0}
+ .tcf .tcxpill .tcatt{display:grid;width:44px;height:44px;border:0;background:none}
+ .tcf.tcxtyped .tcxcam{display:none}
+ .tcf .tcxmic,.tcf .tcsend{width:46px;height:46px;min-height:46px;border-radius:50%}
+ .tcf .tcxmic{background:var(--ind);border-color:var(--ind)}
+ .tcf.tcxtyped .tcxmic{display:none}.tcf:not(.tcxtyped):not(.tcxnomic) .tcsend{display:none}
+ .tcxmenu>label.tcatt{display:none}
+}
+/* chat: press and hold a message - the phone must not start its own text picking or picture menu */
+@media(pointer:coarse){#tcMsgs .tcb{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}#tcMsgs .tcb img{-webkit-touch-callout:none;pointer-events:auto}}
+/* chat, narrow screen: the actions of a held or tapped message are a menu list under it (as in phone messengers); the other messages fade */
+@media(max-width:1000px){
+ #tcMsgs.tcxsel .tcb:not(.sel){opacity:.3}
+ #tcMsgs .tcb.sel .tca{display:grid;gap:0;width:min(260px,82vw);margin:6px 0;padding:0;border:1px solid var(--line);border-radius:14px;background:var(--solid);box-shadow:0 10px 30px rgba(15,23,42,.25);overflow:hidden}
+ #tcMsgs .tcb.me.sel .tca{margin-left:auto}
+ #tcMsgs .tcb.sel .tca button{display:flex;align-items:center;justify-content:flex-start;width:100%;min-height:48px;margin:0;padding:0 16px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;font-size:16px;font-weight:500;text-align:left;color:var(--ink)}
+ #tcMsgs .tcb.sel .tca button:last-child{border-bottom:0}#tcMsgs .tcb.sel .tca button[data-ma="del"]{color:var(--red)}
+ #tcMsgs .tcb.sel .tca button:active{background:var(--soft)}
+}
