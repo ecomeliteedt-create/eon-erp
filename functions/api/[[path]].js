@@ -13,6 +13,7 @@
      GET  /api/att?after=ID         bill photos, 100 at a time (Admin backup)
      POST /api/ai                   {prompt, images:[{type,data}], tier}  ask Claude, streams text back
      GET  /api/chat/poll|msgs|img|people, POST /api/chat/send|read|del|open|group|edit|leave   team chat (see "Team chat" below)
+     GET  /api/tasks/list|get|projects, POST /api/tasks/create|update|status|comment|item|delete|project   tasks (see "Tasks" below)
 */
 
 const ADMIN_ONLY = new Set(['costs', 'txnprice', 'po', 'pay', 'log', 'seen', 'edp']); // read: admin (and roles that may)
@@ -1766,6 +1767,277 @@ async function ai(u, env, request, context) {
   return new Response(readable, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
+/* ---------- Tasks: to-dos the app's users give each other (own tables, schema-tasks.sql) ----------
+   GET  /api/tasks/list?view=mine|given|overdue|done|all[&status=S][&project=ID][&before=UPDATED_AT&before_id=ID]
+   GET  /api/tasks/get?id=ID                 the task, its comments (500 at most) and its activity (newest 300)
+   GET  /api/tasks/projects                  the project names
+   POST /api/tasks/create | update | status | comment | item | delete,  POST /api/tasks/project {name}
+   Who may see a task: its creator, anyone assigned to it, and an admin. Anyone else gets "not found", the same answer as a
+   task that does not exist (never 403). The EDP-only role gets no tasks at all (403). A viewer reads, but does not change.
+   Every change writes its task_activity rows in the same database batch as the change. */
+const TASK_STATUS = new Set(['todo', 'doing', 'waiting', 'done']), TASK_PRI = new Set(['low', 'normal', 'high', 'urgent']);
+const TASK_REP = new Set(['never', 'daily', 'weekly']), TASK_SRC = new Set(['manual', 'chat', 'voice']), TASK_VIEW = new Set(['mine', 'given', 'overdue', 'done', 'all']);
+const TASK_LBL = { todo: 'To do', doing: 'Doing', waiting: 'Waiting', done: 'Done' };
+const TASK_MAX = { title: 200, desc: 5000, items: 50, itemText: 200, assignees: 20, comments: 500, commentText: 2000, projects: 200, projectName: 60, page: 200, activity: 300 };
+const TASK_ID = /^[A-Za-z0-9_-]{20}$/, TASK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/, TASK_CTRL = /[\u0000-\u001f\u007f]/, TASK_CTRL_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const taskNew = () => b64u(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(15)))); // 120 random bits
+const istToday = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+const addDays = (ymd, n) => { const d = new Date(ymd + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const taskErr = msg => fail(400, 'invalid_argument', msg), taskGone = () => fail(404, 'not_found', 'Task not found');
+const taskActQ = (env, task, uid, what, at) => env.DB.prepare('INSERT INTO task_activity (task_id, uid, what, at) VALUES (?1, ?2, ?3, ?4)').bind(task, uid, what, at);
+// The task row, only if u may see it (creator, assignee, or admin). The one place that decides who sees a task.
+async function taskOf(env, u, id) {
+  if (typeof id !== 'string' || !TASK_ID.test(id)) return null;
+  return (await env.DB.prepare('SELECT t.* FROM tasks t WHERE t.id = ?1 AND (?2 = 1 OR t.by_uid = ?3 OR EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.uid = ?3))').bind(id, u.level === 'admin' ? 1 : 0, u.op).first()) || null;
+}
+// One task as a list row: the project name, the creator's name and the comment count come from the same statement.
+const TASK_SELECT = `SELECT t.id, t.title, t.status, t.priority, t.due, t.due_time, t.project_id, p.name AS project_name, t.by_uid,
+  COALESCE((SELECT json_extract(d.data, '$.name') FROM docs d WHERE d.col = 'ops' AND d.id = t.by_uid AND d.deleted = 0), t.by_uid) AS by_name,
+  t.created_at, t.updated_at, t.done_at, t.repeat, t.description, t.source, (SELECT COUNT(*) FROM task_comments c WHERE c.task_id = t.id) AS comment_count
+  FROM tasks t LEFT JOIN task_projects p ON p.id = t.project_id`;
+// People, checklist, comments and activity of tasks: names are read from the users' records here, nothing else of them is.
+const taskPeopleQ = (env, ids) => env.DB.prepare(`SELECT a.task_id AS t, a.uid AS uid, COALESCE((SELECT json_extract(d.data, '$.name') FROM docs d WHERE d.col = 'ops' AND d.id = a.uid AND d.deleted = 0), a.uid) AS name
+  FROM task_assignees a WHERE a.task_id IN (SELECT value FROM json_each(?1)) ORDER BY a.uid`).bind(ids);
+const taskItemsQ = (env, ids) => env.DB.prepare('SELECT task_id AS t, id, text, done FROM task_items WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, pos, id').bind(ids);
+const taskCommentsQ = (env, id) => env.DB.prepare(`SELECT c.id, c.uid, COALESCE((SELECT json_extract(d.data, '$.name') FROM docs d WHERE d.col = 'ops' AND d.id = c.uid AND d.deleted = 0), c.uid) AS name, c.text, c.at
+  FROM task_comments c WHERE c.task_id = ?1 ORDER BY c.at, c.id LIMIT ${TASK_MAX.comments}`).bind(id);
+const taskActivityQ = (env, id) => env.DB.prepare(`SELECT x.uid, x.name, x.what, x.at FROM (SELECT a.id, a.uid, COALESCE((SELECT json_extract(d.data, '$.name') FROM docs d WHERE d.col = 'ops' AND d.id = a.uid AND d.deleted = 0), a.uid) AS name, a.what, a.at
+  FROM task_activity a WHERE a.task_id = ?1 ORDER BY a.id DESC LIMIT ${TASK_MAX.activity}) x ORDER BY x.at, x.id`).bind(id);
+const taskJson = (r, people, items) => ({ id: r.id, title: r.title, status: r.status, priority: r.priority, due: r.due || '', due_time: r.due_time || '', project_id: r.project_id || null, project_name: r.project_name || null,
+  by_uid: r.by_uid, by_name: r.by_name, assignees: people.map(p => ({ uid: p.uid, name: p.name })), items: items.map(i => ({ id: i.id, text: i.text, done: !!i.done })),
+  done_count: items.filter(i => i.done).length, items_total: items.length, comment_count: r.comment_count || 0, created_at: r.created_at, updated_at: r.updated_at, done_at: r.done_at || null,
+  repeat: r.repeat || 'never', description: r.description || '', source: r.source || 'manual' });
+// One task, as the app shows it (3 statements in one batch; full: + comments and activity, 2 more).
+async function taskLoad(env, id, full) {
+  const ids = JSON.stringify([id]);
+  const st = [env.DB.prepare(TASK_SELECT + ' WHERE t.id = ?1').bind(id), taskPeopleQ(env, ids), taskItemsQ(env, ids)];
+  if (full) st.push(taskCommentsQ(env, id), taskActivityQ(env, id));
+  const out = await env.DB.batch(st), row = out[0].results[0];
+  if (!row) return null;
+  const task = taskJson(row, out[1].results, out[2].results);
+  return full ? { task, comments: out[3].results.map(c => ({ id: c.id, uid: c.uid, name: c.name, text: c.text, at: c.at })), activity: out[4].results.map(a => ({ uid: a.uid, name: a.name, what: a.what, at: a.at })) } : { task };
+}
+// Checks the fields of a create (was = null) or an update (was = the saved row). Returns {v} with what to save, or {err}.
+// Checked only when given (an update leaves the others as they are); the people must be active users; the project must exist.
+async function taskVals(env, b, was) {
+  const o = {}, given = k => b[k] !== undefined;
+  if (!was || given('title')) { const t = typeof b.title === 'string' ? b.title.trim() : ''; if (!t || t.length > TASK_MAX.title || TASK_CTRL.test(t)) return { err: 'A task title is 1 to 200 letters' }; o.title = t; }
+  if (!was || given('description')) { const d = b.description == null ? '' : b.description; if (typeof d !== 'string' || d.length > TASK_MAX.desc || TASK_CTRL_TEXT.test(d)) return { err: 'The description is too long (5,000 letters at most)' }; o.description = d.trim(); }
+  if (!was) {
+    o.status = b.status == null ? 'todo' : b.status; if (!TASK_STATUS.has(o.status)) return { err: 'Unknown status' };
+    o.source = b.source == null ? 'manual' : b.source; if (!TASK_SRC.has(o.source)) return { err: 'Unknown source' };
+  }
+  if (!was || given('priority')) { o.priority = b.priority == null ? 'normal' : b.priority; if (!TASK_PRI.has(o.priority)) return { err: 'Unknown priority' }; }
+  if (!was || given('repeat')) { o.repeat = b.repeat == null ? 'never' : b.repeat; if (!TASK_REP.has(o.repeat)) return { err: 'Unknown repeat' }; }
+  if (!was || given('due')) { const d = b.due == null ? '' : b.due; if (d !== '' && (typeof d !== 'string' || !dateOk(d))) return { err: 'Enter a real due date (YYYY-MM-DD)' }; o.due = d; }
+  if (!was || given('due_time')) { const t = b.due_time == null ? '' : b.due_time; if (t !== '' && (typeof t !== 'string' || !TASK_TIME.test(t))) return { err: 'Enter the time as HH:MM' }; o.due_time = t; }
+  if (((o.due !== undefined ? o.due : was.due) || '') === '' && (o.due_time !== undefined ? o.due_time : was.due_time)) return { err: 'Set a due date to go with the time' };
+  if (!was || given('project_id')) {
+    const p = b.project_id == null || b.project_id === '' ? null : b.project_id;
+    if (p !== null && (typeof p !== 'string' || !TASK_ID.test(p) || !(await env.DB.prepare('SELECT id FROM task_projects WHERE id = ?1').bind(p).first()))) return { err: 'Choose a project from the list' };
+    o.project_id = p;
+  }
+  if (!was || given('assignees')) {
+    const list = b.assignees == null ? [] : b.assignees;
+    if (!Array.isArray(list) || list.length > TASK_MAX.assignees || list.some(x => typeof x !== 'string' || !ID_RE.test(x))) return { err: 'Choose up to 20 people from the list' };
+    const uids = [...new Set(list)];
+    const { results } = uids.length ? await env.DB.prepare(`SELECT d.id, json_extract(d.data, '$.name') AS name FROM docs d WHERE d.col = 'ops' AND d.deleted = 0 AND COALESCE(json_extract(d.data, '$.active'), 1) != 0 AND d.id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(uids)).all() : { results: [] };
+    const names = new Map(results.map(r => [r.id, r.name]));
+    if (names.size !== uids.length) return { err: 'Choose people who are on the list' };
+    o.assignees = uids.map(uid => ({ uid, name: String(names.get(uid) || uid) }));
+  }
+  if (!was) {
+    const list = b.items == null ? [] : b.items;
+    if (!Array.isArray(list) || list.length > TASK_MAX.items) return { err: 'A task can have 50 checklist items at most' };
+    o.items = list.map(x => (typeof x === 'string' ? x.trim() : ''));
+    if (o.items.some(t => !t || t.length > TASK_MAX.itemText || TASK_CTRL.test(t))) return { err: 'Checklist items are 1 to 200 letters' };
+  }
+  return { v: o };
+}
+async function taskCreate(u, env, b) {
+  const r = await taskVals(env, b, null); if (r.err) return taskErr(r.err);
+  const o = r.v, id = taskNew(), now = Date.now();
+  const st = [env.DB.prepare(`INSERT INTO tasks (id, title, status, priority, due, due_time, project_id, by_uid, created_at, updated_at, done_at, repeat, description, source)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13)`).bind(id, o.title, o.status, o.priority, o.due, o.due_time, o.project_id, u.op, now, o.status === 'done' ? now : null, o.repeat, o.description, o.source)];
+  o.assignees.forEach(a => st.push(env.DB.prepare('INSERT OR IGNORE INTO task_assignees (task_id, uid) VALUES (?1, ?2)').bind(id, a.uid)));
+  o.items.forEach((t, i) => st.push(env.DB.prepare('INSERT INTO task_items (task_id, text, done, pos) VALUES (?1, ?2, 0, ?3)').bind(id, t, i + 1)));
+  st.push(taskActQ(env, id, u.op, 'created', now), ...o.assignees.map(a => taskActQ(env, id, u.op, 'assigned to ' + a.name, now)));
+  await env.DB.batch(st);
+  return json({ task: (await taskLoad(env, id, false)).task });
+}
+async function taskUpdate(u, env, b) {
+  if (typeof b.id !== 'string' || !b.id) return taskErr('Bad task id');
+  const was = await taskOf(env, u, b.id); if (!was) return taskGone();
+  if (b.status !== undefined) return taskErr('Change the status with /api/tasks/status');
+  const r = await taskVals(env, b, was); if (r.err) return taskErr(r.err);
+  const o = r.v, now = Date.now(), st = [], acts = [];
+  const pname = async id => id ? String(((await env.DB.prepare('SELECT name FROM task_projects WHERE id = ?1').bind(id).first()) || {}).name || '') : '';
+  const m = { title: o.title ?? was.title, description: o.description ?? (was.description || ''), priority: o.priority ?? was.priority, due: o.due ?? (was.due || ''),
+    due_time: o.due_time ?? (was.due_time || ''), project_id: o.project_id !== undefined ? o.project_id : (was.project_id || null), repeat: o.repeat ?? was.repeat };
+  if (m.title !== was.title) acts.push('renamed to ' + m.title);
+  if (m.description !== (was.description || '')) acts.push('description changed');
+  if (m.priority !== was.priority) acts.push('priority changed to ' + m.priority);
+  if (m.due !== (was.due || '')) acts.push(m.due ? 'due changed to ' + m.due : 'due date removed');
+  if (m.due_time !== (was.due_time || '')) acts.push(m.due_time ? 'time changed to ' + m.due_time : 'time removed');
+  if (m.project_id !== (was.project_id || null)) acts.push(m.project_id ? 'project changed to ' + await pname(m.project_id) : 'removed from its project');
+  if (m.repeat !== (was.repeat || 'never')) acts.push('repeat changed to ' + m.repeat);
+  if (o.assignees) {
+    const oldP = (await taskPeopleQ(env, JSON.stringify([was.id])).all()).results, oldIds = new Set(oldP.map(p => p.uid)), newIds = new Set(o.assignees.map(a => a.uid));
+    o.assignees.filter(a => !oldIds.has(a.uid)).forEach(a => acts.push('assigned to ' + a.name));
+    oldP.filter(p => !newIds.has(p.uid)).forEach(p => acts.push('unassigned ' + p.name));
+    st.push(env.DB.prepare('DELETE FROM task_assignees WHERE task_id = ?1 AND uid NOT IN (SELECT value FROM json_each(?2))').bind(was.id, JSON.stringify([...newIds])));
+    o.assignees.forEach(a => st.push(env.DB.prepare('INSERT OR IGNORE INTO task_assignees (task_id, uid) VALUES (?1, ?2)').bind(was.id, a.uid)));
+  }
+  if (!acts.length) return json({ task: (await taskLoad(env, was.id, false)).task }); // nothing changed: nothing is written
+  st.unshift(env.DB.prepare('UPDATE tasks SET title = ?1, description = ?2, priority = ?3, due = ?4, due_time = ?5, project_id = ?6, repeat = ?7, updated_at = ?8 WHERE id = ?9')
+    .bind(m.title, m.description, m.priority, m.due, m.due_time, m.project_id, m.repeat, now, was.id));
+  st.push(...acts.map(w => taskActQ(env, was.id, u.op, w, now)));
+  await env.DB.batch(st);
+  return json({ task: (await taskLoad(env, was.id, false)).task });
+}
+async function taskStatus(u, env, b) {
+  if (typeof b.id !== 'string' || !b.id) return taskErr('Bad task id');
+  const was = await taskOf(env, u, b.id); if (!was) return taskGone();
+  if (typeof b.status !== 'string' || !TASK_STATUS.has(b.status)) return taskErr('Unknown status');
+  if (b.status === was.status) return json({ task: (await taskLoad(env, was.id, false)).task });
+  const now = Date.now(), done = b.status === 'done', st = [];
+  st.push(env.DB.prepare('UPDATE tasks SET status = ?1, done_at = ?2, updated_at = ?3 WHERE id = ?4').bind(b.status, done ? now : null, now, was.id));
+  st.push(taskActQ(env, was.id, u.op, done ? 'moved to Done' : was.status === 'done' ? 'reopened, moved to ' + TASK_LBL[b.status] : 'moved to ' + TASK_LBL[b.status], now));
+  if (done && was.repeat && was.repeat !== 'never') { // a repeating task: the next one is made now, due after the day (or week) of this one
+    const ids = JSON.stringify([was.id]), people = (await taskPeopleQ(env, ids).all()).results, items = (await taskItemsQ(env, ids).all()).results;
+    const base = was.due && dateOk(was.due) ? was.due : istToday(), due = addDays(base, was.repeat === 'weekly' ? 7 : 1), nid = taskNew();
+    st.push(env.DB.prepare(`INSERT INTO tasks (id, title, status, priority, due, due_time, project_id, by_uid, created_at, updated_at, done_at, repeat, description, source)
+      VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?8, NULL, ?9, ?10, ?11)`).bind(nid, was.title, was.priority, due, was.due_time || '', was.project_id || null, was.by_uid, now, was.repeat, was.description || '', was.source || 'manual'));
+    people.forEach(p => st.push(env.DB.prepare('INSERT OR IGNORE INTO task_assignees (task_id, uid) VALUES (?1, ?2)').bind(nid, p.uid)));
+    items.forEach((it, i) => st.push(env.DB.prepare('INSERT INTO task_items (task_id, text, done, pos) VALUES (?1, ?2, 0, ?3)').bind(nid, it.text, i + 1)));
+    st.push(taskActQ(env, nid, u.op, 'made as the next repeat, due ' + due, now), taskActQ(env, was.id, u.op, 'next repeat made, due ' + due, now));
+  }
+  await env.DB.batch(st);
+  return json({ task: (await taskLoad(env, was.id, false)).task });
+}
+async function taskComment(u, env, b) {
+  if (typeof b.id !== 'string' || !b.id) return taskErr('Bad task id');
+  const was = await taskOf(env, u, b.id); if (!was) return taskGone();
+  const text = typeof b.text === 'string' ? b.text.replace(/\r\n?/g, '\n').trim() : '';
+  if (!text || text.length > TASK_MAX.commentText || TASK_CTRL_TEXT.test(text)) return taskErr('Write a comment (2,000 letters at most)');
+  const now = Date.now();
+  // the limit is checked and the comment saved in one statement: two at once cannot both pass the 500th place
+  const c = await env.DB.prepare(`INSERT INTO task_comments (task_id, uid, text, at) SELECT ?1, ?2, ?3, ?4 WHERE (SELECT COUNT(*) FROM task_comments WHERE task_id = ?1) < ${TASK_MAX.comments} RETURNING id, uid, text, at`)
+    .bind(was.id, u.op, text, now).first();
+  if (!c) return taskErr('This task has 500 comments already. Start a new task.');
+  await env.DB.batch([taskActQ(env, was.id, u.op, 'comment added', now), env.DB.prepare('UPDATE tasks SET updated_at = ?1 WHERE id = ?2').bind(now, was.id)]);
+  return json({ comment: { id: c.id, uid: c.uid, name: u.name, text: c.text, at: c.at } });
+}
+async function taskItemEdit(u, env, b) { // checklist: add (text), tick or untick (item_id, done), rename (item_id, text), remove (item_id, remove: true)
+  if (typeof b.id !== 'string' || !b.id) return taskErr('Bad task id');
+  const was = await taskOf(env, u, b.id); if (!was) return taskGone();
+  const text = b.text === undefined ? undefined : typeof b.text === 'string' ? b.text.trim() : null;
+  if (text === null || (text !== undefined && (!text || text.length > TASK_MAX.itemText || TASK_CTRL.test(text)))) return taskErr('Checklist items are 1 to 200 letters');
+  if (b.done !== undefined && typeof b.done !== 'boolean') return taskErr('Bad tick');
+  if (b.remove !== undefined && typeof b.remove !== 'boolean') return taskErr('Bad request');
+  const now = Date.now(), st = [];
+  if (b.item_id == null) { // add
+    if (text === undefined || b.remove || b.done !== undefined) return taskErr('Write the checklist item');
+    const ins = await env.DB.prepare(`INSERT INTO task_items (task_id, text, done, pos) SELECT ?1, ?2, 0, (SELECT COALESCE(MAX(pos), 0) + 1 FROM task_items WHERE task_id = ?1)
+      WHERE (SELECT COUNT(*) FROM task_items WHERE task_id = ?1) < ${TASK_MAX.items} RETURNING id`).bind(was.id, text).first();
+    if (!ins) return taskErr('A task can have 50 checklist items at most');
+    st.push(taskActQ(env, was.id, u.op, 'checklist item added: ' + text, now));
+  } else {
+    const iid = typeof b.item_id === 'number' ? b.item_id : /^\d{1,15}$/.test(String(b.item_id)) ? Number(b.item_id) : NaN;
+    if (!Number.isSafeInteger(iid) || iid < 1) return taskErr('Bad checklist item');
+    const it = await env.DB.prepare('SELECT id, text, done FROM task_items WHERE id = ?1 AND task_id = ?2').bind(iid, was.id).first();
+    if (!it) return taskErr('No such checklist item');
+    if (b.remove === true) {
+      st.push(env.DB.prepare('DELETE FROM task_items WHERE id = ?1 AND task_id = ?2').bind(iid, was.id), taskActQ(env, was.id, u.op, 'checklist item removed: ' + it.text, now));
+    } else {
+      if (text !== undefined && text !== it.text) { st.push(env.DB.prepare('UPDATE task_items SET text = ?1 WHERE id = ?2').bind(text, iid), taskActQ(env, was.id, u.op, 'checklist item renamed: ' + text, now)); }
+      if (b.done !== undefined && !!it.done !== b.done) { st.push(env.DB.prepare('UPDATE task_items SET done = ?1 WHERE id = ?2').bind(b.done ? 1 : 0, iid), taskActQ(env, was.id, u.op, (b.done ? 'checklist item ticked: ' : 'checklist item unticked: ') + it.text, now)); }
+      if (!st.length) return json({ task: (await taskLoad(env, was.id, false)).task });
+    }
+  }
+  st.push(env.DB.prepare('UPDATE tasks SET updated_at = ?1 WHERE id = ?2').bind(now, was.id));
+  await env.DB.batch(st);
+  return json({ task: (await taskLoad(env, was.id, false)).task });
+}
+async function taskDelete(u, env, b) {
+  if (typeof b.id !== 'string' || !b.id) return taskErr('Bad task id');
+  const was = await taskOf(env, u, b.id); if (!was) return taskGone();
+  if (was.by_uid !== u.op && u.level !== 'admin') return fail(403, 'permission_denied', 'Only the person who made the task, or an admin, can delete it');
+  await env.DB.batch(['task_items', 'task_comments', 'task_activity', 'task_assignees'].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE task_id = ?1`).bind(was.id)).concat([env.DB.prepare('DELETE FROM tasks WHERE id = ?1').bind(was.id)]));
+  return json({ ok: true });
+}
+async function taskProjectNew(u, env, b) {
+  const name = typeof b.name === 'string' ? b.name.replace(/\s+/g, ' ').trim() : '';
+  if (!name || name.length > TASK_MAX.projectName || TASK_CTRL.test(name)) return taskErr('A project name is 1 to 60 letters');
+  const find = () => env.DB.prepare('SELECT id, name, created_by, created_at FROM task_projects WHERE lower(name) = lower(?1)').bind(name).first();
+  const have = await find(); if (have) return json({ project: have }); // the same name (any capitals) is the same project
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM task_projects').first();
+  if (n.n >= TASK_MAX.projects) return taskErr('There are 200 projects already');
+  await env.DB.prepare('INSERT OR IGNORE INTO task_projects (id, name, created_by, created_at) VALUES (?1, ?2, ?3, ?4)').bind(taskNew(), name, u.op, Date.now()).run();
+  return json({ project: await find() });
+}
+async function taskProjects(env) {
+  const { results } = await env.DB.prepare('SELECT id, name, created_by, created_at FROM task_projects ORDER BY name COLLATE NOCASE LIMIT ?1').bind(TASK_MAX.projects).all();
+  return json({ projects: results });
+}
+async function taskGet(u, env, url) {
+  const id = url.searchParams.get('id') || ''; if (!id) return taskErr('Bad task id');
+  const was = await taskOf(env, u, id); if (!was) return taskGone();
+  return json(await taskLoad(env, was.id, true));
+}
+// The list: the tasks the user may see, in one view, a page at a time (newest change first). Statements: the page, then the people
+// and the checklist of those tasks in one batch (3 in all; 1 when the page is empty).
+async function taskList(u, env, url) {
+  const q = k => url.searchParams.get(k) || '', view = q('view') || 'mine', status = q('status'), project = q('project'), bef = q('before'), befId = q('before_id');
+  if (!TASK_VIEW.has(view)) return taskErr('Unknown view');
+  if (status && !TASK_STATUS.has(status)) return taskErr('Unknown status');
+  if (project && !TASK_ID.test(project)) return taskErr('Unknown project');
+  if (bef && !/^\d{1,15}$/.test(bef)) return taskErr('Bad paging');
+  if (!!bef !== !!befId || (befId && !TASK_ID.test(befId))) return taskErr('Bad paging');
+  const args = [], P = v => { args.push(v); return '?' + args.length; };
+  const uid = P(u.op), sees = `(${P(u.level === 'admin' ? 1 : 0)} = 1 OR t.by_uid = ${uid} OR EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.uid = ${uid}))`;
+  const conds = [];
+  if (view === 'mine') conds.push(`EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.uid = ${uid})`, "t.status != 'done'");
+  else if (view === 'given') conds.push(`t.by_uid = ${uid}`, "t.status != 'done'");
+  else {
+    conds.push(sees);
+    if (view === 'overdue') conds.push(`t.due != '' AND t.due < ${P(istToday())} AND t.status != 'done'`);
+    else if (view === 'done') conds.push("t.status = 'done'");
+  }
+  if (status) conds.push('t.status = ' + P(status));
+  if (project) conds.push('t.project_id = ' + P(project));
+  if (bef) { const bt = P(+bef), bi = P(befId); conds.push(`(t.updated_at < ${bt} OR (t.updated_at = ${bt} AND t.id < ${bi}))`); }
+  const lim = P(TASK_MAX.page + 1);
+  const { results } = await env.DB.prepare(`${TASK_SELECT} WHERE ${conds.join(' AND ')} ORDER BY t.updated_at DESC, t.id DESC LIMIT ${lim}`).bind(...args).all();
+  const more = results.length > TASK_MAX.page, rows = results.slice(0, TASK_MAX.page);
+  let people = [], items = [];
+  if (rows.length) { const ids = JSON.stringify(rows.map(r => r.id)), out = await env.DB.batch([taskPeopleQ(env, ids), taskItemsQ(env, ids)]); people = out[0].results; items = out[1].results; }
+  const PE = new Map(), IT = new Map();
+  people.forEach(p => { if (!PE.has(p.t)) PE.set(p.t, []); PE.get(p.t).push(p); });
+  items.forEach(i => { if (!IT.has(i.t)) IT.set(i.t, []); IT.get(i.t).push(i); });
+  const last = rows[rows.length - 1];
+  return json({ tasks: rows.map(r => taskJson(r, PE.get(r.id) || [], IT.get(r.id) || [])), more, next: more && last ? { before: last.updated_at, before_id: last.id } : null });
+}
+const TASK_POST = { create: taskCreate, update: taskUpdate, status: taskStatus, comment: taskComment, item: taskItemEdit, delete: taskDelete, project: taskProjectNew };
+// The tasks routes: signed in already (onRequest); the EDP-only role has no tasks; a viewer only reads.
+async function tasksRoute(u, env, request, url, parts) {
+  if (edpOnly(u)) return fail(403, 'permission_denied', 'Tasks are not on for your role');
+  const b = parts[1] || '';
+  if (request.method === 'GET' || request.method === 'HEAD') {
+    if (b === 'list') return await taskList(u, env, url);
+    if (b === 'get') return await taskGet(u, env, url);
+    if (b === 'projects') return await taskProjects(env);
+    return fail(404, 'not_found', 'Unknown');
+  }
+  if (request.method !== 'POST') return fail(405, 'method_not_allowed', 'Use GET or POST', { allow: 'GET, POST' });
+  if (u.level === 'view') return fail(403, 'permission_denied', 'Your role can read tasks, not change them');
+  const F = Object.prototype.hasOwnProperty.call(TASK_POST, b) ? TASK_POST[b] : null;
+  if (!F) return fail(404, 'not_found', 'Unknown');
+  let j; try { j = await request.json(); } catch (e) { return taskErr('Bad JSON'); }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return taskErr('Bad request');
+  return await F(u, env, j);
+}
+
 const POST_ONLY = new Set(['login', 'logout', 'write', 'serial', 'invoice', 'lock', 'ai']), GET_ONLY = new Set(['me', 'sync', 'doc', 'att', 'brand', 'logo', 'logs']);
 export async function onRequest(context) {
   const { request, env } = context;
@@ -1827,6 +2099,7 @@ export async function onRequest(context) {
     }
     if (m === 'GET' && a === 'att') return await attPage(u, env, url);
     if (a === 'chat') return await chat(u, env, request, url, parts);
+    if (a === 'tasks') return await tasksRoute(u, env, request, url, parts);
     if (m === 'POST' && a === 'write') return await write(u, env, request);
     if (m === 'POST' && a === 'invoice') return await invoiceNo(u, env, request);
     if (m === 'POST' && a === 'serial') { // unique numbers: one counter each, never handed out twice
