@@ -198,7 +198,7 @@ await test('T77 tally: Total is taxable plus GST, both rounded (rows add up)', a
   const rep = c.run(`REPORTS.find(r => r.id === 'tally')`);
   const res = rep.run(['2026-12-01', '2026-12-31'], '');
   for (const row of res.rows) {
-    const taxable = row[10], gst = row[12], total = row[13];
+    const taxable = row[11], gst = row[13], total = row[17]; // R218 added Challan no, CGST, SGST, IGST columns
     eq(Math.round((taxable + gst) * 100), Math.round(total * 100), 'row ' + row[2]);
   }
 });
