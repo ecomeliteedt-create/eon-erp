@@ -18,7 +18,7 @@ function ovRows(all) { /* all: every SKU, no screen filters (full Excel export, 
     const facs = FL.filter(l => (V.stock[o.k + '|' + l] || 0) !== 0), had = facs.length ? facs : FL.filter(l => (o.k + '|' + l) in V.stock); /* B21: sold out still shows where it was kept */
     const qty = f ? (V.stock[o.k + '|' + f] || 0) : myFacs ? FL.reduce((a, l) => a + (V.stock[o.k + '|' + l] || 0), 0) : (V.vt[o.k] || 0);
     // with a facility chosen (or limited staff), Low / Out is worked out from the quantity shown
-    const st = f || myFacs ? (qty <= 0 ? 'out' : qty <= reorderOf(o.p) ? 'low' : 'ok') : status(o);
+    const st = f || myFacs ? (qty <= 0 ? 'out' : Math.min(freeQty(o.k), qty) <= reorderOf(o.p) ? 'low' : 'ok') : status(o); /* R239: stock kept for orders is taken off here too, as without a facility filter */
     return { ...o, name: o.p.name, brand: o.p.brand || '', fac: f || had.join(', ') || o.p.loc || '', facs, had, qty, res: V.reserved[o.k] || 0, tin: (f ? [f] : FL).reduce((a, l) => a + (V.tin[o.k + '|' + l] || 0), 0), tout: (f ? [f] : FL).reduce((a, l) => a + (V.tout[o.k + '|' + l] || 0), 0), free: f || myFacs ? Math.min(freeQty(o.k), qty) : freeQty(o.k), dmg: V.dmg[o.k] || 0, buy: unitCost(o.pid, o.s), st, created: o.p.created || firstInOf(o.k) };
   }).filter(r => (!q || srchHit(srchNorm([r.code, r.name, r.brand, r.p.cat, r.p.color, r.fac, rackOf(r.p, r.s), r.p.mkt, r.s].join(' ')), q, qw)) && (!f || r.had.includes(f) || r.p.loc === f)
     && (!myFacs || r.had.length > 0 || FL.includes(r.p.loc)) /* limited staff: not the SKUs that were only ever in other facilities (they showed as Out of Stock) */
@@ -140,7 +140,7 @@ function rMoves(type) {
     ? inCards()
     : `<div class="kpi card c-org"><span class="ico">≋</span><div><small>DISPATCH TRANSACTIONS</small><b>${num(scoped.length)} <span>challans (${num(lr.length)} ${lr.length === 1 ? 'item' : 'items'})${pend ? ` · ${pend} pending` : ''}</span></b></div></div><div class="kpi card c-red"><span class="ico">↗</span><div><small>TOTAL UNITS DISPATCHED</small><b>${num(qty)} <span>units</span></b></div></div>${seeMoney ? `<div class="kpi card c-grn"><span class="ico">₹</span><div><small>SALE VALUE · PROFIT (NET OF RETURNS)</small><b>${inr0(outNet(scoped).v)} <span>· ${inr0(outNet(scoped).p)} profit${outNet(scoped).r ? ' · returns ' + inr0(outNet(scoped).r) : ''}</span></b></div></div>` : ''}`;
   $(p + 'Seg').innerHTML = `<button data-m="challan" class="${segM[type] === 'challan' ? 'on' : ''}" title="Challan wise">Challans <i>${num(list.length)}</i></button><button data-m="sku" class="${segM[type] === 'sku' ? 'on' : ''}" title="Individual SKUs">SKU lines <i>${num(lr.length)}</i></button>`;
-  const id = isIn ? 'tIn' : 'tOut', srch = $(p + 'Q').value.trim() || $(p + 'Fac').value || $(p + 'St').value !== 'all', emp = isIn ? (inZero ? 'No inward entry with price 0. 👍' : srch ? 'No challan matches your search / filters.' : 'No inward challans yet. Click “+ Add”.') : srch ? 'No dispatch matches your search / filters.' : 'No dispatch yet. Click “+ Add”.', sv = seeMoney || !isIn;
+  const id = isIn ? 'tIn' : 'tOut', srch = $(p + 'Q').value.trim() || $(p + 'Fac').value || $(p + 'St').value !== 'all', emp = isIn ? (inZero ? 'No inward entry with price 0. 👍' : srch ? 'No challan matches your search / filters.' : 'No inward challans yet. Click “+ Add”.') : srch ? 'No dispatch matches your search / filters.' : 'No dispatch yet. Click “+ Add”.', sv = seeMoney; /* R220: rate and value columns only with the money right */
   if (segM[type] === 'challan') {
     table(id, [
       { l: '#', h: (r, i) => i + 1 },
@@ -178,7 +178,7 @@ VIEWS.inward = () => rMoves('in'); VIEWS.outward = () => rMoves('out');
   $(p + 'New').onclick = () => openEntry(p);
   if (p === 'in') $('inZero').onclick = () => { inZero = !inZero; renderTab(); };
   $(p + 'Ret').onclick = () => { const t = p === 'in' ? 'pret' : 'sret'; location.hash = 'ops/' + t; setTimeout(() => openEntry(t), 60); }; /* P73: open the new return form at once */
-  const mk = isIn => () => { const type = p, list = moves(type), sv = seeMoney || !isIn;
+  const mk = isIn => () => { const type = p, list = moves(type), sv = seeMoney; /* R220: the export too */
     if (segM[type] === 'challan') return { title: isIn ? 'Inward Stock - Challan Wise' : 'Outward Stock - Challan Wise', h: ['Date', 'Challan no', 'Status', isIn ? 'Vendor' : 'Customer', 'Ref', 'Total SKUs', isIn ? 'Pieces' : 'Units out', 'Entered by'].concat(sv ? [isIn ? 'Total value' : 'Sale value'] : [], seeMoney && !isIn ? ['Profit'] : []),
       rows: list.map(chal).sort((a, b) => dcmp(b.date, a.date) || b.at - a.at).map(c => [fD(c.date), c.no, stTxt(c.t.status), c.party, c.t.ref || '', c.skus, c.qty, whoTxt(c.t)].concat(sv ? [r2(c.value)] : [], seeMoney && !isIn ? [r2(c.profit)] : [])) };
     return { title: isIn ? 'Inward Stock - SKU Wise' : 'Outward Stock - SKU Wise', h: ['Date', 'Challan no', isIn ? 'Vendor' : 'Customer', 'Item', 'SKU code', 'Size', 'Facility', 'Lot', 'Qty'].concat(sv ? [isIn ? 'Buy rate' : 'Sale rate', 'Amount'] : []),
@@ -292,7 +292,7 @@ VIEWS.orders = () => {
   if (!canS(ordSeg)) ordSeg = canS('so') ? 'so' : 'po';
   const col = D[ordSeg], list = Object.values(col).filter(o => inRange('ord', o.date) && ($('ordSt').value === 'all' || o.status === $('ordSt').value)), q = $('ordQ').value.trim().toLowerCase();
   const rows = list.filter(o => !q || [o.no, o.party, o.ref].join(' ').toLowerCase().includes(q)).map(o => { const s = V.orderState[o.id] || { want: 0, got: 0 }; return { o, at: o.at || 0, date: o.date, no: o.no, party: o.party || '', want: s.want, got: s.got, left: s.want - s.got, val: (o.lines || []).reduce((a, l) => a + (+l.rate || 0) * l.qty, 0), late: o.status === 'open' && o.due && o.due < srvToday() && s.want - s.got > 0 /* server date; nothing pending is not late */ }; });
-  const open = Object.values(col).filter(o => o.status === 'open'), late = open.filter(o => { const s = V.orderState[o.id] || { want: 0, got: 0 }; return o.due && o.due < srvToday() && s.want - s.got > 0; }).length, pq = open.reduce((a, o) => { const s = V.orderState[o.id]; return a + s.want - s.got; }, 0);
+  const open = Object.values(col).filter(o => o.status === 'open'), late = open.filter(o => { const s = V.orderState[o.id] || { want: 0, got: 0 }; return o.due && o.due < srvToday() && s.want - s.got > 0; }).length, pq = open.reduce((a, o) => { const s = V.orderState[o.id] || { want: 0, got: 0 }; return a + Math.max(0, s.want - s.got); }, 0); /* R273: an order with no state yet does not stop the screen; more received than ordered is not minus pending */
   $('ordSub').innerHTML = `<div class="kpi card c-ind"><span class="ico">▤</span><div><small>OPEN ${ordSeg === 'po' ? 'PURCHASE' : 'SALES'} ORDERS</small><b>${num(open.length)}</b></div></div><div class="kpi card c-amb"><span class="ico">⏳</span><div><small>PENDING PIECES</small><b>${num(pq)} <span>${ordSeg === 'po' ? 'to receive' : 'to dispatch'}</span></b></div></div><div class="kpi card c-red"><span class="ico">!</span><div><small>OVERDUE</small><b>${num(late)} <span>orders past due date</span></b></div></div>`;
   $('ordSeg').innerHTML = [['po', 'Purchase orders'], ['so', 'Sales orders']].filter(([k]) => canS(k)).map(([k, l]) => `<button data-seg="${k}" class="${ordSeg === k ? 'on' : ''}">${l} <i>${num(Object.values(D[k]).filter(o => o.status === 'open').length)}</i></button>`).join('');
   $('ordNew').textContent = ordSeg === 'po' ? '+ New purchase order' : '+ New sales order';
@@ -305,15 +305,15 @@ VIEWS.orders = () => {
     { k: 'got', l: ordSeg === 'po' ? 'Received' : 'Dispatched', n: 1, s: 1, h: r => num(r.got) },
     { k: 'left', l: 'Pending', n: 1, s: 1, h: r => r.left > 0 ? `<b>${num(r.left)}</b>` : '<span class="pos">0</span>' },
     { l: 'Progress', h: r => `<div class="bar" title="${pct(r.got, r.want)}"><i style="width:${r.want ? Math.min(100, r.got / r.want * 100) : 0}%"></i></div>` },
-    { k: 'val', l: 'Value', n: 1, s: 1, show: seeMoney || ordSeg === 'so', h: r => inr(r.val) },
+    { k: 'val', l: 'Value', n: 1, s: 1, show: seeMoney, h: r => inr(r.val) }, /* R273: order value only with the money right */
     { l: '', h: r => `<div class="acts"><button data-view="${esc(r.o.id)}" data-kind="${ordSeg}">Open</button></div>` }
   ], rows, { empty: list.length && !rows.length ? 'No orders match your search.' : ordSeg === 'po' ? 'No purchase orders. Create one to track what you ordered from a vendor and what has arrived.' : 'No sales orders. Create one to reserve stock for a customer before dispatch.' });
 };
 $('ordSeg').onclick = e => { const b = e.target.closest('[data-seg]'); if (b) { ordSeg = b.dataset.seg; history.replaceState(null, '', '#orders/' + ordSeg); renderTab(); } }; /* N62 */
 ['ordQ', 'ordSt'].forEach(i => $(i).addEventListener('input', renderTab));
-$('ordNew').onclick = () => openEntry(ordSeg);
-EXPORTS.orders = () => ({ title: ordSeg === 'po' ? 'Purchase Orders' : 'Sales Orders', h: ['Date', 'Order no', 'Status', ordSeg === 'po' ? 'Vendor' : 'Customer', 'Due', 'SKU code', 'Ordered', ordSeg === 'po' ? 'Received' : 'Dispatched', 'Pending'].concat(seeMoney || ordSeg === 'so' ? ['Rate', 'Value'] : []), /* N60: same names as the screen */
-  rows: Object.values(D[ordSeg]).filter(o => inRange('ord', o.date) && ($('ordSt').value === 'all' || o.status === $('ordSt').value) && (!$('ordQ').value.trim() || [o.no, o.party, o.ref].join(' ').toLowerCase().includes($('ordQ').value.trim().toLowerCase()))).flatMap(o => { const s = V.orderState[o.id] || { done: {}, pend: {} }, dL = { ...s.done }, pL = { ...s.pend }; return (o.lines || []).map(l => { const k = l.pid + '|' + l.size, dn = Math.max(0, Math.min(+l.qty || 0, dL[k] || 0)), pn = Math.max(0, Math.min((+l.qty || 0) - dn, pL[k] || 0)); dL[k] = (dL[k] || 0) - dn; pL[k] = (pL[k] || 0) - pn; return [o.date, o.no, o.status, o.party || '', o.due || '', skuCode(D.products[l.pid], l.size), l.qty, dn, pn].concat(seeMoney || ordSeg === 'so' ? [r2(l.rate), r2((+l.rate || 0) * l.qty)] : []); }); }) });
+$('ordNew').onclick = () => { if (!canWrite || !canS(ordSeg, 'a')) return toast('You do not have permission to add ' + (ordSeg === 'po' ? 'a purchase order.' : 'a sales order.')); openEntry(ordSeg); }; /* R273 */
+EXPORTS.orders = () => ({ title: ordSeg === 'po' ? 'Purchase Orders' : 'Sales Orders', h: ['Date', 'Order no', 'Status', ordSeg === 'po' ? 'Vendor' : 'Customer', 'Due', 'SKU code', 'Ordered', ordSeg === 'po' ? 'Received' : 'Dispatched', 'Pending'].concat(seeMoney ? ['Rate', 'Value'] : []), /* N60: same names as the screen */
+  rows: Object.values(D[ordSeg]).filter(o => inRange('ord', o.date) && ($('ordSt').value === 'all' || o.status === $('ordSt').value) && (!$('ordQ').value.trim() || [o.no, o.party, o.ref].join(' ').toLowerCase().includes($('ordQ').value.trim().toLowerCase()))).flatMap(o => { const s = V.orderState[o.id] || { done: {}, pend: {} }, dL = { ...s.done }, pL = { ...s.pend }; return (o.lines || []).map(l => { const k = l.pid + '|' + l.size, dn = Math.max(0, Math.min(+l.qty || 0, dL[k] || 0)), pn = Math.max(0, Math.min((+l.qty || 0) - dn, pL[k] || 0)); dL[k] = (dL[k] || 0) - dn; pL[k] = (pL[k] || 0) - pn; return [o.date, o.no, o.status, o.party || '', o.due || '', skuCode(D.products[l.pid], l.size), l.qty, dn, pn].concat(seeMoney ? [r2(l.rate), r2((+l.rate || 0) * l.qty)] : []); }); }) });
 
 /* ---------- catalog ---------- */
 const selCat = new Set();
@@ -570,6 +570,8 @@ $('pForm').onsubmit = async e => {
   // Start from the saved product, so fields this form does not show (old merged codes, merge history ...) are kept.
   const id = pid || uid('p'), old = D.products[pid] || {}, prod = pid ? strip(old) : {};
   Object.entries(PF).forEach(([el, k]) => prod[k] = $(el).value.trim());
+  // T105 / T121: opening stock is not put in the first facility without a word: with more than one facility the user chooses it (also when the saved one was removed or archived)
+  { const lc = facAll().find(f => f.toLowerCase() === String(prod.loc || '').trim().toLowerCase()); if (open.length && facList().length > 1 && !(lc && facList().includes(lc))) return err.textContent = 'Choose the storage facility for the opening stock.'; }
   prod.ch = pChV; if (!pid || chOf(old) !== pChV) prod.chAt = srvToday();
   // A new item code: the old SKU codes keep scanning (old labels and marketplace SKUs).
   if (pid && old.code && String(old.code).toLowerCase() !== code.toLowerCase()) { prod.codeHist = [...(old.codeHist || []), { code: old.code, ch: chOf(old), from: old.chAt || old.created || '', to: srvToday(), by: me }]; prod.alias = { ...(old.alias || {}) }; (old.sizes || []).forEach(s => { if (sizes.includes(s)) prod.alias[String(old.code) + '_' + s] = s; }); }
@@ -687,6 +689,7 @@ function parseBulk(rows) {
     { const gv = numS(pick(r, 'gst', 'gstrate')); if (gv !== '' && !(+gv >= 0 && +gv <= 28)) return errs.push(`Row ${i + 2}: GST “${gv}” must be between 0 and 28.`); } // was: accepted
     if (/[_\s]/.test(code)) return errs.push(`Row ${i + 2}: item code “${code}” has a space or “_”.`);
     { const lc = String(pick(r, 'facility', 'location', 'storagefacility') || '').trim(); if (lc && !myFacList().some(f => f.toLowerCase() === lc.toLowerCase())) return errs.push(`Row ${i + 2}: facility “${lc}” is not in your facility list.`); } // was: stock went to the first facility without a word
+    { const lc = String(pick(r, 'facility', 'location', 'storagefacility') || '').trim(); if (!lc && facList().length > 1 && parseInt(numS(pick(r, 'openingstock', 'opening', 'qty'))) > 0 && !(V.styleBy[code.toLowerCase()] && facList().includes((V.styleBy[code.toLowerCase()] || {}).loc))) warns.push(`Row ${i + 2}: no facility is given, so the opening stock goes to ${facList()[0]}. Fill the Facility column to choose another.`); } // T105 / T121: said, not silent
     if (sizes.length > 1 && parseInt(numS(pick(r, 'openingstock', 'opening', 'qty'))) > 0) warns.push(`Row ${i + 2}: opening stock is not added on a row with several sizes. Put one size on each row to add it.`); // was: dropped without a word
     const key = code.toLowerCase(), link = pick(r, 'imagelink', 'imageurl', 'image', 'photolink', 'photourl', 'photo', 'img');
     const g = G[key] = G[key] || { name, code, cat: pick(r, 'category'), color: pick(r, 'color', 'colour'), brand: pick(r, 'brand', 'vendor', 'vendorbrand'), loc: canonFac(pick(r, 'facility', 'location', 'storagefacility')),
@@ -845,7 +848,7 @@ async function save(filename, data) {
   if (!d) return toast('Download is not available in this browser.');
   try { await d.save({ filename, data }); logIt('Downloaded ' + filename); } catch (e) { if (e && e.code !== 'declined') toast('Could not download the file.'); }
 }
-const fname = t => { const b = t.replace(/[^\w\- ]+/g, ' ').trim().replace(/\s+/g, '-').replace(/-+/g, '-'); return /\b20\d\d\b/.test(t) ? b : b + '-' + today(); }; /* N3/N69: the date once, no --- */
+const fname = t => { const b = t.replace(/[^\w\- ]+/g, ' ').trim().replace(/\s+/g, '-').replace(/-+/g, '-'); return /\b20\d\d\b/.test(t) ? b : b + '-' + srvToday(); }; /* N3/N69: the date once, no --- */
 const pdfTxt = v => String(v ?? '').replace(/₹/g, 'Rs.').replace(/[–—−]/g, '-').replace(/…/g, '...').replace(/≤/g, '<=').replace(/≥/g, '>=').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/✓/g, 'Yes').replace(/[^\x00-\xFF]/g, ''); /* N64: dashes and quotes are kept, not dropped */
 // Hindi / Gujarati (any non-Latin letters) cannot be drawn by the PDF tool's font: such pages open as a print page
 // instead (Print → Save as PDF), so names are not lost.
@@ -1013,7 +1016,7 @@ async function labels(list, fmt, t, F, extra) {
         const s = pdfTxt(o.s), yb = y0 + o.y + o.pt * .3528 * (.075 + .8);
         if (o.al === 'c') doc.text(s, x0 + o.x + o.w / 2, yb, { align: 'center' }); else if (o.al === 'r') doc.text(s, x0 + o.x + o.w, yb, { align: 'right' }); else doc.text(s, x0 + o.x, yb); }); }); });
   doc.setTextColor(0);
-  await save(`labels-${fmt}-${today()}.pdf`, doc.output('arraybuffer'));
+  await save(`labels-${fmt}-${srvToday()}.pdf`, doc.output('arraybuffer'));
 }
 /* ---------- the label window ---------- */
 let QK = [], QQ = {};

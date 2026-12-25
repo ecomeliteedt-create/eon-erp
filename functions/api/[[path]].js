@@ -19,6 +19,8 @@
 const ADMIN_ONLY = new Set(['costs', 'txnprice', 'po', 'pay', 'log', 'seen', 'edp']); // read: admin (and roles that may)
 // Staff may write only these collections, each checked again record by record in rightsClash.
 const STAFF_COLS = new Set(['txns', 'products', 'costs', 'txnprice', 'so', 'po', 'pay', 'tags', 'store', 'storemv', 'att', 'log', 'inv', 'returns', 'edp']);
+// GST state codes (the first two digits of a GSTIN). Same list as the app (js/core.js GST_ST): keep both in step.
+const GST_ST = { 'Jammu and Kashmir': '01', 'Himachal Pradesh': '02', 'Punjab': '03', 'Chandigarh': '04', 'Uttarakhand': '05', 'Haryana': '06', 'Delhi': '07', 'Rajasthan': '08', 'Uttar Pradesh': '09', 'Bihar': '10', 'Sikkim': '11', 'Arunachal Pradesh': '12', 'Nagaland': '13', 'Manipur': '14', 'Mizoram': '15', 'Tripura': '16', 'Meghalaya': '17', 'Assam': '18', 'West Bengal': '19', 'Jharkhand': '20', 'Odisha': '21', 'Chhattisgarh': '22', 'Madhya Pradesh': '23', 'Gujarat': '24', 'Dadra and Nagar Haveli and Daman and Diu': '26', 'Maharashtra': '27', 'Karnataka': '29', 'Goa': '30', 'Lakshadweep': '31', 'Kerala': '32', 'Tamil Nadu': '33', 'Puducherry': '34', 'Andaman and Nicobar Islands': '35', 'Telangana': '36', 'Andhra Pradesh': '37', 'Ladakh': '38' };
 const DMG = 'Damaged', TXN_TYPES = new Set(['in', 'out', 'sret', 'pret', 'tr', 'dmg', 'adj', 'conv']), TXN_ST = new Set(['ok', 'pending', 'cancelled']);
 const PBK = 10000; // PBKDF2 rounds on top of the PIN hash
 const COL_RE = /^[a-z]{1,20}$/, ID_RE = /^[\w.@+\-~]{1,200}$/;
@@ -276,7 +278,7 @@ async function me(u, env) {
 }
 
 // A challan is for a facility-restricted user only when one of its lines is at, or moves to, one of their facilities.
-const facsTouch = (u, data) => { let t; try { t = JSON.parse(data); } catch (e) { return false; } const locs = (t.lines || []).flatMap(l => [l && l.loc, l && l.to]).filter(f => f && f !== DMG); return !locs.length || locs.some(f => u.facs.includes(String(f))); };
+const facsTouch = (u, data) => { let t; try { t = JSON.parse(data); } catch (e) { return false; } const locs = (t.lines || []).flatMap(l => [l && l.loc, l && l.to, l && l.rf]).filter(f => f && f !== DMG); return !locs.length || locs.some(f => u.facs.includes(String(f))); }; // T118: rf = the facility a damaged sales return came back to (its line sits in Damaged)
 // An invoice number is taken on the server in the same step as its record (one database batch: all or nothing).
 // One number per challan and year; asking again gives the same number back.
 async function invoiceNo(u, env, request) {
@@ -773,7 +775,8 @@ async function write(u, env, request) {
     if (!o.del && (!o.data || typeof o.data !== 'object' || Array.isArray(o.data))) return fail(400, 'invalid_argument', 'Data must be an object');
     if (!o.del && (o.col === 'txns' || o.col === 'po' || o.col === 'so') && o.data.lines != null && (!Array.isArray(o.data.lines) || o.data.lines.some(l => !l || typeof l !== 'object'))) return fail(400, 'invalid_argument', 'Add 1 to 3000 lines'); // text or empty lines gave a server error further down
     // every piece in a challan line has its own ID: the IDs listed must match the quantity (no line with fewer IDs than pieces)
-    if (o.col === 'txns' && !o.del && Array.isArray(o.data.lines)) for (const l of o.data.lines) { const q = Math.abs(+(l && l.qty) || 0); if (l && Array.isArray(l.ser) && l.ser.length && l.ser.length !== q) return fail(400, 'invalid_argument', `Piece IDs (${l.ser.length}) do not match the quantity (${q}) on a line`); }
+    if (o.col === 'txns' && !o.del && Array.isArray(o.data.lines)) for (const l of o.data.lines) { const q = Math.abs(+(l && l.qty) || 0); if (l && Array.isArray(l.ser) && l.ser.length && l.ser.length !== q) return fail(400, 'invalid_argument', `Piece IDs (${l.ser.length}) do not match the quantity (${q}) on a line`);
+      if (l && Array.isArray(l.ser) && new Set(l.ser).size !== l.ser.length) return fail(400, 'invalid_argument', 'A piece ID is listed twice on a line'); } // T9: one ID, one piece
   }
   // Everything the checks need, in one trip: the rows as they are now, the challans behind bill photos, prices, settings.
   const keys = new Set(ops.map(o => o.col + '|' + o.id));
@@ -895,6 +898,22 @@ async function write(u, env, request) {
       }
       if (approval && u.level !== 'admin' && d.status !== 'cancelled' && (!was || ch || !liveT(was) || apprKey(was) !== apprKey(d))) d.status = 'pending'; // a changed entry needs approval again (c1.3: also a changed number, party, bill no. or sale rate)
       if (!money && (d.type === 'in' || d.type === 'pret') && ch) d.lines.forEach(l => needCost.add(String(l.pid)));
+    }
+    // R272: a customer GSTIN starts with the state code: it must fit the customer state (checked when either is changed, so old dispatches still save)
+    if (col === 'txns' && !bulk && d.type === 'out' && d.bgst && d.bstate && (!was || String(was.bgst || '') !== String(d.bgst) || String(was.bstate || '') !== String(d.bstate))) {
+      const st = Object.keys(GST_ST).find(k => k.toLowerCase() === String(d.bstate).trim().toLowerCase());
+      if (st && /^\d{2}/.test(String(d.bgst)) && GST_ST[st] !== String(d.bgst).slice(0, 2)) return fail(400, 'invalid_argument', 'This GSTIN is for state code ' + String(d.bgst).slice(0, 2) + ', but the customer state is ' + st + ' (' + GST_ST[st] + '). Check the state or the GSTIN.');
+    }
+    // T116: an order cannot go below what is already received (PO) or dispatched (SO) against it
+    if ((col === 'po' || col === 'so') && !bulk && was && Array.isArray(d.lines) && JSON.stringify(was.lines) !== JSON.stringify(d.lines)) {
+      const { results: lk } = await env.DB.prepare(`SELECT data FROM docs WHERE col='txns' AND deleted=0 AND json_extract(data,'$.${col}') = ?`).bind(o.id).all();
+      const done = {}, now2 = {};
+      for (const r of lk || []) { let t = null; try { t = JSON.parse(r.data); } catch (e) {} if (!t || !liveT(t) || t.type !== (col === 'po' ? 'in' : 'out')) continue; (t.lines || []).forEach(l => { if (l) { const k = l.pid + '|' + l.size; done[k] = (done[k] || 0) + (+l.qty || 0); } }); }
+      d.lines.forEach(l => { if (l) { const k = l.pid + '|' + l.size; now2[k] = (now2[k] || 0) + (+l.qty || 0); } });
+      const wasQ = {}; (was.lines || []).forEach(l => { if (l) { const k = l.pid + '|' + l.size; wasQ[k] = (wasQ[k] || 0) + (+l.qty || 0); } });
+      // only a line this save lowers is refused (an order that was already below stays editable)
+      const low = Object.keys(done).find(k => done[k] > 0 && (now2[k] || 0) < done[k] && (now2[k] || 0) < (wasQ[k] || 0));
+      if (low) return fail(400, 'invalid_argument', 'order_below_done: ' + done[low] + ' piece(s) of an item are already ' + (col === 'po' ? 'received' : 'dispatched') + ' on this order. The ordered quantity cannot be less than that.');
     }
     if (col === 'products') { const bad = prodBad(d); if (bad) return fail(400, 'invalid_argument', bad); }
     if ((col === 'po' || col === 'so') && (!was || JSON.stringify(was.lines) !== JSON.stringify(d.lines))) { const bad = linesBad(d.lines, false); if (bad) return fail(400, 'invalid_argument', bad); }
