@@ -329,7 +329,7 @@ function openView(id, kind) {
   const t = kind ? D[kind][id] : D.txns[id]; if (!t) return; vRef = { id, kind }; const cfg = TYPE[kind || t.type];
   const qty = (t.lines || []).reduce((a, l) => a + (t.type === 'adj' ? +l.qty || 0 : Math.abs(+l.qty || 0)), 0) /* adjustment: net of minus and plus lines */, skus = new Set((t.lines || []).map(l => l.pid + '|' + l.size)).size;
   const rates = t.type === 'in' || t.type === 'pret' ? lineRates(t) : (t.lines || []).map(l => +l.rate || 0), value = (t.lines || []).reduce((a, l, i) => a + (rates[i] || 0) * Math.abs(+l.qty || 0), 0);
-  const sv = (t.type === 'in' || t.type === 'pret' || kind === 'po') ? seeMoney : !!cfg.rate; // no "Value ₹0.00" on types without a rate
+  const sv = seeMoney && (t.type === 'in' || t.type === 'pret' || kind === 'po' || !!cfg.rate); // R220: rates and values are for money staff only; no "Value ₹0.00" on types without a rate
   $('vBody').innerHTML = `<h2>${esc(cfg.n)} ${esc(t.no)} ${stBadge(t)}</h2>
     <div class="g4"><div><small class="small">Date</small><b>${esc(fD(t.date))}</b> <span class="note">${esc(fT(t.at))}</span></div>${cfg.party ? `<div><small class="small">${esc(cfg.party)}</small><b>${esc(t.party || '—')}</b></div>` : ''}${cfg.ref ? `<div><small class="small">${esc(cfg.ref)}</small><b>${esc(t.ref || '—')}</b></div>` : ''}<div><small class="small">Entered by</small><b>${esc(whoTxt(t))}</b></div>
     ${t.reason ? `<div><small class="small">Reason</small><b>${esc(t.reason)}</b></div>` : ''}${t.due ? `<div><small class="small">Due</small><b>${esc(fD(t.due))}</b></div>` : ''}${t.po && D.po[t.po] ? `<div><small class="small">Against PO</small><b>${esc(D.po[t.po].no)}</b></div>` : ''}${t.so && D.so[t.so] ? `<div><small class="small">Against SO</small><b>${esc(D.so[t.so].no)}</b></div>` : ''}</div>
@@ -395,7 +395,7 @@ $('vActs').addEventListener('click', async e => {
 
 function printDoc(t, kind) {
   const cfg = TYPE[kind || t.type], rates = t.type === 'in' || t.type === 'pret' ? lineRates(t) : (t.lines || []).map(l => +l.rate || 0);
-  const sv = (t.type === 'in' || t.type === 'pret' || kind === 'po') ? seeMoney : !!cfg.rate;
+  const sv = seeMoney && (t.type === 'in' || t.type === 'pret' || kind === 'po' || !!cfg.rate); // R220
   const rows = (t.lines || []).map((l, i) => { const p = D.products[l.pid] || { name: '?', code: '?' }; return [i + 1, skuCode(p, l.size), p.name, l.size].concat(kind ? [] : [l.loc + (l.to ? ' > ' + l.to : '')], [l.qty], sv ? [r2(rates[i]), r2(rates[i] * Math.abs(l.qty))] : []); });
   const q = (t.lines || []).reduce((a, l) => a + (t.type === 'adj' ? +l.qty || 0 : Math.abs(l.qty)), 0) /* adjustment: net total */, v = (t.lines || []).reduce((a, l, i) => a + rates[i] * Math.abs(l.qty), 0);
   doPdf({ title: `${cfg.n} ${t.no}`, h: ['#', 'SKU code', 'Item', 'Size'].concat(kind ? [] : ['Facility'], ['Qty'], sv ? ['Rate', 'Amount'] : []), rows, foot: ['', '', 'Total', ''].concat(kind ? [] : [''], [q], sv ? ['', r2(v)] : []) },
@@ -403,7 +403,7 @@ function printDoc(t, kind) {
 }
 function pickList(o) {
   const st = V.orderState[o.id], rows = [], seen = new Set();
-  (o.lines || []).forEach(l => { const k = l.pid + '|' + l.size, q = (st.pend || {})[k] || 0; if (q <= 0 || seen.has(k)) return; seen.add(k); /* pend is the whole SKU: one row for it, even when it is on two order lines */ const p = D.products[l.pid] || {}; const facs = V.fac.map(f => [f, V.stock[k + '|' + f] || 0]).filter(x => x[1] > 0).map(x => `${x[0]} (${x[1]})`).join(', ');
+  (o.lines || []).forEach(l => { const k = l.pid + '|' + l.size, q = (st.pend || {})[k] || 0; if (q <= 0 || seen.has(k)) return; seen.add(k); /* pend is the whole SKU: one row for it, even when it is on two order lines */ const p = D.products[l.pid] || {}; const facs = myFacList().map(f => [f, V.stock[k + '|' + f] || 0]).filter(x => x[1] > 0).map(x => `${x[0]} (${x[1]})`).join(', ');
     rows.push([skuCode(p, l.size), p.name || '', l.size, rackOf(p, l.size), facs || 'NO STOCK', q, '']); });
   doPdf({ title: 'Pick list ' + o.no, h: ['SKU code', 'Item', 'Size', 'Rack', 'Available at', 'Pick qty', 'Picked'], rows }, (SET().company ? [SET().company] : []).concat([`Customer: ${o.party || '-'}   Order date: ${fD(o.date)}${o.due ? '   Due: ' + fD(o.due) : ''}`, `Generated: ${fD(srvToday())}`]), { portrait: true });
 }

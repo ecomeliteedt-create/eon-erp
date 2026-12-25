@@ -154,7 +154,8 @@ async function rtSaveScan() {
   if (!ch) { $('rtCh').focus(); return toast('Could not tell the channel from this AWB. Choose the channel, then press Save return.'); }
   const cond = RT.cond, item = rtItem($('rtPc').value), fac = $('rtFac').value, toStock = item && cond !== 'wrong';
   if (item && item.err) { $('rtPc').select(); return toast(item.err); }
-  if (toStock && canS('sret', 'a') && !fac) { $('rtFac').focus(); return toast('Choose the facility the piece goes back to.'); }
+  if (toStock && !canS('sret', 'a')) return toast('Scanning a piece back into stock needs the Sales return: Add right. Nothing was saved.'); /* R228: refused before the return is written, so no orphan record */
+  if (toStock && !fac) { $('rtFac').focus(); return toast('Choose the facility the piece goes back to.'); }
   rtBusy = true; $('rtGo').disabled = true; const id = uid('rt');
   const doc = { awb, ch, type: RT.type, cond, claim: cond === 'good' ? '' : 'raise', date: srvToday(), by: me, byName: (opNow() || {}).name || (typeof PROF !== 'undefined' && PROF[me] && PROF[me].name) || '', at: Date.now() };
   if (item) { doc.sku = item.code; if (item.order) doc.order = String(item.order).slice(0, 80); if (item.n) doc.pc = item.n; }
