@@ -1253,7 +1253,8 @@ const CHATA_AUDIO = { 'audio/webm': '\x1a\x45\xdf\xa3', 'audio/ogg': 'OggS', 'au
 // CT6: the major brands an MP4 voice note may have (audio, or the generic ones). Not QuickTime (qt  ), HEIF (heic, mif1) or AVIF: those are not voice notes.
 const CHATA_MP4_AUDIO = ['M4A ', 'M4B ', 'mp41', 'mp42', 'isom', 'iso2'];
 const chataName = v => { let s = typeof v === 'string' ? v.normalize('NFC').replace(/[\u0000-\u001f\u007f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').replace(/^[.\s]+/, '').trim() : ''; const ext = (s.match(/\.([A-Za-z0-9]{1,5})$/) || [])[1] || '';
-  if (s.length > 120) s = s.slice(0, 120 - ext.length - 1).trim() + '.' + ext; return { name: s, ext: ext.toLowerCase() }; };
+  if (s.length > 120) s = ext ? s.slice(0, 120 - ext.length - 1).replace(/[\s.]+$/, '') + '.' + ext : s.slice(0, 120).replace(/[\s.]+$/, ''); // CT51: a cut name does not end in a dot (no 'name..pdf')
+  return { name: s, ext: ext.toLowerCase() }; };
 const chataHead = b64 => { try { return atob(b64.slice(0, 24)); } catch (e) { return ''; } };
 async function chataStore(u, env, room, b, kind) {
   const f = b.meta && typeof b.meta === 'object' && !Array.isArray(b.meta) ? b.meta : null, data = f && f.data;
@@ -1803,11 +1804,11 @@ const chatEEvents = async (u, env, x) => {
     for (const r of res[i0 + 1].results.concat(live.length ? res[i0 + 2].results : [])) on[r.uid] = r.at;
     if (typ.length || Object.keys(on).length) ev.push({ k: 'epres', now, on, typ });
     const m = {}; if (live.length) for (const r of res[i0 + 3].results) if (r.until === 0 || r.until > now) m[r.chat] = r.until;
-    if (Object.keys(m).length) { const at = {}, q = live.filter(r => Object.prototype.hasOwnProperty.call(m, r.id) && r.unread > 0).slice(0, 10);
+    if (Object.keys(m).length) { const at = {}, n = {}, q = live.filter(r => Object.prototype.hasOwnProperty.call(m, r.id) && r.unread > 0).slice(0, 10);
       if (q.length) { const like = '%"' + me.replace(/[\\%_]/g, '\\$&') + '"%'; // a muted chat with unread messages: is one of them a mention of me?
         const rs = await env.DB.batch(q.map(r => env.DB.prepare("SELECT m.id, m.meta FROM chat_msgs m WHERE m.chat = ?1 AND m.id > ?2 AND m.uid != ?3 AND m.del = 0 AND m.kind = 'text' AND " + chatVis('m', '?3') + " AND (m.meta LIKE ?4 ESCAPE '\\' OR m.meta LIKE '%\"all\":1%') ORDER BY m.id DESC LIMIT 20").bind(r.id, r.seen, me, like)));
-        q.forEach((r, i) => { const hit = rs[i].results.find(y => chatEMention(chatMeta(y.meta), me)); if (hit) at[r.id] = hit.id; }); }
-      ev.push({ k: 'emute', m, at }); }
+        q.forEach((r, i) => { const hits = rs[i].results.filter(y => chatEMention(chatMeta(y.meta), me)); if (hits.length) { at[r.id] = hits[0].id; n[r.id] = hits.length; } }); } // n: how many unread messages call me by name (up to 20)
+      ev.push({ k: 'emute', m, at, n }); }
     return ev;
   } catch (e) { return []; }
 };

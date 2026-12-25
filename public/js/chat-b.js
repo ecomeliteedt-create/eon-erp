@@ -167,7 +167,8 @@ const TC_FWD = { text: true };
   const fwDlg = dlg('tcbFwDlg', '<h2>Forward message</h2><div class="tcbfwp" id="tcbFwPrev" data-noi18n></div><input type="search" id="tcbFwQ" placeholder="Search chats" aria-label="Search chats" autocomplete="off"><div class="tcpl" id="tcbFwList"></div><p class="err" id="tcbFwErr"></p><div class="foot"><button type="button" id="tcbFwX">Cancel</button><button type="button" class="b-ind" id="tcbFwGo">Forward</button></div>');
   function drawFw() {
     const F = B.fw; if (!F) return; const q = F.q.trim().toLowerCase();
-    const list = Object.values(TC.chats).filter(c => !q || tcTitle(c).toLowerCase().includes(q)).sort((a, b) => ((b.last && b.last.at) || 0) - ((a.last && a.last.at) || 0) || cmp(tcTitle(a), tcTitle(b)));
+    const list = Object.values(TC.chats).filter(c => (!q || tcTitle(c).toLowerCase().includes(q)) && !(typeof tcdRO === 'function' && tcdRO(c))).sort(  // CT86: an announcement chat I can only read is not a place to forward to
+(a, b) => ((b.last && b.last.at) || 0) - ((a.last && a.last.at) || 0) || cmp(tcTitle(a), tcTitle(b)));
     $('tcbFwList').innerHTML = list.map(c => `<label class="tcp"><input type="checkbox" data-fk="${esc(c.id)}"${F.pick.has(c.id) ? ' checked' : ''}>${tcAv(c)}<b data-noi18n>${esc(tcTitle(c))}</b></label>`).join('') || '<p class="note">No chat with this name.</p>';
     $('tcbFwGo').disabled = !F.pick.size || F.busy;
   }
@@ -196,7 +197,7 @@ const TC_FWD = { text: true };
   const atClose = () => { if (B.ap) { B.ap = null; atBox.hidden = true; atBox.innerHTML = ''; } };
   function atDraw() {
     const c = TC.chats[TC.open], k = c && document.activeElement === $('tcIn') ? atTok() : null; if (!k) return atClose();
-    const list = tcOthers(c).filter(p => { const n = String(p.name).toLowerCase(); return n.startsWith(k.q) || n.split(/\s+/).some(w => w.startsWith(k.q)); }).sort((a, b) => cmp(a.name, b.name)).slice(0, 40).map(p => ({ id: p.id, name: String(p.name) }));
+    const list = tcOthers(c).filter(p => !p.off && (() => { const n = String(p.name).toLowerCase(); return n.startsWith(k.q) || n.split(/\s+/).some(w => w.startsWith(k.q)); })()).sort((a, b) => cmp(a.name, b.name)).slice(0, 40).map(p => ({ id: p.id, name: String(p.name) }));
     if (c.kind === 'g' && 'all'.startsWith(k.q)) list.unshift({ id: '*', name: 'all' });
     if (!list.length) return atClose();
     const was = B.ap && B.ap.c === c.id ? B.ap.list[B.ap.i] : null, i = Math.max(0, was ? list.findIndex(o => o.id === was.id) : 0);
@@ -228,7 +229,7 @@ const TC_FWD = { text: true };
     const others = tcOthers(c), at = new Set(), P = B.pick[c.id], N = new Map(), low = s => String(s || '').trim().toLowerCase();
     // names to look for, each with the people it stands for: those chosen from the list, and a member's full name when only one member has it
     if (P) for (const [id, name] of P) if (others.some(p => p.id === id)) { const n = low(name); if (n) N.set(n, [...(N.get(n) || []), id]); }
-    for (const p of others) { const n = low(p.name); if (n.length > 1 && !N.has(n) && others.filter(o => low(o.name) === n).length === 1) N.set(n, [p.id]); }
+    for (const p of others) { const n = low(p.name); if (n.length > 0 && !N.has(n) && others.filter(o => low(o.name) === n).length === 1) N.set(n, [p.id]); }
     // the longest name first, and what it matched is taken out of the text: "@Bala Demo" is not also a mention of the member called "Bala"
     let rest = text.toLowerCase();
     if (rest.includes('@')) for (const n of [...N.keys()].sort((a, b) => b.length - a.length)) { const re = new RegExp('(^|[\\s(])@' + reEsc(n) + '(?![\\w])', 'g'); if (!re.test(rest)) continue; re.lastIndex = 0;

@@ -165,8 +165,9 @@ async function tccGoto(t) {
     const S = TC.M[t.c]; if (!S || !S.loaded || S.busy) continue;
     const el = $('tcMsgs').querySelector(`[data-m="${t.id}"]`);
     if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); return setTimeout(() => el.classList.remove('flash'), 1600); }
-    if (!S.more || pages++ >= 5) return; tcLoad(t.c, true);
+    if (!S.more || pages++ >= 5) { if (TC.open === t.c && tcShown()) toast('That message is too far back to jump to. Search for it instead.'); return; } tcLoad(t.c, true); // CT97: said, not silent
   }
+  if (TC.open === t.c && tcShown()) toast('That message is too far back to jump to. Search for it instead.');
 }
 $('tccTasks').onclick = () => { TCC.sigT = null; $('tccTasksDlg').showModal(); tccDrawTasks(); tccLoad(); };
 $('tccTX').onclick = () => $('tccTasksDlg').close();
@@ -178,5 +179,8 @@ $('tccTL').addEventListener('click', async e => {
 });
 TC_EV.tasks = e => { TCC.n = +e.n || 0; tccBadge(); if (TCC.sig !== e.sig) { TCC.sig = e.sig; if ($('tccTasksDlg').open) tccLoad(); else TCC.tasks = null; } return false; };
 // a card that changed in a chat that is loaded but not open: its copy there takes the change
-TC_EV.cmsg = e => { const S = TC.M[e.m.c]; if (S && S.loaded && e.m.c !== TC.open && S.list.some(m => m.id === e.m.id)) tcMerge(S, [e.m]); return false; };
+TC_EV.cmsg = e => { const S = TC.M[e.m.c]; if (S && S.loaded && e.m.c !== TC.open && S.list.some(m => m.id === e.m.id)) tcMerge(S, [e.m]);
+  const c = TC.chats[e.m.c]; // CT97: the chat list's line of this chat shows the card's new text (an edit, a done, a vote) when it is the newest message
+  if (c && c.last && c.last.id === e.m.id) { c.last = { ...c.last, t: e.m.t, del: e.m.del, kind: e.m.kind, img: e.m.img }; return true; }
+  return false; };
 HOOKS.push(() => { if (!tcOn()) { TCC.n = 0; TCC.sig = ''; TCC.tasks = null; ['tccDlg', 'tccVotesDlg', 'tccTasksDlg'].forEach(id => { if ($(id).open) $(id).close(); }); } tccBadge(); });

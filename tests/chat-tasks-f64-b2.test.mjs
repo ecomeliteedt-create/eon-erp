@@ -149,4 +149,11 @@ await test('CT74 and CT73: the group maker is limited per minute and the dsearch
   let n = 0; for (let i = 0; i < 125; i++) if ((await a.G('dsearch?q=zz' + i, 'ub')).status === 429) n++;
   eq(n >= 1, true, 'search asks are rate limited');
 });
+await test('CT51: a long file name cut to fit keeps one dot before its ending', async () => {
+  const a = await chatApp(), d = await a.open('ua', 'ub');
+  const long = 'a'.repeat(118) + '. ' + 'b'.repeat(10) + '.pdf';
+  const m = (await a.file(d, 'ua', long, PDF)).body.msg;
+  ok(/^[^.]+\.pdf$/.test(m.meta.name) || /\.pdf$/.test(m.meta.name) && !/\.\./.test(m.meta.name), 'one dot before pdf: ' + m.meta.name);
+  ok(!/\.\./.test(m.meta.name), 'no double dot');
+});
 done();

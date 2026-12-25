@@ -86,7 +86,7 @@ await test('mute: a message that mentions me is flagged (when the message carrie
   const a = await chatApp();
   const g = await a.group('ua', 'Team', ['ub', 'uc']); await a.P('emute', { c: g, for: 'on' }, 'ub');
   await a.say(g, 'ua', 'plain');
-  eq((await a.poll('ub')).mute, { k: 'emute', m: { [g]: 0 }, at: {} }, 'no mention data: nothing flagged');
+  eq((await a.poll('ub')).mute, { k: 'emute', m: { [g]: 0 }, at: {}, n: {} }, 'no mention data: nothing flagged'); // n: how many unread mentions (CT90)
   // a message as another feature would save it: user ids in meta.mentions
   const put = meta => { a.DB.raw.prepare("INSERT INTO chat_msgs (chat, uid, at, body, ver, kind, meta) VALUES (?, 'ua', ?, 'hey', (SELECT MAX(ver) + 1 FROM chat_rooms), 'text', ?)").run(g, Date.now(), JSON.stringify(meta));
     a.DB.raw.prepare('UPDATE chat_rooms SET ver = (SELECT MAX(ver) + 1 FROM chat_rooms), last = (SELECT MAX(id) FROM chat_msgs WHERE chat = ?1) WHERE id = ?1').run(g); return a.n('SELECT MAX(id) AS n FROM chat_msgs'); };

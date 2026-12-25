@@ -33,9 +33,11 @@ const tcDayOf = t => new Date(t - (window.cfClockOff || 0) + 19800000).toISOStri
 const tcDayName = d => d === srvToday() ? 'Today' : d === addDays(srvToday(), -1) ? 'Yesterday' : fD(d);
 const tcWhen = t => { const d = tcDayOf(t); return d === srvToday() ? fT(t) : d === addDays(srvToday(), -1) ? 'Yesterday' : fD(d).slice(0, 6); };
 // Message text: everything is escaped; only http(s) links become links.
+// CT94: the text after a link that is not part of it: closing marks, and a ')' only when the link has no '(' to match it
+function tcUrlTail(p) { let u = p, t = ''; for (;;) { const c = u.slice(-1); if (!/[.,;:!?)\]]/.test(c)) break; if (c === ')' && (u.split('(').length - 1) >= (u.split(')').length - 1)) break; t = c + t; u = u.slice(0, -1); } return [u, t]; }
 function tcText(s) {
   return String(s || '').split(/(https?:\/\/[^\s<>"']+)/g).map((p, i) => { if (!(i % 2)) return esc(p);
-    const m = p.match(/^(.*?)([.,;:!?)\]]*)$/), u = m[1]; return /^https?:\/\/[^.\s]+/.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow">${esc(u)}</a>${esc(m[2])}` : esc(p); }).join('');
+    const [u, tail] = tcUrlTail(p); return /^https?:\/\/[^\s/.]+\.[^\s/.]/.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow">${esc(u)}</a>${esc(tail)}` : esc(p); }).join(''); // a host needs a dot: http://localhost is not linked
 }
 const tcPrev = (c, m) => !m ? '' : m.del ? 'Message deleted' : m.kind && m.kind !== 'text' ? (TC_KIND[m.kind] && TC_KIND[m.kind].prev ? String(TC_KIND[m.kind].prev(m, c) || '') : String(m.t || 'Message')).slice(0, 90) : (m.img ? '📷 ' + (m.t ? '' : 'Photo') : '') + String(m.t || '').replace(/\s+/g, ' ').slice(0, 90);
 const tcUnread = () => Object.values(TC.chats).reduce((a, c) => a + (TC.quiet && TC.quiet(c) ? (TC.quietN ? TC.quietN(c) : 0) : c.unread || 0), 0); // TC.quiet(c): a muted chat is not counted (chat-e.js)
@@ -77,7 +79,7 @@ function tcUserChanged() {
   TCC.tasks = null; TCC.vid = 0; TCE.on = {}; TCE.typ = {}; TCE.men = {};
 }
 function tcTake(j, since) {
-  if (j.reset) { TC.v = 0; TC.chats = {}; TC.M = {}; TC.first = true; TC.fails = 1; return; } // the server's numbers started again: load everything again on the next ask
+  if (j.reset) { TC.v = 0; TC.chats = {}; TC.M = {}; TC.first = true; TC.fails = 0; TC.open = ''; TC.sel = 0; TC.mark = -1; TC.sigL = ''; TC.sigM = null; return; } // the server's numbers started again: load everything again on the next ask (CT84: the open chat, the selection and the caches go too; no back-off delay)
   if (j.me && TC.me && j.me !== TC.me) tcUserChanged();
   if (j.me) TC.me = j.me;
   const x = { since, c: j.c || '', msgs: [] }; let chg = false;
@@ -180,16 +182,19 @@ function tcDrawConv() {
   $('tcPh').hidden = !TC.ph; if (TC.ph && $('tcPhImg').getAttribute('src') !== TC.ph) $('tcPhImg').src = TC.ph;
   if (!S || !S.loaded) TC.jump = true; // still loading: the first drawing of the messages themselves goes to the "New messages" line (or to the end), not this placeholder
   // read mark: the chat is open and in front, so everything loaded counts as read
-  if (S && S.loaded && tcShown() && !document.hidden) { const top = S.list.filter(m => !m.pend && m.u !== TC.me).pop(); if (top && top.id > (c.seen || 0)) tcRead(c.id, top.id); }
+  // CT83: read only when the newest message is on screen (scrolled up to older messages, it waits for the scroll back down: see the scroll handler)
+  const bx = $('tcMsgs'), away = !TC.jump && bx && bx.scrollHeight - bx.scrollTop - bx.clientHeight >= 90;
+  if (S && S.loaded && tcShown() && !document.hidden && !away) { const top = S.list.filter(m => !m.pend && m.u !== TC.me).pop(); if (top && top.id > (c.seen || 0)) tcRead(c.id, top.id); }
 }
 function tcDraw() { if (!tcShown()) return; tcDrawList(); tcDrawConv(); tcSize(); }
 // Photos are fetched when their message is on screen, and kept for as long as the page is open.
 function tcPics() {
-  $('tcMsgs').querySelectorAll('.tcpic img:not([src])').forEach(async im => {
+  // CT66: a photo that is refused is marked 'gone' (and so not asked for again on every redraw). CT95: a network error is asked again in a few seconds, not left broken until reload
+  $('tcMsgs').querySelectorAll('.tcpic:not(.gone) img:not([src])').forEach(async im => {
     const id = +im.closest('[data-pic]').dataset.pic; if (!id) return;
     try { const p = TC.imgs[id] && typeof TC.imgs[id] !== 'string' ? TC.imgs[id] : (TC.imgs[id] = tcApi('img/' + id).then(j => safeImg(j.img) || '')); const src = await p; TC.imgs[id] = src;
       const el = $('tcMsgs').querySelector(`[data-pic="${id}"] img`); if (el && src) el.src = src; else if (el) el.closest('.tcpic').classList.add('gone'); }
-    catch (e) { delete TC.imgs[id]; im.closest('.tcpic').classList.add('gone'); }
+    catch (e) { delete TC.imgs[id]; if (e && e.code === 'unavailable') setTimeout(() => { if (TC.open && $('tcMsgs')) tcPics(); }, 4000); else im.closest('.tcpic').classList.add('gone'); }
   });
 }
 // The chat box fills the screen under the menu; on a phone an open chat takes the whole visible screen (above the keyboard).
@@ -266,7 +271,7 @@ $('tcFile').onchange = async () => {
 $('tcPhX').onclick = () => { TC.ph = ''; tcDraw(); };
 $('tcReX').onclick = () => { TC.re = null; tcDraw(); };
 $('tcDown').onclick = () => { const b = $('tcMsgs'); b.scrollTop = b.scrollHeight; $('tcDown').hidden = true; };
-$('tcMsgs').addEventListener('scroll', () => { const b = $('tcMsgs'); if (b.scrollHeight - b.scrollTop - b.clientHeight < 90) $('tcDown').hidden = true;
+$('tcMsgs').addEventListener('scroll', () => { const b = $('tcMsgs'); if (b.scrollHeight - b.scrollTop - b.clientHeight < 90) { $('tcDown').hidden = true; const c = TC.chats[TC.open], S = TC.M[TC.open]; /* CT83: back at the newest message: it counts as read now */ if (c && S && S.loaded && !document.hidden) { const top = S.list.filter(m => !m.pend && m.u !== TC.me).pop(); if (top && top.id > (c.seen || 0)) tcRead(c.id, top.id); } }
   const S = TC.M[TC.open]; if (b.scrollTop < 60 && S && S.loaded && S.more && !S.busy) tcLoad(TC.open, true); }, { passive: true });
 $('tcMsgs').addEventListener('click', async e => {
   const t = e.target, c = TC.chats[TC.open], S = c && TC.M[c.id]; if (!c || !S) return;
