@@ -56,7 +56,7 @@ await test('new user (Chat and Tasks only): no EON data, no EON writes, chat and
   eq(iv.status, 403, 'invoice number (EON) refused');
 });
 
-await test('EDP only: EDP reads and writes allowed, EON and Tasks refused', async () => {
+await test('EDP only: EDP reads and writes allowed, EON refused; Chat and Tasks are always on', async () => {
   const a = await base();
   await a.write([{ col: 'txns', id: 't1', data: { type: 'in', no: 'CH-1', date: '2026-12-25', lines: [] } }]);
   const s = await a.call('GET', 'sync?since=0', null, 'edpo');
@@ -65,7 +65,7 @@ await test('EDP only: EDP reads and writes allowed, EON and Tasks refused', asyn
   eq(w.status, 403, 'EON write refused');
   const e = await a.write([{ col: 'edp', id: 'mc-2026-12-25', data: { kind: 'mc', date: '2026-12-25' } }], 'edpo');
   ok(e.status !== 403, 'EDP write allowed (status ' + e.status + ')');
-  eq((await a.call('GET', 'tasks/list?view=mine', null, 'edpo')).status, 403, 'tasks refused');
+  eq((await a.call('GET', 'tasks/list?view=mine', null, 'edpo')).status, 200, 'tasks open (always on for every user)');
   eq((await a.call('GET', 'chat/poll?since=0', null, 'edpo')).status, 200, 'chat open');
 });
 
@@ -86,13 +86,15 @@ await test('EON-only user (no EDP): EDP reports are not sent and EDP writes refu
   ok(!docsOf(s).includes('edp'), 'no EDP report in sync');
   const w = await a.write([{ col: 'edp', id: 'mc-2026-12-25', data: { kind: 'mc', date: '2026-12-25' } }], 'eonu');
   eq(w.status, 403, 'EDP write refused');
-  eq((await a.call('GET', 'chat/poll?since=0', null, 'eonu')).status, 403, 'chat refused (not in Chat)');
+  eq((await a.call('GET', 'chat/poll?since=0', null, 'eonu')).status, 200, 'chat open (always on for every user)');
 });
 
-await test('no company at all: refused on every company route', async () => {
+await test('no company at all: Chat and Tasks only, nothing of any company', async () => {
   const a = await base();
-  eq((await a.call('GET', 'chat/poll?since=0', null, 'nothing')).status, 403, 'chat');
-  eq((await a.call('GET', 'tasks/list?view=mine', null, 'nothing')).status, 403, 'tasks');
+  eq((await a.call('GET', 'chat/poll?since=0', null, 'nothing')).status, 200, 'chat');
+  eq((await a.call('GET', 'tasks/list?view=mine', null, 'nothing')).status, 200, 'tasks');
+  eq((await a.call('GET', 'doc/products/p1', null, 'nothing')).status, 403, 'EON record');
+  eq((await a.write([{ col: 'edp', id: 'mc-2026-12-25', data: { kind: 'mc', date: '2026-12-25' } }], 'nothing')).status, 403, 'EDP write');
   const s = await a.call('GET', 'sync?since=0', null, 'nothing');
   ok(!docsOf(s).some(c => EON_COLS.includes(c)), 'no EON records');
 });
@@ -113,7 +115,7 @@ await test('existing users keep today\'s access (no cos field, derived from role
   eq((await a.call('GET', 'chat/poll?since=0', null, 'legacy')).status, 200, 'legacy staff: chat open');
   const le = await a.call('GET', 'sync?since=0', null, 'legedp');
   ok(!docsOf(le).some(c => EON_COLS.includes(c)), 'legacy EDP-only: no stock');
-  eq((await a.call('GET', 'tasks/list?view=mine', null, 'legedp')).status, 403, 'legacy EDP-only: tasks refused, as today');
+  eq((await a.call('GET', 'tasks/list?view=mine', null, 'legedp')).status, 200, 'legacy EDP-only: Tasks are on for every user now (owner rule), still no stock');
 });
 
 done();
