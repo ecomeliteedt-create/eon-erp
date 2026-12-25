@@ -63,11 +63,11 @@ async function yjUser(db, u) {
 export async function yjRoute(u, env, request, url, parts, inCompany) {
   try {
     if (!inCompany) return failJson(403, 'Not in the Yamuna Ji company');
-    const db = env.YJ_DB;
-    if (!db) return failJson(503, 'Yamuna Ji database is not connected yet (binding YJ_DB)');
     const method = request.method === 'HEAD' ? 'GET' : request.method, sub = parts.slice(1);
     const hit = match(method, sub);
     if (!hit.r) return hit.pathHit ? failJson(405, 'Wrong method for this address') : failJson(404, 'Unknown Yamuna Ji address');
+    const db = env.YJ_DB;
+    if (!db) return failJson(503, 'Yamuna Ji database is not connected yet (binding YJ_DB)');
     try { await ensureSeed(db); } catch (e) { if (/no such table/i.test(String(e && e.message))) return failJson(503, 'Yamuna Ji database is not set up yet (run yj/schema.sql)'); throw e; }
     const yu = await yjUser(db, u);
     if (!yu) return failJson(403, 'Your Yamuna Ji access is switched off');
