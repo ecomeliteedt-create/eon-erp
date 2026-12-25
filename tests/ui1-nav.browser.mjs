@@ -51,7 +51,7 @@ try {
 
   const top = () => p.evaluate(() => [...document.querySelectorAll('#topRow a')].map(a => a.dataset.t));
   const topText = await p.evaluate(() => [...document.querySelectorAll('#topRow a')].map(a => a.querySelector('span').textContent.trim()));
-  check('top row order is EON, EDP, Chat, Tasks', JSON.stringify(topText) === JSON.stringify(['EON', 'EDP', 'Chat', 'Tasks']), topText);
+  check('top row order is EON, EDP, Chat, Tasks, Admin', JSON.stringify(topText) === JSON.stringify(['EON', 'EDP', 'Chat', 'Tasks', 'Admin']), topText); /* Admin: shown to the admin role only (Companies) */
   check('top row sits in its own nav (not in the EON sub-bar)', (await p.evaluate(() => !document.querySelector('#tabs a[data-t="edp"],#tabs a[data-t="chat"],#tabs a[data-t="tasks"]'))));
 
   const sizes = await p.evaluate(() => [...document.querySelectorAll('#topRow a')].map(a => { const cs = getComputedStyle(a); return [cs.fontSize, cs.fontWeight, cs.fontFamily, cs.padding]; }));

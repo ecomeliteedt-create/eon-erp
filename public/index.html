@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
-<link rel="stylesheet" href="css/app.css?v=1217n">
+<link rel="stylesheet" href="css/app.css?v=1217p">
 <script type="application/json" id="claude-artifacts-manifest">{"permissions": ["notifications"]}</script>
 </head>
 <body class="boot">
@@ -41,12 +41,14 @@
 </div>
 
 <div class="wrap">
+<p id="noCo" class="card note" hidden style="margin:8px 0;padding:12px">You are not in any company yet. Ask the admin to add you to EON, EDP, Chat or Tasks.</p>
 <div class="topbar">
 <nav class="toprow card" id="topRow" aria-label="Main">
 <a href="#dashboard" data-t="eon"><span>EON</span></a>
 <a href="#edp" data-t="edp"><span>EDP</span></a>
 <a href="#chat" data-t="chat"><span data-i18n="t_chat">Chat</span><b class="tcn" id="tcTabN" hidden></b></a>
 <a href="#tasks" data-t="tasks"><span>Tasks</span></a>
+<a href="#admin" data-t="admin" class="adm"><span>Admin</span></a>
 </nav>
 <nav class="tabs card" id="tabs" aria-label="EON screens">
 <a href="#dashboard" data-t="dashboard"><span data-i18n="t_dashboard">Dashboard</span></a>
@@ -58,7 +60,6 @@
 <a href="#store" data-t="store"><span data-i18n="t_store">Store</span></a>
 <a href="#returns" data-t="returns"><span data-i18n="t_returns">Returns</span></a><a href="/sjit/" class="sjitlink" title="SJIT: piece tracking for SJIT warehouses"><span>SJIT</span></a>
 <a href="#finance" data-t="finance"><span data-i18n="t_finance">Finance</span></a>
-<a href="#admin" data-t="admin" class="adm"><span data-i18n="t_admin">Admin Panel</span></a>
 <button class="setbtn" id="setBtn" aria-haspopup="true" aria-expanded="false" title="Settings">⚙ <span data-i18n="settings">Settings</span></button>
 </nav>
 <div class="who">
@@ -547,29 +548,29 @@
 <div class="keys" aria-hidden="true"><span><kbd>Alt+1…7</kbd>Menu · <kbd>Alt+8/9</kbd>In / Out</span><span><kbd>Alt+N</kbd>New</span><span><kbd>Ctrl+K</kbd>Search</span><span><kbd>Alt+Q</kbd>Quick scan</span><span><kbd>Enter</kbd>Next field</span><span><kbd>Ctrl+S</kbd>Save</span><span><kbd>Alt+E</kbd>Export PDF</span><span><kbd>Alt+L</kbd>Sign out</span><span><kbd>Esc</kbd>Cancel / Back</span></div>
 <div id="toast" role="status"></div>
 <div id="tip" role="tooltip" hidden></div>
-<script src="js/cf-shim.js?v=1217n"></script>
-<script src="js/core.js?v=1217n"></script>
-<script src="js/entry.js?v=1217n"></script>
-<script src="js/views.js?v=1217n"></script>
-<script src="js/reports.js?v=1217n"></script>
-<script src="js/admin.js?v=1217n"></script>
-<script src="js/aging.js?v=1217n"></script>
-<script src="js/extras.js?v=1217n"></script>
-<script src="js/mobile.js?v=1217n"></script>
-<script src="js/autoentry.js?v=1217n"></script>
-<script src="js/store.js?v=1217n"></script>
-<script src="js/returns.js?v=1217n"></script>
-<script src="js/party-core.js?v=1217n"></script>
-<script src="js/party.js?v=1217n"></script>
-<script src="js/edp.js?v=1217n"></script>
-<script src="js/chat.js?v=1217n"></script>
-<script src="js/chat-a.js?v=1217n"></script>
-<script src="js/chat-b.js?v=1217n"></script>
-<script src="js/chat-c.js?v=1217n"></script>
-<script src="js/chat-d.js?v=1217n"></script>
-<script src="js/chat-e.js?v=1217n"></script>
-<script src="js/chat-all.js?v=1217n"></script>
-<script src="js/tasks.js?v=1217n"></script>
-<script src="js/launcher.js?v=1217n"></script>
+<script src="js/cf-shim.js?v=1217p"></script>
+<script src="js/core.js?v=1217p"></script>
+<script src="js/entry.js?v=1217p"></script>
+<script src="js/views.js?v=1217p"></script>
+<script src="js/reports.js?v=1217p"></script>
+<script src="js/admin.js?v=1217p"></script>
+<script src="js/aging.js?v=1217p"></script>
+<script src="js/extras.js?v=1217p"></script>
+<script src="js/mobile.js?v=1217p"></script>
+<script src="js/autoentry.js?v=1217p"></script>
+<script src="js/store.js?v=1217p"></script>
+<script src="js/returns.js?v=1217p"></script>
+<script src="js/party-core.js?v=1217p"></script>
+<script src="js/party.js?v=1217p"></script>
+<script src="js/edp.js?v=1217p"></script>
+<script src="js/chat.js?v=1217p"></script>
+<script src="js/chat-a.js?v=1217p"></script>
+<script src="js/chat-b.js?v=1217p"></script>
+<script src="js/chat-c.js?v=1217p"></script>
+<script src="js/chat-d.js?v=1217p"></script>
+<script src="js/chat-e.js?v=1217p"></script>
+<script src="js/chat-all.js?v=1217p"></script>
+<script src="js/tasks.js?v=1217p"></script>
+<script src="js/launcher.js?v=1217p"></script>
 </body>
 </html>

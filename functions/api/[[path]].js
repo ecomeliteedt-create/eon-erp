@@ -78,6 +78,7 @@ async function userOf(env, opId) {
     v = { id: 'op:' + opId, op: opId, name: o.name, role: o.role || 'staff', level: levelOf(o), pinTag: tagOf(o), outs: o.outs || null, R: null, X: {}, facs: Array.isArray(o.facs) && o.facs.length ? o.facs.map(String) : null };
     if (v.level === 'admin') v.super = o.role === 'super'; // only the explicit Super Admin role (a regular Admin is never promoted)
     else { const rd = await roleRow(env, v.role); const r = rightsOf(o, rd); v.R = r.R; v.X = r.X; v.level = r.write ? 'staff' : 'view'; }
+    v.co = cosOf(o, v.R, v.level); // companies (see cosOf)
   }
   return v;
 }
@@ -115,8 +116,23 @@ function rightsOf(o, rd) {
   return { R, X, write };
 }
 const has = (u, k, a) => u.level === 'admin' || !!(u.R && (u.R[k] || '').includes(a));
+// ---- companies: EON, EDP, Chat, Tasks (Admin = the admin level). Same rule in js/core.js (coSet): keep both in step.
+// A user's companies: the list saved on the user record (ops.cos) when there is one; else derived from the role's rights,
+// so every user who exists today keeps today's access. New users are given ['chat','tasks'] by the app.
+// A company is a gate on top of the role's rights: a screen needs both.
+const COS = ['eon', 'edp', 'chat', 'tasks'];
+function cosOf(o, R, level) {
+  if (level === 'admin') return new Set([...COS, 'admin']);
+  if (Array.isArray(o.cos)) return new Set(o.cos.filter(c => COS.includes(c)));
+  const R2 = R || {}, edp = !!R2.edp, eon = !(edp && Object.keys(R2).every(k => k === 'edp' || k === 'chat' || !R2[k])); // EDP-only = the old edpOnly rule
+  return new Set([...(eon ? ['eon', 'tasks'] : []), ...(edp ? ['edp'] : []), ...((R2.chat || '').includes('v') ? ['chat'] : [])]);
+}
+const coOk = (u, c) => !c || u.level === 'admin' || (!!u.co && u.co.has(c));
+// Records not in any company (shared lists the app needs to start); EDP reports and their photos are EDP; the rest is EON.
+const SHARED_COLS = new Set(['settings', 'team', 'ops', 'roles', 'seen']);
+const coOfRec = (col, id) => col === 'edp' || (col === 'att' && EDP_ATT.test(String(id || ''))) ? 'edp' : SHARED_COLS.has(col) ? '' : 'eon';
 // The level string changes when what the user may read changes; the app reloads on a change.
-const lvOf = u => u.level + (u.level === 'admin' ? (u.super ? '+s' : '') : (u.X.money ? '+m' : '') + (has(u, 'po', 'v') ? '+po' : '') + (has(u, 'finance', 'v') ? '+f' : '') + (has(u, 'edp', 'v') ? (edpOnly(u) ? '+eo' : '+e') : '') + (u.facs ? '+L' + opNum(u.facs.slice().sort().join('|')) : '')); // +L: the facility list (a change must reload the device copy, which holds only those facilities' challans)
+const lvOf = u => u.level + (u.level === 'admin' ? (u.super ? '+s' : '') : (u.X.money ? '+m' : '') + (has(u, 'po', 'v') ? '+po' : '') + (has(u, 'finance', 'v') ? '+f' : '') + (has(u, 'edp', 'v') ? (edpOnly(u) ? '+eo' : '+e') : '') + '+c' + opNum([...(u.co || [])].sort().join('|')) + (u.facs ? '+L' + opNum(u.facs.slice().sort().join('|')) : '')); // +L: the facility list (a change must reload the device copy, which holds only those facilities' challans)
 
 /* ---------- sessions: signed cookie {o: user id, p: part of PIN hash, j: session id, i: signed in at, l: last seen, k: keep signed in} ---------- */
 async function readSess(request, env) { // the cookie, if its signature is right
@@ -216,13 +232,13 @@ async function logout(env, request, url) {
 /* ---------- what each role may do ---------- */
 // A user whose role has the EDP right and nothing else: gets the EDP reports and what the app needs to start, no stock or sales data.
 // (The chat right does not change this: chat has its own routes and tables, and gives no stock or sales data.)
-const edpOnly = u => u.level !== 'admin' && !!u.R && !!u.R.edp && Object.keys(u.R).every(k => k === 'edp' || k === 'chat' || !u.R[k]);
+const edpOnly = u => u.level !== 'admin' && !!u.co && u.co.has('edp') && !u.co.has('eon'); // EDP company and not EON (see cosOf)
 const EDP_ONLY_READ = new Set(['settings', 'team', 'ops', 'roles', 'edp', 'att']), EDP_ONLY_WRITE = new Set(['edp', 'att']);
-const canRead = (u, col) => edpOnly(u) ? EDP_ONLY_READ.has(col) : u.level === 'admin' || !ADMIN_ONLY.has(col)
-  || ((col === 'costs' || col === 'txnprice') && !!u.X.money) || (col === 'po' && has(u, 'po', 'v')) || (col === 'pay' && has(u, 'finance', 'v')) || (col === 'edp' && has(u, 'edp', 'v'));
+const canRead = (u, col, id) => coOk(u, coOfRec(col, id)) && (edpOnly(u) ? EDP_ONLY_READ.has(col) : u.level === 'admin' || !ADMIN_ONLY.has(col)
+  || ((col === 'costs' || col === 'txnprice') && !!u.X.money) || (col === 'po' && has(u, 'po', 'v')) || (col === 'pay' && has(u, 'finance', 'v')) || (col === 'edp' && has(u, 'edp', 'v')));
 // First check, by collection; write() then checks each record against the screen rights.
 const RIGHT_COLS = new Set(['txns', 'products', 'costs', 'txnprice', 'so', 'po', 'pay', 'tags']);
-const canWrite = (u, col) => u.level === 'admin' || (u.level === 'staff' && STAFF_COLS.has(col) && (!edpOnly(u) || EDP_ONLY_WRITE.has(col)));
+const canWrite = (u, col, id) => u.level === 'admin' || (u.level === 'staff' && STAFF_COLS.has(col) && coOk(u, coOfRec(col, id)) && (!edpOnly(u) || EDP_ONLY_WRITE.has(col)));
 // PIN hashes never leave the server; phone numbers and sign-in times only go to admins.
 const LOGO_RE = /^data:image\/(png|jpeg|webp);base64,/; // no SVG logos (SVG can carry script)
 const logoLink = d => '/api/logo?v=' + (d.at || d.logo.length); // P15: the picture itself comes once from /api/logo (cached)
@@ -253,7 +269,7 @@ const forUser = (col, data, u) => hideMoney(col, hidePin(col, data, u), u);
 const dateOk = s => { if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s) || s < '1900') return false; const d = new Date(s + 'T00:00:00Z'); return !isNaN(d) && d.toISOString().slice(0, 10) === s; };
 
 async function me(u, env) {
-  return json({ id: u.id, op: u.op, name: u.name, level: u.level, lv: lvOf(u), role: u.role, super: !!u.super, admin: u.level === 'admin', write: u.level === 'admin' || u.level === 'staff', ai: !!env.ANTHROPIC_API_KEY });
+  return json({ id: u.id, op: u.op, name: u.name, level: u.level, lv: lvOf(u), role: u.role, super: !!u.super, admin: u.level === 'admin', co: [...(u.co || [])], write: u.level === 'admin' || u.level === 'staff', ai: !!env.ANTHROPIC_API_KEY });
 }
 
 // A challan is for a facility-restricted user only when one of its lines is at, or moves to, one of their facilities.
@@ -261,6 +277,7 @@ const facsTouch = (u, data) => { let t; try { t = JSON.parse(data); } catch (e) 
 // An invoice number is taken on the server in the same step as its record (one database batch: all or nothing).
 // One number per challan and year; asking again gives the same number back.
 async function invoiceNo(u, env, request) {
+  if (!coOk(u, 'eon')) return fail(403, 'permission_denied', 'Not in the EON company');
   let j; try { j = await request.json(); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
   const id = String((j && j.id) || '');
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) return fail(400, 'invalid_argument', 'Bad invoice request');
@@ -300,7 +317,7 @@ async function sync(u, env, url) {
   const { results } = await env.DB.prepare(since === 0 ? "SELECT col, id, data, seq, deleted, at FROM docs WHERE seq > ? AND col != 'att' AND col != 'log' AND deleted = 0 ORDER BY seq LIMIT ?" : "SELECT col, id, data, seq, deleted, at FROM docs WHERE seq > ? AND col != 'att' AND col != 'log' ORDER BY seq LIMIT ?").bind(since, PAGE).all();
   const docs = [];
   for (const r of results) {
-    if (!canRead(u, r.col)) continue;
+    if (!canRead(u, r.col, r.id)) continue;
     if (r.deleted && since === 0) continue;
     if (r.col === 'txns' && u.facs && !r.deleted && !facsTouch(u, r.data)) { if (since > 0) docs.push([r.col, r.id, null, r.at || 0]); continue; } // it may have been at this user's facility before the change: the device drops its old copy (it kept counting that stock)
     docs.push([r.col, r.id, r.deleted ? null : forUser(r.col, r.data, u), r.at || 0]);
@@ -312,7 +329,7 @@ async function sync(u, env, url) {
 
 async function getDoc(u, env, col, id) {
   if (!COL_RE.test(col) || !ID_RE.test(id)) return fail(400, 'invalid_argument', 'Bad record name');
-  if (!canRead(u, col)) return fail(403, 'permission_denied');
+  if (!canRead(u, col, id)) return fail(403, 'permission_denied');
   if (col === 'att' && (EDP_ATT.test(id) ? !has(u, 'edp', 'v') : edpOnly(u))) return fail(403, 'permission_denied'); // a photo of an EDP report: only with the EDP right
   if (col === 'att' && !seesMoney(u)) { // c1.7: a vendor bill photo shows buy prices: without "see prices" only the user's own entry's photo opens
     const t = await env.DB.prepare("SELECT json_extract(data,'$.type') AS type, json_extract(data,'$.by') AS by FROM docs WHERE col='txns' AND id=? AND deleted=0").bind(id).first();
@@ -720,7 +737,7 @@ async function write(u, env, request) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return fail(400, 'invalid_argument', 'Bad change');
     o.col = String(o.col || ''); o.id = String(o.id || '');
     if (!COL_RE.test(o.col) || !ID_RE.test(o.id)) return fail(400, 'invalid_argument', 'Bad name: ' + o.col + '/' + o.id);
-    if (!canWrite(u, o.col)) return fail(403, 'permission_denied', 'Not allowed: ' + o.col);
+    if (!canWrite(u, o.col, o.id)) return fail(403, 'permission_denied', 'Not allowed: ' + o.col);
     if (EDP_ATT.test(o.id) && o.col !== 'att') return fail(400, 'invalid_argument', 'Bad name: ' + o.col + '/' + o.id); // these names are kept for EDP report photos
     if (!o.del && (!o.data || typeof o.data !== 'object' || Array.isArray(o.data))) return fail(400, 'invalid_argument', 'Data must be an object');
     if (!o.del && (o.col === 'txns' || o.col === 'po' || o.col === 'so') && o.data.lines != null && (!Array.isArray(o.data.lines) || o.data.lines.some(l => !l || typeof l !== 'object'))) return fail(400, 'invalid_argument', 'Add 1 to 3000 lines'); // text or empty lines gave a server error further down
@@ -1044,7 +1061,7 @@ async function chatPeople(env) {
   for (const r of roles) try { RD[r.id] = JSON.parse(r.data); } catch (e) {}
   for (const r of ops) { let o; try { o = JSON.parse(r.data); } catch (e) { continue; }
     if (!o || o.active === false) continue;
-    if (levelOf(o) === 'admin' || (rightsOf(o, RD[o.role || 'staff'] || null).R.chat || '').includes('v')) out[r.id] = String(o.name || ''); }
+    const RO = rightsOf(o, RD[o.role || 'staff'] || null); if (levelOf(o) === 'admin' || ((RO.R.chat || '').includes('v') && cosOf(o, RO.R, levelOf(o)).has('chat'))) out[r.id] = String(o.name || ''); }
   return out;
 }
 // A message with the message it answers (its quote). uid = the parameter that holds the reading user, e.g. '?3': a quoted message that is hidden from that user is left out (chat h).
@@ -1785,7 +1802,7 @@ CHAT_FWD.dlink = async (u, env, from, to) => {
     return res; }; }
 // ---- end chat all ----
 async function chat(u, env, request, url, parts) {
-  if (!has(u, 'chat', 'v')) return fail(403, 'permission_denied', 'Chat is not switched on for your role');
+  if (!coOk(u, 'chat') || !has(u, 'chat', 'v')) return fail(403, 'permission_denied', 'Chat is not switched on for your role');
   const b = parts[1] || '', get = request.method === 'GET' || request.method === 'HEAD';
   if (get) {
     if (b === 'poll') return await chatPoll(u, env, url);
@@ -2109,7 +2126,7 @@ async function taskList(u, env, url) {
 const TASK_POST = { create: taskCreate, update: taskUpdate, status: taskStatus, comment: taskComment, item: taskItemEdit, delete: taskDelete, project: taskProjectNew };
 // The tasks routes: signed in already (onRequest); the EDP-only role has no tasks; a viewer only reads.
 async function tasksRoute(u, env, request, url, parts) {
-  if (edpOnly(u)) return fail(403, 'permission_denied', 'Tasks are not on for your role');
+  if (!coOk(u, 'tasks')) return fail(403, 'permission_denied', 'Tasks are not on for your role');
   const b = parts[1] || '';
   if (request.method === 'GET' || request.method === 'HEAD') {
     if (b === 'list') return await taskList(u, env, url);
@@ -2220,7 +2237,7 @@ export async function onRequest(context) {
     if (m === 'POST' && a === 'lock') { // a short lock every device sees, e.g. while "Give IDs" runs
       let j = {}; try { j = (await request.json()) || {}; } catch (e) {}
       const k = String(j.k || ''); if (!/^[a-z]{1,20}$/.test(k)) return fail(400, 'invalid_argument', 'Bad lock name');
-      if (u.level === 'view' || (k === 'tags' && !has(u, 'aging', 'e'))) return fail(403, 'permission_denied', 'Not allowed');
+      if (u.level === 'view' || !coOk(u, 'eon') || (k === 'tags' && !has(u, 'aging', 'e'))) return fail(403, 'permission_denied', 'Not allowed');
       const now = Date.now(), who = opNum(u.op);
       if (j.free) { // only the one who took the lock may give it back, while it is still held
         const own = await env.DB.prepare("SELECT v FROM counters WHERE k=?").bind('lockop:' + k).first(), held = await env.DB.prepare("SELECT v FROM counters WHERE k=?").bind('lock:' + k).first();
@@ -2231,7 +2248,7 @@ export async function onRequest(context) {
       if (r) await env.DB.prepare("INSERT INTO counters (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind('lockop:' + k, who).run();
       return json({ ok: !!r });
     }
-    if (m === 'POST' && a === 'ai') return await ai(u, env, request, context);
+    if (m === 'POST' && a === 'ai') return coOk(u, 'eon') ? await ai(u, env, request, context) : fail(403, 'permission_denied', 'Not in the EON company');
     return fail(404, 'not_found', 'Unknown address');
   }
 }

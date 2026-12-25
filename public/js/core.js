@@ -448,10 +448,18 @@ function rightsFor(o) {
 const canS = (k, a = 'v') => admin || !!(myR && (myR[k] || '').includes(a));
 const canAny = k => ['a', 'e', 'd'].some(a => canS(k, a));
 // main tab → can this user open it
-const tabOK = t => admin || ({ dashboard: canS('dashboard'), scan: canS('scan'), overview: canS('overview'), inward: canS('in'), outward: canS('out'), ops: ['sret', 'pret', 'tr', 'dmg', 'adj', 'count', 'conv'].some(k => canS(k)),
-  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), chat: canS('chat'), tasks: !edpOnly(), store: !edpOnly(), returns: !edpOnly(), admin: false })[t];
+const COMPANY_OF = { edp: 'edp', chat: 'chat', tasks: 'tasks', admin: 'admin' }; // every other screen is in the EON company
+const tabOK = t => admin || (coOK(COMPANY_OF[t] || 'eon') && ({ dashboard: canS('dashboard'), scan: canS('scan'), overview: canS('overview'), inward: canS('in'), outward: canS('out'), ops: ['sret', 'pret', 'tr', 'dmg', 'adj', 'count', 'conv'].some(k => canS(k)),
+  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), chat: canS('chat'), tasks: true, store: true, returns: true, admin: false })[t]);
 // A user whose role has the EDP right and nothing else: sees only the EDP screen (the server sends that user no stock data).
-const edpOnly = () => !admin && !!myR && canS('edp') && Object.keys(myR).every(k => k === 'edp' || k === 'chat' || !myR[k]); /* chat does not count: it gives no stock data */
+/* Companies (UI 1 + Companies): EON, EDP, Chat, Tasks, Admin. Same rule as the server (cosOf in functions/api/[[path]].js): the list saved on the user (cos) when there is one,
+   else derived from the role's rights, so today's users keep today's access. A company is a gate on top of the role's rights. Admin = the admin role. */
+const COS = ['eon', 'edp', 'chat', 'tasks'];
+let myCo = null;
+function coSet(o, R) { if (o && Array.isArray(o.cos)) return new Set(o.cos.filter(c => COS.includes(c))); const edp = !!(R && R.edp), eon = !(edp && Object.keys(R).every(k => k === 'edp' || k === 'chat' || !R[k])); return new Set([...(eon ? ['eon', 'tasks'] : []), ...(edp ? ['edp'] : []), ...((R && R.chat || '').includes('v') ? ['chat'] : [])]); }
+const coOK = c => admin || !!(myCo && myCo.has(c));
+// The EDP company without EON: sees only the EDP screen (the server sends that user no stock data)
+const edpOnly = () => !admin && !!myCo && myCo.has('edp') && !myCo.has('eon');
 const opNow = () => sess && sess.k === 'op' ? D.ops[sess.id] || null : null;
 function computeRole() {
   const t = me ? D.team[me] : null, teamOn = Object.keys(D.team).length > 0;
@@ -468,7 +476,7 @@ function computeRole() {
   role = r; admin = r === 'admin'; canWrite = (r === 'admin' || r === 'staff') && shareWrite;
   const rf = admin ? null : prof && sess && sess.k === 'op' ? rightsFor(prof) : rightsFor({ role: r === 'viewer' ? 'viewer' : 'staff', perms: prof && prof.perms });
   myRole = prof && sess && sess.k === 'op' ? prof.role || 'staff' : r === 'viewer' ? 'viewer' : r;
-  myR = rf ? rf.R : null; seeMoney = admin || !!(rf && rf.X.money);
+  myR = rf ? rf.R : null; myCo = admin ? new Set([...COS, 'admin']) : coSet(prof, myR); seeMoney = admin || !!(rf && rf.X.money);
   isSuper = admin && (myRole === 'super' || !hasSuperNow() || local);
   myFacs = r !== 'admin' && prof && prof.facs && prof.facs.length ? prof.facs : null;
   myPerms = { export: admin || !!(rf && rf.X.export), cancel: false, edit: false };
@@ -591,7 +599,7 @@ function route() {
   /* UI 1: the top row (EON, EDP, Chat, Tasks) and the EON sub-bar (#tabs) each mark their own current item */
   const subK = stk ? (tab === 'ops' ? (typeof opsSeg === 'string' ? opsSeg : '') : tab) : '';
   const subOn = stk ? ({ inward: 'inward', outward: 'outward', sret: 'outward', pret: 'inward' }[subK] || 'overview') : tab;
-  const topOn = TOP_TABS.includes(tab) ? tab : 'eon';
+  const topOn = TOP_TABS.includes(tab) ? tab : tab === 'admin' ? 'admin' : 'eon';
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === subOn));
   document.querySelectorAll('#topRow a').forEach(a => a.classList.toggle('on', a.dataset.t === topOn));
   if (stk) { const k0 = tab === 'ops' ? (typeof opsSeg === 'string' ? opsSeg : '') : tab, k = { sret: 'outward', pret: 'inward' }[k0] || k0; document.querySelectorAll('#stkNav a').forEach(a => a.classList.toggle('on', a.dataset.s === k)); const on = $('stkNav').querySelector('a.on'); if (on && on.scrollIntoView) requestAnimationFrame(() => { /* scroll only when the link is cut off (was: every switch, a forced layout) */ const a = on.getBoundingClientRect(), b = $('stkNav').getBoundingClientRect(); if (a.left < b.left || a.right > b.right) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }); } // after the page is drawn: no extra layout before it
@@ -663,8 +671,10 @@ function refresh() {
   // [data-r="screen:acts"]: shown when the user has any of those rights on that screen
   document.querySelectorAll('[data-r]').forEach(e => { const [k, a = 'v'] = e.dataset.r.split(':'); e.classList.toggle('hide', ![...a].some(x => canS(k, x))); });
   document.body.classList.toggle('edponly', edpOnly());
+  /* a user in no company (not even Chat or Tasks): no screen, the notice says so (here, not in route(): the company is known only after the role is) */
+  { const noCo = !TABS.some(tabOK); if ($('noCo')) $('noCo').hidden = !noCo; if (noCo) document.querySelectorAll('section[id^=v-]').forEach(x => { x.hidden = true; }); }
   /* UI 1: rights for the sub-bar items that are not in tabOK (inward, outward); EON shows when any of its screens is allowed */
-  const subOK = t => t === 'overview' ? STOCK_TABS.some(tabOK) : t === 'inward' ? canS('in') : t === 'outward' ? canS('out') : tabOK(t);
+  const subOK = t => t === 'overview' ? STOCK_TABS.some(tabOK) : t === 'inward' ? coOK('eon') && canS('in') : t === 'outward' ? coOK('eon') && canS('out') : tabOK(t);
   document.querySelectorAll('#tabs a[data-t],#topRow a[data-t]').forEach(a => { const t = a.dataset.t; if (t === 'admin') return; a.classList.toggle('hide', !(t === 'eon' ? ['dashboard', 'overview', 'inward', 'outward', 'orders', 'reports', 'store', 'returns', 'finance'].some(subOK) : subOK(t))); });
   document.querySelectorAll('#bnav a[data-t]').forEach(a => { const t = a.dataset.t; if (t === 'admin') return; a.classList.toggle('hide', !(t === 'overview' ? STOCK_TABS.some(tabOK) : tabOK(t))); });
   document.querySelectorAll('#stkNav a[data-s]').forEach(a => { const s = a.dataset.s; a.classList.toggle('hide', !canS({ inward: 'in', outward: 'out', tr: 'tr' }[s] || s)); });
