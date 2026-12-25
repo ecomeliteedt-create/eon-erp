@@ -350,11 +350,11 @@ let catChV = '';
 $('catCh').addEventListener('click', e => { const b = e.target.closest('[data-cch]'); if (!b) return; catChV = b.dataset.cch; LIM.tCat = 100; galLim = 120; renderTab(); });
 async function galDownload() {
   try { await load('xlsx'); } catch (e) { return toast('Could not load the Excel tool.'); }
-  const sel = selPids().map(id => D.products[id]), ps = sel.length ? sel : galProds();
+  const sel = selPids().map(id => D.products[id]).filter(Boolean), ps = sel.length ? sel : galProds(); /* R301: a product deleted on another device is skipped */
   const rows = [['Code', 'Item', 'Category', 'Brand', 'Colour', 'Image Link'], ...ps.map(p => [p.code || '', p.name || '', p.cat || '', p.brand || '', p.color || '', p.imgUrl || ''])];
   const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = [{ wch: 14 }, { wch: 40 }, { wch: 16 }, { wch: 16 }, { wch: 12 }, { wch: 60 }];
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Photo links');
-  await save('photo-links-' + today() + '.xlsx', XLSX.write(wb, { bookType: 'xlsx', type: 'array' }));
+  await save('photo-links-' + srvToday() + '.xlsx', XLSX.write(wb, { bookType: 'xlsx', type: 'array' })); /* R301: the server (IST) date */
   toast('Paste the photo link (https://…) in the “Image Link” column, then use ⬆ Upload links.');
 }
 $('galFile').onchange = async () => { const f = $('galFile').files[0]; $('galFile').value = ''; if (!f) return;
@@ -558,6 +558,7 @@ $('pForm').onsubmit = async e => {
     const ord = D.products[pid].sizes.filter(s => !sizes.includes(s) && ((V.reserved[pid + '|' + s] || 0) > 0 || (V.poPend[pid + '|' + s] || 0) > 0)); if (ord.length) return err.textContent = `Size ${ord.join(', ')} is on an open sales / purchase order.`; }
   const sale = {}, buy = {}, mrp = {}, open = [], binS = {};
   $('pSizes').querySelectorAll('tr').forEach(tr => { const s = tr.dataset.s, g = f => tr.querySelector(`[data-f=${f}]`); sale[s] = +(g('sale') || {}).value || 0; mrp[s] = +(g('mrp') || {}).value || 0; const rv = ((g('rack') || {}).value || '').trim(); if (rv) binS[s] = rv; else if (pid && (D.products[pid].binS || {})[s] === '') binS[s] = ''; /* a rack cleared with "Set rack" stays cleared (was: back to the default rack) */ if (g('buy')) buy[s] = +g('buy').value || 0; const o = g('open'); if (o && parseInt(o.value) > 0) open.push({ s, q: parseInt(o.value) }); });
+  { const neg = sizes.find(z => sale[z] < 0 || mrp[z] < 0 || (buy[z] || 0) < 0); if (neg) return err.textContent = `Size ${neg}: a price cannot be below 0.`; } /* R274: a negative price is not saved */
   { const bad = sizes.find(z => sale[z] > 1e7 || mrp[z] > 1e7 || (buy[z] || 0) > 1e7); if (bad) return err.textContent = `Size ${bad}: price is too large. Check the number.`; /* P146 */
     const om = sizes.find(z => mrp[z] > 0 && sale[z] > mrp[z]); if (om) return err.textContent = `Size ${om}: sale price is above MRP.`; /* P38 */
     const ob = open.find(o => o.q > 1e6); if (ob) return err.textContent = `Size ${ob.s}: opening stock is too large (max 1000000).`; /* P147 */
@@ -1199,6 +1200,7 @@ $('mgOld').oninput = mgDraw; $('mgNew').oninput = mgDraw;
 $('catDup').addEventListener('click', () => { $('mgOld').value = ''; $('mgNew').value = ''; $('mgInfo').innerHTML = ''; $('mgGo').disabled = true;
   $('dlStyle').innerHTML = V.prods.map(p => `<option value="${esc(p.code)}">${esc([p.name, p.color].filter(Boolean).join(' · '))}</option>`).join(''); });
 $('mgGo').onclick = async () => {
+  if (!(admin || (canWrite && canS('catalog', 'd')))) return toast('Only an admin, or a user who may delete products, can merge styles.'); /* R267: merging removes a product */
   const A = mgFind($('mgOld').value), B = mgFind($('mgNew').value); if (!A || !B || A.id === B.id || dupBusy) return;
   if (!(await confirm2(`Merge ${A.code} into ${B.code}?`, `${A.code} · ${A.name || ''}\n→ ${B.code} · ${B.name || ''}\n\nAll stock, challans, orders, piece IDs and aging of ${A.code} move to ${B.code}. ${A.code} is removed. Old ${A.code} labels keep scanning as ${B.code}. This cannot be undone.`, 'Merge'))) return;
   dupBusy = true; $('mgGo').disabled = true; $('dupErr').textContent = '';

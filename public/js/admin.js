@@ -260,7 +260,8 @@ $('oForm').onsubmit = async e => {
   const sb = $('oForm').querySelector('button:not([type=button])'); opBusy = true; if (sb) sb.disabled = true;
   /* b4.15: a removed user added again starts clean: no old facility limits or extra rights */
   try { await opsPinSave(tgt || '', old ? { ...strip(old), pin: h, phone: $('oPhone').value.trim(), ...(toRole ? { role: toRole, facs: [] } : {}), ...(old.removed ? { active: true, removed: null, role: $('oRole').value || old.role, facs: [], perms: {} } : {}) } : { name, phone: $('oPhone').value.trim(), role: $('oRole').value, facs: [], perms: {}, active: true, pin: h, added: Date.now(), addedBy: me });
-    logIt(toRole ? `Changed user ${old.name}'s role to ${roleName(toRole)} and set a new PIN` : old ? 'Reset PIN for operator ' + old.name : 'Added operator ' + name); $('oDlg').close(); toast(toRole ? 'Role updated. Tell them the new PIN.' : old ? 'PIN changed' : 'User added. They can now sign in with their name and PIN.'); } catch (x) { err.textContent = x && /Super Admin/.test(x.message || '') ? x.message : failMsg(x); } finally { opBusy = false; if (sb) sb.disabled = false; }
+    const readd = !!(old && old.removed); /* R283: a removed user added again is a new user, not a PIN change */
+    logIt(toRole ? `Changed user ${old.name}'s role to ${roleName(toRole)} and set a new PIN` : old && !readd ? 'Reset PIN for operator ' + old.name : 'Added operator ' + name); $('oDlg').close(); toast(toRole ? 'Role updated. Tell them the new PIN.' : old && !readd ? 'PIN changed' : 'User added. They can now sign in with their name and PIN.'); } catch (x) { err.textContent = x && /Super Admin/.test(x.message || '') ? x.message : failMsg(x); } finally { opBusy = false; if (sb) sb.disabled = false; }
 };
 
 /* ---------- roles and rights ---------- */
@@ -429,9 +430,9 @@ VIEWS.finance = () => {
   ], pays, { empty: 'No payments recorded yet.' });
 };
 EXPORTS.finance = () => { const x = vendorBal(); return seeMoney ? { title: 'Vendor Outstanding', ...x } : { title: 'Vendor Outstanding', ...x, rows: x.rows.map(r => [r[0], '', '', r[3], '', r[5]]), sum: [3] }; }; /* c1.2 */
-$('payNew').onclick = () => openPay('');
+$('payNew').onclick = () => { if (!canWrite || !canS('finance', 'a')) return toast('You do not have permission to record a payment.'); openPay(''); }; /* R268: the button is not enough: the right is checked here */
 document.addEventListener('click', async e => { const p = e.target.closest('[data-pay]'); if (p && canS('finance', 'a')) openPay(p.dataset.pay);
-  const d = e.target.closest('[data-paydel]'); if (d) { if (!(await confirm2('Delete this payment?', 'The vendor balance will go up again.', 'Delete'))) return; try { await del('pay', d.dataset.paydel); logIt('Deleted a vendor payment'); } catch (x) { toast(failMsg(x)); } } });
+  const d = e.target.closest('[data-paydel]'); if (d) { if (!canWrite || !canS('finance', 'd')) return toast('You do not have permission to delete a payment.'); if (!(await confirm2('Delete this payment?', 'The vendor balance will go up again.', 'Delete'))) return; try { await del('pay', d.dataset.paydel); logIt('Deleted a vendor payment'); } catch (x) { toast(failMsg(x)); } } });
 function openPay(v) { $('yDate').value = srvToday(); $('yDate').max = srvToday(); fillPick('yParty', 'ven', v || ''); [...$('yParty').options].forEach(o => { if (isOpening(o.value)) o.remove(); }); /* B30 */ $('yAmt').value = ''; $('yMode').value = 'Bank / UPI'; $('yRef').value = ''; $('yNote').value = ''; $('yErr').textContent = ''; $('payDlg').showModal(); (v ? $('yAmt') : $('yParty')).focus(); }
 $('yCancel').onclick = () => $('payDlg').close();
 let payBusy = false;

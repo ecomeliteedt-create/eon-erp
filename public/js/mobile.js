@@ -18,6 +18,7 @@ function camHit(txt) {
   if (ok && !CAM.cont) setTimeout(closeCam, 350);
 }
 async function openCam(title, cb, cont = true) {
+  if (CAM.inst) { const old = CAM.inst; CAM.inst = null; try { await old.stop(); } catch (e) {} try { old.clear(); } catch (e) {} } /* R284: a scanner still running is stopped first, so its camera is let go */
   const g = ++CAM.gen; CAM.cb = cb; CAM.cont = cont; CAM.seen = {}; $('camT').textContent = title; $('camLog').innerHTML = ''; $('camView').hidden = false; $('camView').innerHTML = '';
   if (!$('camDlg').open) $('camDlg').showModal(); camMsg('Starting camera…');
   try { await load('scan'); } catch (e) { $('camView').hidden = true; return camMsg('The scanner could not load. Check the internet connection.', 'neg'); }

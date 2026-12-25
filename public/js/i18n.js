@@ -2028,8 +2028,11 @@
   // dates like "11 Dec 2026", "Mon 7 Dec – Sun 13 Dec", "December 2026", "0–30 d": only when every word is a month / day name
   function dateTr(t, L) {
     const w = t.match(/[A-Za-z]+/g); if (!w || t.length > 60) return null;
-    const D = MON[L]; if (!w.every(x => D[x.toLowerCase()] || /^[ap]m$/i.test(x))) return null; /* am / pm after a time: kept as it is (was: the whole date stayed English) */
-    return t.replace(/[A-Za-z]+/g, x => D[x.toLowerCase()] || x);
+    const D = MON[L], hits = [...t.matchAll(/[A-Za-z]+/g)];
+    // R286: "d" means days only right after a number ("10d", "0–30 d"); a lone "d" or "D-1" is a rack, size or code and is left as it is
+    const ok = hits.every(m => { const k = m[0].toLowerCase(); if (k === 'd') return /\d\s*$/.test(t.slice(0, m.index)); return !!D[k] || /^[ap]m$/i.test(m[0]); }); /* am / pm after a time: kept as it is (was: the whole date stayed English) */
+    if (!hits.length || !ok) return null;
+    return t.replace(/[A-Za-z]+/g, (x, off) => { const k = x.toLowerCase(); if (k === 'd') return /\d\s*$/.test(t.slice(0, off)) ? D.d : x; return D[k] || x; });
   }
 
   /* ---------- walking the page ---------- */

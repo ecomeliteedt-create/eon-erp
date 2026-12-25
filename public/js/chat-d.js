@@ -10,7 +10,7 @@ const TCD_PAGES = 50; // jump to a found message: at most this many older pages 
 const tcdEl = (tag, attrs, html) => { const e = document.createElement(tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); if (html != null) e.innerHTML = html; return e; };
 // a window of this file: made here (not in index.html), with the same ✕ as every other window
 function tcdDlg(id, html) {
-  const d = tcdEl('dialog', { id, class: 'sm' }, `<div class="dxw"><button type="button" class="dx" tabindex="-1" aria-label="Close" title="Close (Esc)">✕</button></div><div class="dlg">${html}</div>`);
+  const d = tcdEl('dialog', { id, class: 'sm' }, `<div class="dxw"><button type="button" class="dx" aria-label="Close" title="Close (Esc)">✕</button></div><div class="dlg">${html}</div>`);
   d.querySelector('.dx').onclick = e => { e.preventDefault(); e.stopPropagation(); closeDlg(d); };
   $('v-chat').appendChild(d); return d;
 }

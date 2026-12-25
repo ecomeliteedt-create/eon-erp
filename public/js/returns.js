@@ -98,7 +98,7 @@ function rtRepPane(all) {
   $('rtBody').innerHTML = `<div class="card pad"><h3>Returns by channel</h3>
     <div class="rtfil"><label>From<input id="rtRf" type="date" value="${esc(RT.rf)}" max="${esc(td)}"></label><label>To<input id="rtRt" type="date" value="${esc(RT.rt)}" max="${esc(td)}"></label></div>
     <div class="scroll" tabindex="0"><table id="tRtRep"><thead><tr><th>Channel</th><th class="n">Returns</th><th class="n">Customer</th><th class="n">RTO</th><th class="n">Good</th><th class="n">Damaged</th><th class="n">Wrong item</th><th class="n">Back in stock</th><th class="n">Claims open</th><th class="n">Claims paid ₹</th></tr></thead>
-    <tbody>${RT_CH.filter(c => by[c]).map(c => tr(c, by[c])).join('') || '<tr><td colspan="10" class="note">No returns in these dates.</td></tr>'}</tbody>${rows.length ? `<tfoot>${tr('Total', T, 1)}</tfoot>` : ''}</table></div></div>
+    <tbody>${[...RT_CH, ...Object.keys(by).filter(c => !RT_CH.includes(c))].filter(c => by[c]).map(c => tr(c, by[c])).join('') || '<tr><td colspan="10" class="note">No returns in these dates.</td></tr>'}</tbody>${rows.length ? `<tfoot>${tr('Total', T, 1)}</tfoot>` : ''}</table></div></div>
     <div class="card pad"><h3>Panel check · today</h3><p class="note">Type how many returns each channel's panel shows for today. The difference is the parcels that have not reached you. These counts stay on this device for today.</p>
       <div class="scroll" tabindex="0"><table id="tRtPanel"><thead><tr><th>Channel</th><th class="n">Panel shows</th><th class="n">Scanned</th><th class="n">Difference</th></tr></thead>
       <tbody>${RT_CH.filter(c => c !== 'Other').map(c => { const p = panel[c], d = p === '' || p == null ? null : (+p || 0) - tday[c];
@@ -184,13 +184,16 @@ function rtEdit(id) {
 }
 $('rtForm').onsubmit = async e => {
   e.preventDefault(); const id = $('rtDlg').dataset.id, r = D.returns[id]; if (!r || rtBusy) return;
+  if (!canWrite) return $('rtErr').textContent = 'You have view-only access.'; /* R271 */
   const v = i => $(i).value.trim(), cond = v('rtEcond'), had = rtTxn(r); let claim = v('rtEclaim');
   if (cond !== 'good' && !claim && r.cond === 'good') claim = 'raise';
   if (cond === 'good' && r.cond !== 'good' && claim === 'raise' && r.claim === 'raise' && !v('rtEticket')) claim = ''; // back to Good: the claim that was listed by itself goes away
   const doc = { ...strip(r), ch: v('rtEch'), date: v('rtEdate'), type: v('rtEtype'), cond, order: v('rtEorder'), sku: v('rtEsku'), claim, ticket: v('rtEticket'), note: v('rtEnote') };
-  if ($('rtEamt')) { const a = $('rtEamt').value; if (a === '') delete doc.amt; else doc.amt = Math.round(+a * 100) / 100; }
+  if ($('rtEamt')) { const a = $('rtEamt').value; if (a === '') delete doc.amt; else if (!(+a >= 0) || +a > 1e7) return $('rtErr').textContent = 'The amount must be a number from 0 to 10000000.'; else doc.amt = Math.round(+a * 100) / 100; } /* R271: no negative or unbounded claim amount */
   if (!doc.date || doc.date > srvToday()) return $('rtErr').textContent = 'Choose a return date, not after today.';
-  if (claim === 'paid' && $('rtEamt') && !(doc.amt > 0)) return $('rtErr').textContent = 'Write the amount that was paid.';
+  if (locked(doc.date) || (had && locked(r.date))) return $('rtErr').textContent = `Entries up to ${fD(SET().lockDate)} are locked by the admin.`; /* R271: the same lock date as the challans */
+  if (!admin && +SET().backDays > 0 && doc.date < addDays(srvToday(), -(+SET().backDays))) return $('rtErr').textContent = `You can enter dates up to ${SET().backDays} day(s) back only. Ask an admin.`;
+  if (claim === 'paid' && r.claim !== 'paid' && (!seeMoney || !(doc.amt > 0))) return $('rtErr').textContent = 'Write the amount that was paid. Only a user who can see money can mark a claim as paid.'; /* R271: no paid claim with 0 */
   let item = null; const want = !had && $('rtEstk') && $('rtEstk').checked && cond !== 'wrong' && doc.sku, fac = $('rtEfac') ? $('rtEfac').value : '';
   if (!had && doc.sku) { const it = rtItem(r.pc && doc.sku === (r.sku || '') ? pcCode(r.pc) : doc.sku); /* the scanned piece ID is kept on the record: use it, not only the SKU text */ if (it && !it.err) { item = it; doc.sku = it.code; if (it.n) doc.pc = it.n; else delete doc.pc; if (it.order && !doc.order) doc.order = String(it.order).slice(0, 80); } else if (want) return $('rtErr').textContent = it.err + ' Untick “Add this piece back to stock” to save it as text only.'; }
   if (want && !fac) return $('rtErr').textContent = 'Choose the facility the piece goes back to.';
