@@ -115,11 +115,11 @@ const cnt = (page, sel) => page.locator(sel).count();
 
 /* 1. entry points */
 { const { page, errors, close } = await open(1366, 820, { hash: '#dashboard' });
-  await page.locator('#tabs a[data-t=tasks]').click();
+  await page.locator('#topRow a[data-t=tasks]').click();
   await page.waitForTimeout(300);
   ok(await page.evaluate(() => location.hash === '#tasks'), 'top tab Tasks sets #tasks');
   ok(await page.locator('#v-tasks').isVisible(), 'top tab opens the Tasks view');
-  const tabs = await page.locator('#tabs a').allInnerTexts();
+  const tabs = await page.locator('#topRow a').allInnerTexts();
   eq(tabs.indexOf('Tasks'), tabs.indexOf('Chat') + 1, 'Tasks tab sits right after Chat');
   ok(errors.length === 0, 'desktop: no JS errors ' + errors.join(' | '));
   await close(); }
@@ -160,7 +160,7 @@ for (const w of [390, 360, 820, 1366]) {
 /* 3. filter counts (desktop) */
 { const { page, S, errors, close } = await open(1366);
   const chips = await page.locator('#tkChips .chip').allInnerTexts();
-  eq(chips.map(s => s.replace(/\s+/g, '')), ['All8', 'Mine4', 'Givenbyme6', 'Overdue2', 'Waiting1', 'Done2'], 'filter chip counts (mine: 4, given by me: 6)');
+  eq(chips.map(s => s.replace(/\s+/g, '')), ['All8', 'Mine3', 'Givenbyme4', 'Overdue2', 'Waiting1', 'Done2'], 'filter chip counts: All counts every task; Mine and Given by me leave out done (R110)');
   await page.locator('#tkChips .chip[data-ch=done]').click(); await page.waitForTimeout(300);
   eq(await page.locator('#tkBody .tk-card').count(), 2, 'Done chip lists the two done tasks (board, Done column)');
   await page.locator('#tkChips .chip[data-ch=waiting]').click(); await page.waitForTimeout(300);
@@ -281,13 +281,13 @@ for (const w of [390, 360, 820, 1366]) {
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
   await page.evaluate(() => { const s = document.getElementById('lang'); s.value = 'hi'; s.dispatchEvent(new Event('change')); });
   await page.waitForTimeout(400);
-  const tabTxt = await page.locator('#tabs a[data-t=tasks]').innerText();
+  const tabTxt = await page.locator('#topRow a[data-t=tasks]').innerText();
   ok(tabTxt.trim() !== 'Tasks' && /[^\x00-\x7F]/.test(tabTxt), 'Hindi: Tasks tab label is translated: ' + tabTxt.trim());
   const newTxt = await page.locator('#tkNew').innerText();
   ok(/[^\x00-\x7F]/.test(newTxt), 'Hindi: New task button is translated');
   await page.evaluate(() => { const s = document.getElementById('lang'); s.value = 'en'; s.dispatchEvent(new Event('change')); });
   await page.waitForTimeout(200);
-  eq((await page.locator('#tabs a[data-t=tasks]').innerText()).trim(), 'Tasks', 'English label comes back');
+  eq((await page.locator('#topRow a[data-t=tasks]').innerText()).trim(), 'Tasks', 'English label comes back');
   ok(errors.length === 0, 'theme/language: no JS errors ' + errors.join(' | '));
   await close(); }
 

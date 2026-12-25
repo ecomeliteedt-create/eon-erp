@@ -766,6 +766,9 @@ async function write(u, env, request) {
     if (!COL_RE.test(o.col) || !ID_RE.test(o.id)) return fail(400, 'invalid_argument', 'Bad name: ' + o.col + '/' + o.id);
     if (!canWrite(u, o.col, o.id)) return fail(403, 'permission_denied', 'Not allowed: ' + o.col);
     if (EDP_ATT.test(o.id) && o.col !== 'att') return fail(400, 'invalid_argument', 'Bad name: ' + o.col + '/' + o.id); // these names are kept for EDP report photos
+    // A bill photo (and an EDP photo) is stored only as a JPEG, PNG or WebP picture in base64. The app shows nothing else (core.js safeImg),
+    // so a value of any other kind (text, HTML, SVG) would only sit in the database. Restore (bulk) keeps old rows as they are.
+    if (!o.del && o.col === 'att' && !bulk && !(o.data && typeof o.data.img === 'string' && EDP_IMG.test(o.data.img))) return fail(400, 'invalid_argument', 'A bill photo must be a JPEG, PNG or WebP picture');
     if (!o.del && (!o.data || typeof o.data !== 'object' || Array.isArray(o.data))) return fail(400, 'invalid_argument', 'Data must be an object');
     if (!o.del && (o.col === 'txns' || o.col === 'po' || o.col === 'so') && o.data.lines != null && (!Array.isArray(o.data.lines) || o.data.lines.some(l => !l || typeof l !== 'object'))) return fail(400, 'invalid_argument', 'Add 1 to 3000 lines'); // text or empty lines gave a server error further down
     // every piece in a challan line has its own ID: the IDs listed must match the quantity (no line with fewer IDs than pieces)
