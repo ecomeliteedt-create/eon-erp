@@ -682,6 +682,7 @@ function edpBad(d, id) {
       if (!r || typeof r !== 'object' || Array.isArray(r)) return 'Bad delivery challan row';
       if (!txt(r.ch, 40) || !txt(r.job, 40) || !txt(r.party, 80)) return 'Text in a delivery challan row is too long';
       if (!['fab', 'fus', 'prn', 'fresh', 'total'].every(k => nn(r[k]))) return 'Metres must be numbers, 0 or more';
+      if (Math.abs(Number(r.total) - (Number(r.fab) + Number(r.fus) + Number(r.prn) + Number(r.fresh))) > 0.005) return 'Row total must equal the four metres added together';
     }
     if (!list(d.purchase, EDP_ROWS)) return 'Too many purchase rows (' + EDP_ROWS + ' at most)';
     for (const r of d.purchase || []) {
@@ -691,6 +692,12 @@ function edpBad(d, id) {
     }
     const t = d.times;
     if (t != null && (typeof t !== 'object' || Array.isArray(t) || Object.keys(t).some(k => !['start', 'heat', 'end'].includes(k) || !(t[k] === '' || t[k] == null || (typeof t[k] === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t[k])))))) return 'Enter times as hours and minutes';
+    if (t) { // start <= heat <= end, where each is given
+      const mins = v => (v ? +v.slice(0, 2) * 60 + +v.slice(3, 5) : null), s = mins(t.start), h = mins(t.heat), e = mins(t.end);
+      if (s !== null && h !== null && h < s) return 'Heat time is before the start time';
+      if (s !== null && e !== null && e < s) return 'End time is before the start time';
+      if (h !== null && e !== null && e < h) return 'End time is before the heat time';
+    }
   }
   return null;
 }
@@ -781,7 +788,7 @@ async function write(u, env, request) {
       const t = O('txns|' + o.id), wp = O('txnprice|' + o.id);
       if (t && t.date && t.date <= lockDate && (o.del || JSON.stringify([(wp || {}).rates || {}, +(wp || {}).extra || 0]) !== JSON.stringify([o.data.rates || {}, +o.data.extra || 0]))) return fail(403, 'permission_denied', 'Entries up to ' + lockDate + ' are locked by the admin');
       continue; }
-    if (['pay', 'po', 'so', 'storemv', 'returns', 'inv'].includes(o.col)) { const w = O(o.col + '|' + o.id), nd = o.del ? null : o.data; // other accounting records: locked by their date too
+    if (['pay', 'po', 'so', 'storemv', 'returns', 'inv', 'edp'].includes(o.col)) { const w = O(o.col + '|' + o.id), nd = o.del ? null : o.data; // other accounting records: locked by their date too
       if (!o.same && [w && w.date, nd && nd.date].some(x => x && String(x) <= lockDate)) return fail(403, 'permission_denied', 'Entries up to ' + lockDate + ' are locked by the admin'); continue; }
     if (o.col !== 'txns') continue; const was = O('txns|' + o.id), d = o.del ? null : o.data;
     const head = x => JSON.stringify([String(x.no || ''), String(x.party || ''), String(x.ref || ''), String(x.note || ''), (x.lines || []).map(l => +l.rate || 0)]); // number, party, bill no., note and sale rates are locked too
@@ -1934,9 +1941,10 @@ async function taskVals(env, b, was) {
     const list = b.assignees == null ? [] : b.assignees;
     if (!Array.isArray(list) || list.length > TASK_MAX.assignees || list.some(x => typeof x !== 'string' || !ID_RE.test(x))) return { err: 'Choose up to 20 people from the list' };
     const uids = [...new Set(list)];
-    const { results } = uids.length ? await env.DB.prepare(`SELECT d.id, json_extract(d.data, '$.name') AS name FROM docs d WHERE d.col = 'ops' AND d.deleted = 0 AND COALESCE(json_extract(d.data, '$.active'), 1) != 0 AND d.id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(uids)).all() : { results: [] };
+    const { results } = uids.length ? await env.DB.prepare(`SELECT d.id, d.data AS data, json_extract(d.data, '$.name') AS name FROM docs d WHERE d.col = 'ops' AND d.deleted = 0 AND COALESCE(json_extract(d.data, '$.active'), 1) != 0 AND d.id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(uids)).all() : { results: [] };
     const names = new Map(results.map(r => [r.id, r.name]));
     if (names.size !== uids.length) return { err: 'Choose people who are on the list' };
+    for (const r of results) if (await edpOnlyOp(env, JSON.parse(r.data))) return { err: `${r.name || 'That person'} cannot use Tasks (EDP-only role) — choose someone else` };
     o.assignees = uids.map(uid => ({ uid, name: String(names.get(uid) || uid) }));
   }
   if (!was) {
@@ -2069,6 +2077,12 @@ async function taskProjectNew(u, env, b) {
   await env.DB.prepare('INSERT OR IGNORE INTO task_projects (id, name, created_by, created_at) VALUES (?1, ?2, ?3, ?4)').bind(taskNew(), name, u.op, Date.now()).run();
   return json({ project: await find() });
 }
+// The EDP-only role (EDP reports and chat, no Tasks) for a saved operator record; admins are never EDP-only.
+async function edpOnlyOp(env, o) {
+  if (levelOf(o) === 'admin') return false;
+  const r = rightsOf(o, await roleRow(env, o.role || 'staff'));
+  return !!(r.R && r.R.edp) && Object.keys(r.R).every(k => k === 'edp' || k === 'chat' || !r.R[k]);
+}
 async function taskProjects(env) {
   const { results } = await env.DB.prepare('SELECT id, name, created_by, created_at FROM task_projects ORDER BY name COLLATE NOCASE LIMIT ?1').bind(TASK_MAX.projects).all();
   return json({ projects: results });
@@ -2090,8 +2104,9 @@ async function taskList(u, env, url) {
   const args = [], P = v => { args.push(v); return '?' + args.length; };
   const uid = P(u.op), sees = `(${P(u.level === 'admin' ? 1 : 0)} = 1 OR t.by_uid = ${uid} OR EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.uid = ${uid}))`;
   const conds = [];
-  if (view === 'mine') conds.push(`EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.uid = ${uid})`, "t.status != 'done'");
-  else if (view === 'given') conds.push(`t.by_uid = ${uid}`, "t.status != 'done'");
+  const openOnly = status === 'done' ? [] : ["t.status != 'done'"]; // an explicit status=done filter wins over the open-only default
+  if (view === 'mine') conds.push(`EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.uid = ${uid})`, ...openOnly);
+  else if (view === 'given') conds.push(`t.by_uid = ${uid}`, ...openOnly);
   else {
     conds.push(sees);
     if (view === 'overdue') { // a task due today at a time (IST HH:MM) that has passed is overdue too
@@ -2228,16 +2243,22 @@ export async function onRequest(context) {
     if (m === 'POST' && a === 'lock') { // a short lock every device sees, e.g. while "Give IDs" runs
       let j = {}; try { j = (await request.json()) || {}; } catch (e) {}
       const k = String(j.k || ''); if (!/^[a-z]{1,20}$/.test(k)) return fail(400, 'invalid_argument', 'Bad lock name');
-      if (u.level === 'view' || (k === 'tags' && !has(u, 'aging', 'e'))) return fail(403, 'permission_denied', 'Not allowed');
+      // only the lock names the app uses, each behind its own module right; the EDP-only role never takes an ERP lock
+      const LOCK_RIGHT = { tags: ['aging', 'e'] };
+      if (!LOCK_RIGHT[k] || u.level === 'view' || edpOnly(u) || !has(u, ...LOCK_RIGHT[k])) return fail(403, 'permission_denied', 'Not allowed');
       const now = Date.now(), who = opNum(u.op);
       if (j.free) { // only the one who took the lock may give it back, while it is still held
         const own = await env.DB.prepare("SELECT v FROM counters WHERE k=?").bind('lockop:' + k).first(), held = await env.DB.prepare("SELECT v FROM counters WHERE k=?").bind('lock:' + k).first();
         if (own && own.v !== who && held && held.v > now) return fail(403, 'permission_denied', 'Another person holds this lock');
         await env.DB.prepare("UPDATE counters SET v=0 WHERE k=?").bind('lock:' + k).run(); return json({ ok: true }); }
       const ms = Math.min(600000, Math.max(5000, +j.ms || 120000));
-      const r = await env.DB.prepare("INSERT INTO counters (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE counters.v < ? RETURNING v").bind('lock:' + k, now + ms, now).first();
-      if (r) await env.DB.prepare("INSERT INTO counters (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind('lockop:' + k, who).run();
-      return json({ ok: !!r });
+      // one batch: take the lock if it is free, and record the owner only if this call holds it (its expiry is the token)
+      const expiry = now + ms;
+      const [, owner] = await env.DB.batch([
+        env.DB.prepare("INSERT INTO counters (k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE counters.v < ?3").bind('lock:' + k, expiry, now),
+        env.DB.prepare("INSERT INTO counters (k, v) SELECT 'lockop:' || ?1, ?2 WHERE (SELECT v FROM counters WHERE k = 'lock:' || ?1) = ?3 ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(k, who, expiry)]);
+      const held = (await env.DB.prepare("SELECT v FROM counters WHERE k = ?").bind('lock:' + k).first());
+      return json({ ok: !!held && held.v === expiry });
     }
     if (m === 'POST' && a === 'ai') return await ai(u, env, request, context);
     return fail(404, 'not_found', 'Unknown address');
