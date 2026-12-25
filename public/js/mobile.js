@@ -70,7 +70,7 @@ addEventListener('hashchange', () => document.querySelectorAll('#bnav a').forEac
    On phones the top tab bar is hidden, so this is the way to the screens that are not in the bottom bar. */
 const MN_IC = { dashboard: '⌂', overview: '▦', orders: '◫', reports: '📊', store: '🧵', returns: '↩', finance: '₹', admin: '🛠' };
 function openMenu() {
-  const H = [...document.querySelectorAll('#tabs a[data-t]')].filter(a => !a.classList.contains('hide')).map(a => `<button type="button" data-mt="${a.dataset.t}" class="${a.classList.contains('on') ? 'on' : ''}"><i>${MN_IC[a.dataset.t] || '•'}</i>${esc(a.querySelector('span').textContent)}</button>`);
+  const H = [...document.querySelectorAll('#tabs a[data-t],#topRow a[data-t]')].filter(a => !a.classList.contains('hide') && a.dataset.t !== 'eon') /* UI 1: EON is the sub-bar, not a menu item */.map(a => `<button type="button" data-mt="${a.dataset.t}" class="${a.classList.contains('on') ? 'on' : ''}"><i>${MN_IC[a.dataset.t] || '•'}</i>${esc(a.querySelector('span').textContent)}</button>`);
   if (!document.body.classList.contains('edponly')) H.push('<button type="button" data-ma="sjit"><i>📦</i>SJIT</button>'); /* the SJIT link of the top bar: it is not a tab, so it was missing on phones */
   if (!document.body.classList.contains('edponly')) H.push('<button type="button" data-ma="search"><i>⌕</i>Search</button>');
   H.push('<button type="button" data-ma="set"><i>⚙</i>Settings</button>', '<button type="button" data-ma="out"><i>⏻</i>Sign out</button>');

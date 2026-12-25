@@ -574,6 +574,7 @@ function inRange(p, d) { const v = $(p + 'Date').value; if (v === 'all') return 
 
 /* ---------- routing and refresh ---------- */
 const TABS = ['dashboard', 'overview', 'inward', 'outward', 'ops', 'orders', 'tasks', 'catalog', 'reports', 'ledger', 'finance', 'admin', 'scan', 'aging', 'edp', 'store', 'returns', 'chat']; /* edp before store: a user with only the EDP right opens on it */
+const TOP_TABS = ['edp', 'chat', 'tasks']; /* UI 1: these have their own top-row button; every other screen is under EON */
 const STOCK_TABS = ['scan', 'overview', 'inward', 'outward', 'ops', 'ledger', 'aging', 'catalog'];
 const ADMIN_TABS = ['finance', 'admin'], NO_KPI = ['dashboard', 'reports', 'finance', 'admin', 'scan', 'inward', 'aging', 'store', 'returns', 'orders', 'ledger', 'edp', 'chat', 'tasks']; /* B7: stock cards are not about orders */
 const VIEWS = {};
@@ -587,7 +588,12 @@ function route() {
   if (!tabOK(tab)) { const first = TABS.find(tabOK); if (first && first !== tab) { location.hash = first; return; } }
   const sub = location.hash.slice(1).split('/')[1]; if (tab === 'ops' && sub && typeof setOpsSeg === 'function') setOpsSeg(sub);
   const stk = STOCK_TABS.includes(tab); if ($('stkNav').hidden !== !stk) $('stkNav').hidden = !stk;
-  document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === (stk ? 'overview' : tab)));
+  /* UI 1: the top row (EON, EDP, Chat, Tasks) and the EON sub-bar (#tabs) each mark their own current item */
+  const subK = stk ? (tab === 'ops' ? (typeof opsSeg === 'string' ? opsSeg : '') : tab) : '';
+  const subOn = stk ? ({ inward: 'inward', outward: 'outward', sret: 'outward', pret: 'inward' }[subK] || 'overview') : tab;
+  const topOn = TOP_TABS.includes(tab) ? tab : 'eon';
+  document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === subOn));
+  document.querySelectorAll('#topRow a').forEach(a => a.classList.toggle('on', a.dataset.t === topOn));
   if (stk) { const k0 = tab === 'ops' ? (typeof opsSeg === 'string' ? opsSeg : '') : tab, k = { sret: 'outward', pret: 'inward' }[k0] || k0; document.querySelectorAll('#stkNav a').forEach(a => a.classList.toggle('on', a.dataset.s === k)); const on = $('stkNav').querySelector('a.on'); if (on && on.scrollIntoView) requestAnimationFrame(() => { /* scroll only when the link is cut off (was: every switch, a forced layout) */ const a = on.getBoundingClientRect(), b = $('stkNav').getBoundingClientRect(); if (a.left < b.left || a.right > b.right) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }); } // after the page is drawn: no extra layout before it
   const hide = (el, h) => { if (el.hidden !== h) el.hidden = h; }; // only touch what changes (less work for the browser)
   document.querySelectorAll('section[id^=v-]').forEach(s => hide(s, s.id !== 'v-' + tab));
@@ -609,7 +615,7 @@ function setTitle() {
   else if (tab === 'ledger') t = 'Stock ledger';
   else if (tab === 'reports' && sub && typeof REPORTS === 'object') { const r = REPORTS.find(x => x.id === sub); t = r ? r.n + ' · Reports' : 'Reports'; }
   else if (tab === 'admin' && sub) t = ({ ops: 'Users & PIN', roles: 'Roles & rights', chk: 'Check access', set: 'Settings', act: 'Activity log', data: 'Backup & data' }[sub] || 'Admin') + ' · Admin';
-  else { const a = document.querySelector(`#tabs a[data-t="${STOCK_TABS.includes(tab) ? 'overview' : tab}"]`), sa = document.querySelector('#stkNav a.on'), el = sa && STOCK_TABS.includes(tab) ? sa : a; t = el ? clean((el.querySelector('[data-i18n]') || el).textContent) : tab; }
+  else { const dk = STOCK_TABS.includes(tab) ? 'overview' : tab, a = document.querySelector(`#tabs a[data-t="${dk}"],#topRow a[data-t="${dk}"]`),sa = document.querySelector('#stkNav a.on'), el = sa && STOCK_TABS.includes(tab) ? sa : a; t = el ? clean((el.querySelector('[data-i18n]') || el).textContent) : tab; }
   document.title = t + ' · Elite Edition ERP';
 }
 /* N23/N103: going to another page closes dialogs that were already open (not ones a link has just opened) */
@@ -657,7 +663,10 @@ function refresh() {
   // [data-r="screen:acts"]: shown when the user has any of those rights on that screen
   document.querySelectorAll('[data-r]').forEach(e => { const [k, a = 'v'] = e.dataset.r.split(':'); e.classList.toggle('hide', ![...a].some(x => canS(k, x))); });
   document.body.classList.toggle('edponly', edpOnly());
-  document.querySelectorAll('#tabs a[data-t],#bnav a[data-t]').forEach(a => { const t = a.dataset.t; if (t === 'admin') return; a.classList.toggle('hide', !(t === 'overview' ? STOCK_TABS.some(tabOK) : tabOK(t))); });
+  /* UI 1: rights for the sub-bar items that are not in tabOK (inward, outward); EON shows when any of its screens is allowed */
+  const subOK = t => t === 'overview' ? STOCK_TABS.some(tabOK) : t === 'inward' ? canS('in') : t === 'outward' ? canS('out') : tabOK(t);
+  document.querySelectorAll('#tabs a[data-t],#topRow a[data-t]').forEach(a => { const t = a.dataset.t; if (t === 'admin') return; a.classList.toggle('hide', !(t === 'eon' ? ['dashboard', 'overview', 'inward', 'outward', 'orders', 'reports', 'store', 'returns', 'finance'].some(subOK) : subOK(t))); });
+  document.querySelectorAll('#bnav a[data-t]').forEach(a => { const t = a.dataset.t; if (t === 'admin') return; a.classList.toggle('hide', !(t === 'overview' ? STOCK_TABS.some(tabOK) : tabOK(t))); });
   document.querySelectorAll('#stkNav a[data-s]').forEach(a => { const s = a.dataset.s; a.classList.toggle('hide', !canS({ inward: 'in', outward: 'out', tr: 'tr' }[s] || s)); });
   document.querySelectorAll('.wr').forEach(e => e.disabled = !canWrite);
   document.querySelectorAll('[data-x],.dlw').forEach(e => e.classList.toggle('hide', !can('export')));
