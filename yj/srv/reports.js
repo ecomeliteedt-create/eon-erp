@@ -48,7 +48,7 @@ async function finishRolls(x) {
 async function greyTps(x) {
   const bal = await balOf(x.db, 'tp', 'grey', x.asOn);
   if (!bal.size) return [];
-  const tps = await all(x.db, `SELECT t.id, t.tp_no, t.rack_id, l.id AS lot_id, l.lot_no, l.date, l.weaver_id, l.quality_id, l.rate FROM yj_grey_tps t JOIN yj_grey_lots l ON l.id=t.lot_id WHERE l.cancelled=0 AND t.id IN (${ph([...bal.keys()])})`, ...bal.keys());
+  const tps = await all(x.db, `SELECT t.id, t.tp_no, t.rack_id, l.id AS lot_id, l.lot_no, l.date, l.weaver_id, l.quality_id, l.rate FROM yj_grey_tps t JOIN yj_grey_lots l ON l.id=t.lot_id WHERE l.cancelled=0 AND t.id IN (SELECT value FROM json_each(?))`, JSON.stringify([...bal.keys()]));
   return tps.map(t => ({ ...t, mtr: bal.get(t.id), value: calc.amt(bal.get(t.id), t.rate) }));
 }
 const cgstOf = b => (b.cgst || 0) + (b.sgst || 0) + (b.igst || 0);

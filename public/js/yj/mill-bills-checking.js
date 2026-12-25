@@ -194,7 +194,7 @@
       const mine = cur ? (cur.debit_notes_ids || []) : [];
       if (!list.length) { box.hidden = true; box.innerHTML = ''; return; }
       box.hidden = false;
-      box.innerHTML = `<b style="font-size:13px">Open debit notes of this mill (adjust on this bill)</b>` + list.map(n => `<label><input type="checkbox" data-dnold value="${esc(n.id)}" ${mine.includes(n.id) ? 'checked' : ''}> ${esc(n.dn_no)} · ${YJ.dmy(n.date)} · ${esc(n.kind === 'mill_shortage' ? 'Shortage' : 'Quality')} · Rs ${YJ.rs(n.total)}</label>`).join('');
+      box.innerHTML = `<b style="font-size:13px">Open debit notes of this mill (adjust on this bill)</b>` + list.map(n => `<label><input type="checkbox" data-dnold value="${esc(n.id)}" data-ref="${esc(n.ref_id || '')}" ${mine.includes(n.id) || (!cur && st.pick.has(n.ref_id)) ? 'checked' : ''}> ${esc(n.dn_no)} · ${YJ.dmy(n.date)} · ${esc(n.kind === 'mill_shortage' ? 'Shortage' : 'Quality')} · Rs ${YJ.rs(n.total)}</label>`).join('');
     }
     // read the form: header via formData (data-t converts), challan rows one by one, debit notes
     function collect(x) {
@@ -233,6 +233,12 @@
         if (r.due_date && !$('[name=due_date]', x).value) $('[name=due_date]', x).placeholder = YJ.dmy(r.due_date);
       } catch (e) { cal.innerHTML = `<span class="mbc-warn">${esc(e.message)}</span>`; }
     }
+    // ticking a challan also ticks its open shortage / quality debit note, so it comes off this bill (it can be unticked)
+    d.addEventListener('change', e => {
+      const cb = e.target; if (id || cb.name !== 'on') return;
+      const tr = cb.closest('tr[data-cid]'); if (!tr) return;
+      $$('[data-dnold]', d).forEach(n => { if (n.dataset.ref === tr.dataset.cid) n.checked = cb.checked; });
+    });
     // a scan goes to the file store; the bill keeps its id
     const scan = $('[data-scan]', d);
     if (scan) scan.addEventListener('change', async () => { const f = scan.files && scan.files[0]; if (!f) return; try { const id2 = await YJ.upload(f, { ref_type: 'mill_bill', ref_id: id || '' }); $('[name=scan_file]', d).value = id2; YJ.toast('Scan attached'); } catch (e) { YJ.dlgError(d, e.message); } });

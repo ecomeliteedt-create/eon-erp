@@ -143,7 +143,7 @@ async function reversalRows(c, asOn) {
   const s = await c.settings(), pm = await partyMap(c.db);
   const rows = await outstanding(c.db, { side: 'P', asOn });
   const ids = rows.map(r => r.doc_id).filter(Boolean);
-  const pb = new Map(); if (ids.length) for (const x of await all(c.db, `SELECT id, cgst, sgst, igst FROM yj_purchase_bills WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids)) pb.set(x.id, x);
+  const pb = new Map(); if (ids.length) for (const x of await all(c.db, 'SELECT id, cgst, sgst, igst FROM yj_purchase_bills WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids))) pb.set(x.id, x);
   return rows.filter(r => r.pending > 0 && r.days >= s.itc_reversal_days && r.doc_id && pb.has(r.doc_id)).map(r => {
     const g = pb.get(r.doc_id), gst = g.cgst + g.sgst + g.igst, p = pm.get(r.party_id) || {};
     const itc = r.amount > 0 ? calc.mulDiv(gst, r.pending, r.amount) : 0;

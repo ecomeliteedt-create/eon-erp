@@ -27,9 +27,15 @@ async function onAccount(db, asOn, partyId) {
       (SELECT COALESCE(SUM(a.amount),0) FROM yj_allocs a WHERE a.src_type='voucher' AND a.src_id=v.id AND a.kind='payment' AND a.date<=?) AS adj
     FROM yj_vouchers v LEFT JOIN yj_parties p ON p.id=v.party_id
     WHERE v.vtype IN ('receipt','payment') AND v.status='posted' AND v.date<=?${w} ORDER BY v.date, v.voucher_no`, ...args);
+  // debit notes on a supplier (grey return, mill / jobber shortage) not yet adjusted against any bill also stand on account
+  const dargs = [asOn, asOn]; if (partyId) dargs.push(partyId);
+  const dns = await all(db, `SELECT d.id, d.dn_no, d.date, d.total, d.party_id, p.name AS party_name,
+      (SELECT COALESCE(SUM(a.amount),0) FROM yj_allocs a WHERE a.kind='debit_note' AND a.src_no=d.dn_no AND a.date<=?) AS adj
+    FROM yj_debit_notes d LEFT JOIN yj_parties p ON p.id=d.party_id WHERE d.cancelled=0 AND d.date<=?${partyId ? ' AND d.party_id=?' : ''} ORDER BY d.date, d.dn_no`, ...dargs);
+  const notes = dns.map(d => ({ id: d.id, side: 'P', party_id: d.party_id, party_name: d.party_name || '', voucher_no: d.dn_no, date: d.date, mode: 'Debit Note', ref: '', amount: d.total, on_account: Math.max(0, d.total - d.adj) }));
   return rows.map(v => ({ id: v.id, side: v.vtype === 'receipt' ? 'R' : 'P', party_id: v.party_id, party_name: v.party_name || '', voucher_no: v.voucher_no,
     date: v.date, mode: v.mode || '', ref: v.cheque_no || '', amount: v.amount, on_account: Math.max(0, v.amount - v.adj) }))
-    .filter(x => x.on_account > 0);
+    .concat(notes).filter(x => x.on_account > 0);
 }
 
 /* one bill row as the screens need it (the same fields for the list, the statements and the reminders) */

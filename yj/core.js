@@ -297,7 +297,7 @@ export const cancelBill = (c, doc_type, doc_id) => c.db.prepare('UPDATE yj_bills
 export async function outstanding(db, o = {}) {
   const asOn = o.asOn || today(), w = ['b.cancelled=0', 'b.doc_date<=?'], a = [asOn];
   if (o.side) { w.push('b.side=?'); a.push(o.side); } if (o.party_id) { w.push('b.party_id=?'); a.push(o.party_id); } if (o.broker_id) { w.push('b.broker_id=?'); a.push(o.broker_id); }
-  if (o.bill_ids) { w.push(`b.id IN (${o.bill_ids.map(() => '?').join(',') || 'NULL'})`); a.push(...o.bill_ids); }
+  if (o.bill_ids) { w.push('b.id IN (SELECT value FROM json_each(?))'); a.push(JSON.stringify(o.bill_ids)); }
   const bills = await all(db, `SELECT b.*, p.name AS party_name, p.city AS city, p.phone AS phone, p.msme AS msme, p.msme_agreement AS msme_agreement, p.interest_on AS interest_on, br.name AS broker_name
     FROM yj_bills b LEFT JOIN yj_parties p ON p.id=b.party_id LEFT JOIN yj_parties br ON br.id=b.broker_id WHERE ${w.join(' AND ')} ORDER BY b.due_date, b.doc_date, b.doc_no`, ...a);
   if (!bills.length) return [];

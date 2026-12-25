@@ -44,7 +44,7 @@ async function dashboard(c) {
   ]);
   // finish stock value: balance metres x the roll's cost per metre (paise)
   let finVal = 0;
-  if (finRows.length) { const ids = finRows.map(r => r.item_id); const rolls = await all(db, `SELECT id, cost_rate FROM yj_rolls WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids); const cr = new Map(rolls.map(r => [r.id, r.cost_rate])); for (const r of finRows) finVal += calc.amt(r.bal, cr.get(r.item_id) || 0); }
+  if (finRows.length) { const ids = finRows.map(r => r.item_id); const rolls = await all(db, 'SELECT id, cost_rate FROM yj_rolls WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids)); const cr = new Map(rolls.map(r => [r.id, r.cost_rate])); for (const r of finRows) finVal += calc.amt(r.bal, cr.get(r.item_id) || 0); }
   const cashBank = await Promise.all(cashLeds.map(l => ledgerBalance(db, l.id, { upto: to })));
   const cashTotal = sum(cashBank, x => x.bal);
   const recDue30 = sum(recToday.filter(r => r.due_date <= end30), r => r.pending);

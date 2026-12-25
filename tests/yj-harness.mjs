@@ -23,7 +23,7 @@ export const calc = core.calc;
 // ---- D1 stand-in (same shape as tests/harness.mjs: prepare / bind / all / first / run, batch = one transaction) ----
 class Stmt {
   constructor(db, sql, args = []) { this.db = db; this.sql = sql; this.args = args; }
-  bind(...a) { return new Stmt(this.db, this.sql, a.map(v => (v === undefined ? null : typeof v === 'boolean' ? +v : v))); }
+  bind(...a) { if (a.length > 100) throw new Error('D1_ERROR: too many SQL variables (' + a.length + ' > 100): ' + this.sql.slice(0, 120)); return new Stmt(this.db, this.sql, a.map(v => (v === undefined ? null : typeof v === 'boolean' ? +v : v))); }
   _all() { const s = this.db.prepare(this.sql); if (/^\s*(select|with|pragma)/i.test(this.sql) || /returning/i.test(this.sql)) return s.all(...this.args); this.changes = s.run(...this.args).changes; return []; }
   async all() { return { results: this._all().map(r => ({ ...r })) }; }
   async first() { const r = this._all()[0]; return r ? { ...r } : null; }
