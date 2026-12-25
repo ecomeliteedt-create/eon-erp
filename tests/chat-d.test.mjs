@@ -4,7 +4,7 @@ import { makeApp, test, eq, ok, done } from './harness.mjs';
 
 async function chatApp() {
   const a = await makeApp();
-  a.seed('settings', 'main', { facs: ['Main'] });
+  a.seed('settings', 'main', { facs: ['Main'], aging: { pre: 'P' } }); a.DB.raw.prepare("INSERT INTO counters (k, v) VALUES ('piece', 500)").run(); // CT12: piece labels start with P here, and 500 piece numbers were given out
   a.seed('roles', 'nochat', { name: 'No Chat', rights: { dashboard: 'v', in: 'va', chat: '' } });
   a.seed('roles', 'edponly', { name: 'EDP Only', rights: { edp: 'vae' } });
   a.seed('roles', 'outonly', { name: 'Dispatch desk', rights: { out: 'va' } });

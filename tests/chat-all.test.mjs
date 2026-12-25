@@ -32,7 +32,7 @@ async function chatApp() {
   const voice = (c, who) => P('send', { c, kind: 'voice', meta: { data: WEBM, dur: 5, mime: 'audio/webm' } }, who);
   const raw = async (id, who) => { const r = await a.mod.onRequest({ request: new Request('http://localhost/api/chat/file/' + id, { headers: { 'x-dev-user': who } }), env: a.env, waitUntil() {} }); return { status: r.status, bytes: Buffer.from(await r.arrayBuffer()) }; };
   const poll = async (who, since = 0, c = '', more = '') => { const b = (await G('poll?since=' + since + (c ? '&c=' + c : '') + more, who)).body, ev = b.ev || [], one = k => ev.find(e => e.k === k) || null;
-    return { ...b, ev, chats: ev.filter(e => e.k === 'chat').map(e => e.chat), msgs: ev.filter(e => e.k === 'msg').map(e => e.m), bx: Object.fromEntries(ev.filter(e => e.k === 'bx').map(e => [e.c, e])), brx: one('brx'), tasks: one('tasks'), pres: one('epres'), mute: one('emute') }; };
+    return { ...b, ev, chats: ev.filter(e => e.k === 'chat').map(e => e.chat), msgs: ev.filter(e => e.k === 'msg').map(e => e.m), bx: Object.fromEntries(ev.filter(e => e.k === 'bx').map(e => [e.c, e])), brx: one('brx'), tasks: one('tasks'), pres: one('epres'), mute: ev.find(e => e.k === 'emute' && Object.keys(e.m).length) || null }; }; // CT116: an empty mute note counts as none
   const msgs = async (c, who) => (await G('msgs?c=' + c, who)).body.msgs;
   const n = (sql, ...x) => a.DB.raw.prepare(sql).get(...x).n;
   return { ...a, P, G, open, group, ann, say, file, voice, raw, poll, msgs, n };
@@ -77,7 +77,7 @@ await test('announcement chat: a reader cannot add anything by any route; what r
   const cm = await a.say(await a.open('uc', 'ua'), 'uc', 'mine'); eq((await a.P('fwd', { id: cm.id, to: [c] }, 'uc')).status, 404, 'forward into a chat that is not mine');
   // the chat's own admin (not an app admin) posts cards too
   const c2 = await a.ann('ux', 'Shift notes', ['ua', 'ub']); a.DB.raw.prepare("UPDATE chat_rooms SET by = 'ub' WHERE id = ?").run(c2);
-  eq((await a.P('pollnew', { c: c2, q: 'Ok?', opts: ['Yes', 'No'] }, 'ub')).status, 200); eq((await a.P('task', { c: c2, title: 'x', to: 'ua' }, 'ua')).status, 403);
+  eq((await a.P('pollnew', { c: c2, q: 'Ok?', opts: ['Yes', 'No'] }, 'ub')).status, 403, 'CT105: admins only'); eq((await a.P('task', { c: c2, title: 'x', to: 'ua' }, 'ua')).status, 403);
 });
 
 await test('mention in a muted chat: found from the real mention fields of a real message (meta.at, meta.all)', async () => {

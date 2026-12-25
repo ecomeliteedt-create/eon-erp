@@ -73,7 +73,7 @@ await test('get: the task, comments and activity; a non-member and a missing id 
   const t = await a.make('ua', { title: 'Count rack 4', assignees: ['ub'] });
   await a.T('ub', 'comment', { id: t.id, text: 'Started on shelf A' });
   const g = (await a.G('get?id=' + t.id, 'ub')).body;
-  eq(Object.keys(g).sort(), ['activity', 'comments', 'task']);
+  eq(Object.keys(g).sort(), ['activity', 'activity_more', 'comments', 'task']);
   eq(g.comments.map(c => [c.uid, c.name, c.text]), [['ub', 'Bala Demo', 'Started on shelf A']]);
   eq(g.task.comment_count, 1);
   const nm = await a.G('get?id=' + t.id, 'uc'), missing = await a.G('get?id=' + NOWHERE, 'uc'), junk = await a.G('get?id=nope', 'uc');
