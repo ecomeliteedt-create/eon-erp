@@ -8,7 +8,9 @@ function secure(r, path, versioned) {
   // Files asked for with ?v=<version> never change (a new version gets a new ?v=), so the browser keeps them and does not ask again.
   if (versioned && r.status === 200) h.set('cache-control', 'public, max-age=31536000, immutable');
   else if (r.status === 200 && path && /^\/(vendor|icons)\//.test(path)) h.set('cache-control', 'public, max-age=604800'); // libraries and icons: kept a week
-  if (path && !h.get('content-type') && r.status !== 304) {
+  // The type comes from the file extension (path "/" is the page). The asset store's own type is not trusted: a file
+  // uploaded with the wrong type was served as text/plain, so the page showed its source.
+  if (path && r.status === 200) {
     const x = ((path.match(/\.([a-z0-9]+)$/i) || [])[1] || 'html').toLowerCase();
     h.set('content-type', TYPES[x] || 'application/octet-stream');
   }
@@ -18,6 +20,7 @@ function secure(r, path, versioned) {
   if (r.status === 200 && /^text\/html/.test(h.get('content-type') || '')) h.set('cache-control', 'public, max-age=0, must-revalidate, no-transform');
   return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h });
 }
+export { secure, TYPES };
 export default {
   async fetch(request, env, ctx) {
     const u = new URL(request.url), p = u.pathname;
