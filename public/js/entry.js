@@ -53,7 +53,7 @@ function openEntry(type, id, pre) {
 }
 function fillLink() {
   const type = E.type, kind = type === 'in' ? 'po' : type === 'out' ? 'so' : null; if (!kind) return;
-  $('eLinkL').firstChild.textContent = kind === 'po' ? 'Against purchase order' : 'Against sales order';
+  { const L = $('eLinkL'), tx = kind === 'po' ? 'Against purchase order' : 'Against sales order'; if (L && L.firstChild && L.firstChild.nodeType === 3) L.firstChild.textContent = tx; } /* T98: only when the label starts with its text */
   const open = Object.values(D[kind]).filter(o => o.status === 'open' || o.id === E.link).sort((a, b) => dcmp(b.date, a.date));
   $('eLink').innerHTML = '<option value="">— none —</option>' + open.map(o => { const s = V.orderState[o.id] || {}; return `<option value="${esc(o.id)}"${o.id === E.link ? ' selected' : ''}>${esc(o.no)} · ${esc(o.party || '')} · ${num((s.want || 0) - (s.got || 0))} pending</option>`; }).join('');
 }
