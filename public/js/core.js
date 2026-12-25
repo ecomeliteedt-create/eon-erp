@@ -442,7 +442,7 @@ const canS = (k, a = 'v') => admin || !!(myR && (myR[k] || '').includes(a));
 const canAny = k => ['a', 'e', 'd'].some(a => canS(k, a));
 // main tab → can this user open it
 const tabOK = t => admin || ({ dashboard: canS('dashboard'), scan: canS('scan'), overview: canS('overview'), inward: canS('in'), outward: canS('out'), ops: ['sret', 'pret', 'tr', 'dmg', 'adj', 'count', 'conv'].some(k => canS(k)),
-  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), chat: canS('chat'), tasks: true, store: !edpOnly(), returns: !edpOnly(), admin: false })[t];
+  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), chat: canS('chat'), tasks: !edpOnly(), store: !edpOnly(), returns: !edpOnly(), admin: false })[t];
 // A user whose role has the EDP right and nothing else: sees only the EDP screen (the server sends that user no stock data).
 const edpOnly = () => !admin && !!myR && canS('edp') && Object.keys(myR).every(k => k === 'edp' || k === 'chat' || !myR[k]); /* chat does not count: it gives no stock data */
 const opNow = () => sess && sess.k === 'op' ? D.ops[sess.id] || null : null;
