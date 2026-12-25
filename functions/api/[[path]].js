@@ -741,7 +741,7 @@ async function write(u, env, request) {
   const keys = new Set(ops.map(o => o.col + '|' + o.id));
   ops.forEach(o => { if (o.col === 'att' && EDP_ATT.test(o.id)) keys.add('edp|' + edpOfAtt(o.id)); });
   ops.forEach(o => { if (o.col === 'att') keys.add('txns|' + o.id); if (o.col === 'txns') { keys.add('txnprice|' + o.id); keys.add('inv|' + o.id); /* the issued-invoice check below never saw the invoice: it was not read */ } if (o.col === 'txnprice') keys.add('txns|' + o.id); });
-  if (ops.some(o => o.col === 'txns' || o.col === 'txnprice' || o.col === 'po' || o.col === 'so')) keys.add('settings|main'); // po/so: the facility list (T31)
+  if (ops.some(o => ['txns', 'txnprice', 'po', 'so', 'pay', 'storemv', 'returns', 'inv', 'edp'].includes(o.col))) keys.add('settings|main'); // po/so: the facility list (T31)
   ops.forEach(o => { if (o.col === 'storemv' && !o.del && typeof o.data.item === 'string' && ID_RE.test(o.data.item)) keys.add('store|' + o.data.item); }); // b1.9: the item of a store entry
   if (!money) ops.forEach(o => { if ((o.col === 'txns' || o.col === 'so') && !o.del && Array.isArray(o.data.lines)) o.data.lines.forEach(l => { if (typeof l.pid === 'string' && ID_RE.test(l.pid)) keys.add('products|' + l.pid); }); }); // sale prices for the lines below
   const old = {};

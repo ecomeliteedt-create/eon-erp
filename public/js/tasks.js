@@ -27,7 +27,7 @@ const tkPost = (p, b) => cfApi('tasks/' + p, { method: 'POST', body: JSON.string
 const tkShiftM = (m, n) => { let [y, mo] = m.split('-').map(Number); mo += n; while (mo < 1) { mo += 12; y--; } while (mo > 12) { mo -= 12; y++; } return y + '-' + pad(mo); };
 
 /* what the chips and rail count, from the whole list of this project */
-function tkCounts() { const a = TK.all, me = tkMe(); return { all: a.length, mine: a.filter(tkMine).length, given: a.filter(t => me && t.by_uid === me).length,
+function tkCounts() { const a = TK.all, me = tkMe(); return { all: a.length, mine: a.filter(t => tkMine(t) && t.status !== 'done').length, given: a.filter(t => me && t.by_uid === me && t.status !== 'done').length,
   overdue: a.filter(tkOver).length, waiting: a.filter(t => t.status === 'waiting').length, done: a.filter(t => t.status === 'done').length }; }
 /* the tasks on screen: the chip's list (server view), searched, and the waiting chip filtered here */
 function tkVis() { let L = TK.chip === 'waiting' ? TK.all.filter(t => t.status === 'waiting') : TK.list; const q = TK.q.trim().toLowerCase();
@@ -115,7 +115,7 @@ function tkDetail() {
   <div class="sec">Assignees</div><div class="tk-fr">${(t.assignees || []).map(a => `<span class="tk-who">${tkAv(a)}<span>${esc(a.name)}</span><button type="button" data-rma="${esc(a.uid)}" aria-label="Remove ${esc(a.name)}">✕</button></span>`).join('')}<button type="button" class="tk-btn" id="tkAddP">+ Add person</button></div>
   <div class="sec">Due</div><div class="tk-fr"><input type="date" id="tkDD" value="${esc(t.due || '')}" aria-label="Due date"><input type="time" id="tkDTm" value="${esc(t.due_time || '')}" aria-label="Due time"></div>
   <div class="sec">Priority</div><div class="seg tk-seg" role="group" aria-label="Priority">${Object.keys(TKP).map(p => `<button type="button" class="${t.priority === p ? 'on' : ''}" data-pr="${p}" aria-pressed="${t.priority === p}">${esc(TKP[p])}</button>`).join('')}</div>
-  <div class="sec">Project</div><select id="tkDP" aria-label="Project">${TK.projects.map(p => `<option value="${esc(p.id)}"${p.id === t.project_id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${t.project_id && !TK.projects.some(p => p.id === t.project_id) ? `<option value="${esc(t.project_id)}" selected>${esc(t.project_name || '')}</option>` : ''}</select>
+  <div class="sec">Project</div><select id="tkDP" aria-label="Project"><option value=""${!t.project_id ? ' selected' : ''}>No project</option>${TK.projects.map(p => `<option value="${esc(p.id)}"${p.id === t.project_id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${t.project_id && !TK.projects.some(p => p.id === t.project_id) ? `<option value="${esc(t.project_id)}" selected>${esc(t.project_name || '')}</option>` : ''}</select>
   <div class="sec">Repeat</div><select id="tkDR" aria-label="Repeat">${Object.keys(TKR).map(r => `<option value="${r}"${(t.repeat || 'never') === r ? ' selected' : ''}>${esc(TKR[r])}</option>`).join('')}</select>
   <div class="sec">Description</div><textarea id="tkDDesc" rows="3" aria-label="Description">${esc(t.description || '')}</textarea>
   <div class="sec">Checklist <span class="muted">${esc(t.done_count || 0)} / ${esc(t.items_total || 0)}${t.items_total ? ' · ' + done + '%' : ''}</span></div>
@@ -157,7 +157,7 @@ function tkNewProject() { askName('New project name').then(async n => { n = Stri
   try { const j = await tkPost('project', { name: n }); if (j && j.project) { TK.proj = j.project.id; } toast('Project added'); await tkLoad(true); } catch (e) { toast(tkErr(e)); } }); }
 function tkDetOp(el) { /* detail changes: a single field each */
   const id = TK.open, t = TK.det && TK.det.task; if (!id || !t) return;
-  if (el.id === 'tkDD') return tkMut('update', { id, due: el.value });
+  if (el.id === 'tkDD') return tkMut('update', el.value ? { id, due: el.value } : { id, due: '', due_time: '' });
   if (el.id === 'tkDTm') return tkMut('update', { id, due_time: el.value });
   if (el.id === 'tkDP') return tkMut('update', { id, project_id: el.value });
   if (el.id === 'tkDR') return tkMut('update', { id, repeat: el.value });
