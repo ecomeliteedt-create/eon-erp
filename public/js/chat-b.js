@@ -15,7 +15,8 @@ const TC_FWD = { text: true };
   const PIN_MAX = 5, AT_MAX = 20, FWD_MAX = 5, RX_SPAN = 400;
   const metaOf = m => m && m.meta && typeof m.meta === 'object' && !Array.isArray(m.meta) ? m.meta : null;
   const isText = m => !m.kind || m.kind === 'text';
-  const canPin = c => c.kind !== 'g' || c.by === TC.me || admin;
+  const canPin = c => c.kind !== 'g' || admin || (c.by === TC.me && !c.ann); // CT105: in an announcement chat only an admin pins
+  const AT_END = '(?![\\p{L}\\p{M}\\p{N}_])'; // CT87: a mention ends where the word ends, in Hindi and Gujarati too (the same rule as the server)
   const pinsOf = c => B.pins[c.id] || [];
   const atMe = m => { const x = metaOf(m); return !!x && m.u !== TC.me && isText(m) && (x.all === 1 || (Array.isArray(x.at) && x.at.includes(TC.me))); };
   const reEsc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -56,7 +57,7 @@ const TC_FWD = { text: true };
     if (m.u !== TC.me && Array.isArray(x.at) && x.at.includes(TC.me)) { const me = (c.all || c.members || []).find(p => p.id === TC.me); if (me && me.name) names.push(String(me.name)); }
     const alts = [...new Set(names)].sort((a, b) => b.length - a.length).map(reEsc); if (x.all === 1) alts.push('all');
     if (!alts.length) return tcText(m.t);
-    const re = new RegExp('(@(?:' + alts.join('|') + '))(?![\\w])', 'gi');
+    const re = new RegExp('(@(?:' + alts.join('|') + '))' + AT_END, 'giu'); // CT87
     return String(m.t || '').split(/(https?:\/\/[^\s<>"']+)/g).map((p, i) => i % 2 ? tcText(p) : p.split(re).map((s, k, a) => k % 2 && (k === 1 && a[0] === '' || /[\s(]$/.test(a[k - 1])) ? `<span class="tcbat">${esc(s)}</span>` : esc(s)).join('')).join('');
   }
   const msg0 = tcMsgHtml;
@@ -237,9 +238,9 @@ const TC_FWD = { text: true };
     for (const p of others) { const n = low(p.name); if (n.length > 0 && !N.has(n) && others.filter(o => low(o.name) === n).length === 1) N.set(n, [p.id]); }
     // the longest name first, and what it matched is taken out of the text: "@Bala Demo" is not also a mention of the member called "Bala"
     let rest = text.toLowerCase();
-    if (rest.includes('@')) for (const n of [...N.keys()].sort((a, b) => b.length - a.length)) { const re = new RegExp('(^|[\\s(])@' + reEsc(n) + '(?![\\w])', 'g'); if (!re.test(rest)) continue; re.lastIndex = 0;
+    if (rest.includes('@')) for (const n of [...N.keys()].sort((a, b) => b.length - a.length)) { const re = new RegExp('(^|[\\s(])@' + reEsc(n) + AT_END, 'gu'); if (!re.test(rest)) continue; re.lastIndex = 0;
       N.get(n).forEach(id => at.add(id)); rest = rest.replace(re, (m, p) => p + ' '.repeat(m.length - p.length)); }
-    const all = c.kind === 'g' && /(^|[\s(])@all(?![\w])/i.test(text), ids = [...at].slice(0, AT_MAX);
+    const all = c.kind === 'g' && new RegExp('(^|[\\s(])@all' + AT_END, 'iu').test(text), ids = [...at].slice(0, AT_MAX);
     return ids.length || all ? { ...(ids.length ? { at: ids } : {}), ...(all ? { all: 1 } : {}) } : null;
   }
   const push0 = tcPush;

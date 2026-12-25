@@ -25,7 +25,7 @@ const tkDue = t => { if (!t.due) return ''; const d = daysBetween(tkToday(), t.d
 const tkPc = p => p === 'high' || p === 'urgent' ? 'p-late' : p === 'normal' ? 'p-amb' : 'p-soft';
 const tkGone = e => /not_found|missing|gone/i.test(String(e && e.code || '')) || /not there/i.test(String(e && e.message || ''));
 const tkErr = e => tkGone(e) ? 'This task is not there any more.' : e && e.code === 'unavailable' ? 'No connection. Tasks will load when it is back.' : failMsg(e);
-const tkGet = p => cfApi('tasks/' + p).then(r => r.json());
+const tkGet = p => cfApi('tasks/' + p).then(r => r.json()).then(j => { if (j && typeof j === 'object' && /^list\?/.test(p) && !/[?&]before=/.test(p)) Object.defineProperty(j, '_path', { value: p }); return j; });
 const tkPost = (p, b) => cfApi('tasks/' + p, { method: 'POST', body: JSON.stringify(b) }).then(r => r.json());
 const tkShiftM = (m, n) => { let [y, mo] = m.split('-').map(Number); mo += n; while (mo < 1) { mo += 12; y--; } while (mo > 12) { mo -= 12; y++; } return y + '-' + pad(mo); };
 
@@ -46,6 +46,7 @@ async function tkLoad(silent) {
     // CT68: with a project picked, the tasks of every project are asked for too: the Quick Access badge counts those, not the picked project
     const ev = TK.proj ? reqs.push(tkGet('list?view=all')) - 1 : -1;
     const got = await Promise.all(reqs), [a, pr, c] = got;
+    TK.cut = false; for (const g of got) if (g && Array.isArray(g.tasks)) await tkRest(g); // R111: the pages after the first 200
     TK.all = a.tasks || []; TK.projects = pr.projects || []; TK.list = c ? c.tasks || [] : TK.all; TK.every = ev >= 0 ? (got[ev].tasks || []) : null; TK.err = '';
   } catch (e) { TK.err = tkErr(e); }
   TK.ready = true;
@@ -54,6 +55,10 @@ async function tkLoad(silent) {
   tkDraw();
   if (window.lnDraw) lnDraw(); // the desktop launcher's Tasks count and panel (launcher.js)
 }
+// R111: a list answer holds 200 tasks; the next pages are read too (10 pages at most), so the counts and the board are whole. Past that, the screen says so.
+async function tkRest(g, path) { let nx = g.more && g.next, n = 0; path = path || g._path;
+  while (nx && path && n++ < 9) { const j = await tkGet(path + '&before=' + encodeURIComponent(nx.before) + '&before_id=' + encodeURIComponent(nx.before_id)); g.tasks.push(...(j.tasks || [])); nx = j.more && j.next; }
+  if (nx) TK.cut = true; }
 async function tkOpen(id) { TK.open = id; TK.det = null; tkDraw(); try { const d = await tkGet('get?id=' + encodeURIComponent(id)); if (TK.open !== id) return; TK.det = d; } catch (e) { if (TK.open !== id) return; TK.open = ''; toast(tkErr(e)); } tkDraw(); } // CT19
 function tkMerge(t) { if (!t) return; const i = TK.all.findIndex(x => x.id === t.id); if (i >= 0) TK.all[i] = t; else TK.all.push(t); if (TK.det && TK.det.task && TK.det.task.id === t.id) TK.det.task = t; }
 /* one change: send it, show the server's task, then reload the lists quietly */
@@ -76,7 +81,8 @@ function tkCard(t) { const pr = t.priority;
   ${t.items_total ? `<span class="tk-bar2"><i style="width:${Math.round(t.done_count / t.items_total * 100)}%"></i></span>` : ''}
   <span class="tk-f">${tkAvs(t.assignees)}<span class="tk-sp"></span>${t.items_total ? `<span class="muted">${esc(t.done_count)} of ${esc(t.items_total)} subtasks</span>` : ''}${t.comment_count ? `<span class="muted">${esc(t.comment_count)} ${t.comment_count === 1 ? 'comment' : 'comments'}</span>` : ''}</span>
   </button>`; }
-function tkBoard(L) { return `<div class="tk-board">` + Object.keys(TKS).map(s => { const C = L.filter(t => t.status === s);
+const tkCols = () => TK.chip === 'done' ? ['done'] : TK.chip === 'waiting' ? ['waiting'] : ['mine', 'given', 'overdue'].includes(TK.chip) ? Object.keys(TKS).filter(s => s !== 'done') : Object.keys(TKS); // CT54
+function tkBoard(L) { const cols = tkCols(); return `<div class="tk-board">` + cols.map(s => { const C = L.filter(t => t.status === s);
   return `<section class="tk-col"><h3><span>${esc(TKS[s])}</span><b>${C.length}</b></h3><div class="tk-cards">${C.map(tkCard).join('') || '<p class="muted tk-none">No tasks here</p>'}</div></section>`; }).join('') + `</div>`; }
 function tkRows(L) { return L.length ? `<div class="tk-rows">` + L.map(t => `<button type="button" class="tk-row${TK.open === t.id ? ' sel' : ''}" data-id="${esc(t.id)}">
   <span class="pill ${tkPc(t.priority)}">${esc(TKP[t.priority] || t.priority)}</span><span class="tk-t ell" data-noi18n>${esc(t.title)}</span>
@@ -113,7 +119,7 @@ function tkDraw() {
   else if (TK.err && !TK.all.length) body.innerHTML = `<p class="err">${esc(TK.err)}</p>`;
   else if (!TK.all.length && TK.proj) body.innerHTML = `<p class="muted tk-none">No tasks in this project yet.</p>`; // CT99: a project with no task is not the first-run screen
   else if (!TK.all.length) body.innerHTML = `<div class="tk-empty card"><h3>No tasks yet</h3><p class="muted">${canWrite ? 'Make a task for someone with a title, a date and a person. It shows here on the board.' : 'No tasks have been made yet.'}</p>${canWrite ? '<button type="button" class="b-ind" data-new="1">+ New task</button>' : ''}</div>`;
-  else body.innerHTML = TK.err ? `<p class="err">${esc(TK.err)}</p>` + (TK.v === 'board' ? tkBoard(L) : TK.v === 'list' ? tkRows(L) : tkCal(L)) : TK.v === 'board' ? tkBoard(L) : TK.v === 'list' ? tkRows(L) : tkCal(L);
+  else body.innerHTML = (TK.cut ? '<p class="note">There are more than 2,000 tasks: the oldest are not shown or counted here. Choose a project, or delete finished tasks.</p>' : '') + (TK.err ? `<p class="err">${esc(TK.err)}</p>` + (TK.v === 'board' ? tkBoard(L) : TK.v === 'list' ? tkRows(L) : tkCal(L)) : TK.v === 'board' ? tkBoard(L) : TK.v === 'list' ? tkRows(L) : tkCal(L));
   const root = $('v-tasks'), open = !!TK.open;
   root.querySelector('.tk').classList.toggle('has-det', open);
   $('tkDet').hidden = !open;
@@ -122,35 +128,37 @@ function tkDraw() {
 }
 // CT41: the draft comment, the new checklist item and the focus are kept over a redraw of the same task
 function tkKeepDraft() { const same = TK.shown === TK.det.task.id; return { id: TK.det.task.id, cm: same && $('tkCmT') ? $('tkCmT').value : '', it: same && $('tkNewItem') ? $('tkNewItem').value : '', focus: same && document.activeElement ? document.activeElement.id : '' }; }
-function tkRestoreDraft(k) { TK.shown = k.id; if (k.cm && $('tkCmT')) $('tkCmT').value = k.cm; if (k.it && $('tkNewItem')) $('tkNewItem').value = k.it; if (k.focus && $(k.focus) && $('tkDet').contains($(k.focus))) $(k.focus).focus(); }
+const tkCmGrow = () => { const el = $('tkCmT'); if (!el) return; el.style.height = 'auto'; el.style.height = Math.min(160, el.scrollHeight + 2) + 'px'; };
+function tkRestoreDraft(k) { TK.shown = k.id; if (k.cm && $('tkCmT')) { $('tkCmT').value = k.cm; tkCmGrow(); } if (k.it && $('tkNewItem')) $('tkNewItem').value = k.it; if (k.focus && $(k.focus) && $('tkDet').contains($(k.focus))) $(k.focus).focus(); }
 function tkDetail() {
-  const d = TK.det, t = d.task, me = tkMe(), can = admin || (t.by_uid && t.by_uid === me), done = t.items_total ? Math.round(t.done_count / t.items_total * 100) : 0;
+  const d = TK.det, t = d.task, me = tkMe(), ro = !canWrite, can = !ro && (admin || (t.by_uid && t.by_uid === me)), dis = can ? '' : ' disabled', done = // R114: a viewer reads only; a person the task is for changes the status, the checklist and comments (the server's rule)
+    t.items_total ? Math.round(t.done_count / t.items_total * 100) : 0;
   const items = t.items || [];
   $('tkDet').innerHTML = `<div class="tk-dh"><button type="button" class="tk-back" id="tkBack">← Back</button><span class="tk-sp"></span><button type="button" class="tk-x" id="tkClose" aria-label="Close">✕</button></div>
-  <input class="tk-title" id="tkDT" maxlength="200" value="${esc(t.title)}" aria-label="Title">
-  <p class="muted">${esc(t.project_name || '')}${t.by_name ? ' · by ' + esc(t.by_name) : ''}</p>
-  <div class="sec">Status</div><div class="seg tk-seg" role="group" aria-label="Status">${Object.keys(TKS).map(s => `<button type="button" class="${t.status === s ? 'on' : ''}" data-st="${s}" aria-pressed="${t.status === s}">${esc(TKS[s])}</button>`).join('')}</div>
-  <div class="sec">Assignees</div><div class="tk-fr">${(t.assignees || []).map(a => `<span class="tk-who">${tkAv(a)}<span data-noi18n>${esc(a.name)}</span><button type="button" data-rma="${esc(a.uid)}" aria-label="Remove ${esc(a.name)}">✕</button></span>`).join('')}<button type="button" class="tk-btn" id="tkAddP">+ Add person</button></div>
-  <div class="sec">Due</div><div class="tk-fr"><input type="date" id="tkDD" value="${esc(t.due || '')}" aria-label="Due date"><input type="time" id="tkDTm" value="${esc(t.due_time || '')}" aria-label="Due time"></div>
-  <div class="sec">Priority</div><div class="seg tk-seg" role="group" aria-label="Priority">${Object.keys(TKP).map(p => `<button type="button" class="${t.priority === p ? 'on' : ''}" data-pr="${p}" aria-pressed="${t.priority === p}">${esc(TKP[p])}</button>`).join('')}</div>
-  <div class="sec">Project</div><select id="tkDP" aria-label="Project"><option value=""${!t.project_id ? ' selected' : ''}>No project</option>${TK.projects.map(p => `<option value="${esc(p.id)}"${p.id === t.project_id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${t.project_id && !TK.projects.some(p => p.id === t.project_id) ? `<option value="${esc(t.project_id)}" selected>${esc(t.project_name || '')}</option>` : ''}</select>
-  <div class="sec">Repeat</div><select id="tkDR" aria-label="Repeat">${Object.keys(TKR).map(r => `<option value="${r}"${(t.repeat || 'never') === r ? ' selected' : ''}>${esc(TKR[r])}</option>`).join('')}</select>
-  <div class="sec">Description</div><textarea id="tkDDesc" rows="3" maxlength="5000" aria-label="Description">${esc(t.description || '')}</textarea>
+  <input class="tk-title" id="tkDT" maxlength="200" value="${esc(t.title)}" aria-label="Title"${can ? '' : ' readonly'}>
+  <p class="muted">${[t.project_name ? `<span data-noi18n>${esc(t.project_name)}</span>` : '', t.by_name ? `<span>by</span> <span data-noi18n>${esc(t.by_name)}</span>` : ''].filter(Boolean).join(' · ')}</p>${!ro && !can ? '<p class="note">Only the person who made this task, or an admin, can change it. You can change the status, tick the checklist and comment.</p>' : ''}
+  <div class="sec">Status</div><div class="seg tk-seg" role="group" aria-label="Status">${Object.keys(TKS).map(s => `<button type="button" class="${t.status === s ? 'on' : ''}" data-st="${s}" aria-pressed="${t.status === s}"${ro ? ' disabled' : ''}>${esc(TKS[s])}</button>`).join('')}</div>
+  <div class="sec">Assignees</div><div class="tk-fr">${(t.assignees || []).map(a => `<span class="tk-who">${tkAv(a)}<span data-noi18n>${esc(a.name)}</span>${can ? `<button type="button" data-rma="${esc(a.uid)}" aria-label="Remove ${esc(a.name)}">✕</button>` : ''}</span>`).join('')}${can ? '<button type="button" class="tk-btn" id="tkAddP">+ Add person</button>' : ''}</div>
+  <div class="sec">Due</div><div class="tk-fr"><input type="date" id="tkDD" value="${esc(t.due || '')}" min="2020-01-01" max="2099-12-31" aria-label="Due date"${dis}><input type="time" id="tkDTm" value="${esc(t.due_time || '')}" aria-label="Due time"${dis}></div>
+  <div class="sec">Priority</div><div class="seg tk-seg" role="group" aria-label="Priority">${Object.keys(TKP).map(p => `<button type="button" class="${t.priority === p ? 'on' : ''}" data-pr="${p}" aria-pressed="${t.priority === p}"${dis}>${esc(TKP[p])}</button>`).join('')}</div>
+  <div class="sec">Project</div><select id="tkDP" aria-label="Project"${dis}><option value=""${!t.project_id ? ' selected' : ''}>No project</option>${TK.projects.map(p => `<option value="${esc(p.id)}"${p.id === t.project_id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${t.project_id && !TK.projects.some(p => p.id === t.project_id) ? `<option value="${esc(t.project_id)}" selected>${esc(t.project_name || '')}</option>` : ''}</select>
+  <div class="sec">Repeat</div><select id="tkDR" aria-label="Repeat"${dis}>${Object.keys(TKR).map(r => `<option value="${r}"${(t.repeat || 'never') === r ? ' selected' : ''}>${esc(TKR[r])}</option>`).join('')}</select>
+  <div class="sec">Description</div><textarea id="tkDDesc" rows="3" maxlength="5000" aria-label="Description"${can ? '' : ' readonly'}>${esc(t.description || '')}</textarea>
   <div class="sec">Checklist <span class="muted">${esc(t.done_count || 0)} / ${esc(t.items_total || 0)}${t.items_total ? ' · ' + done + '%' : ''}</span></div>
-  <ul class="tk-items">${items.map(i => `<li><label class="tk-cb"><input type="checkbox" data-it="${esc(i.id)}"${i.done ? ' checked' : ''}><span class="${i.done ? 'done' : ''}" data-noi18n>${esc(i.text)}</span></label><button type="button" class="tk-x" data-ren="${esc(i.id)}" aria-label="Rename item">✎</button><button type="button" class="tk-x" data-rmi="${esc(i.id)}" aria-label="Remove item">✕</button></li>`).join('')}</ul>
-  <div class="tk-fr"><input id="tkNewItem" maxlength="200" placeholder="Add an item" aria-label="New checklist item"><button type="button" class="tk-btn" id="tkAddI">Add</button></div>
-  <div class="sec">Comments</div><div class="tk-cm">${(d.comments || []).map(c => `<div class="tk-c"><b data-noi18n>${esc(c.name)}</b> <span class="muted">${esc(fDT(c.at))}</span><p data-noi18n>${esc(c.text)}</p></div>`).join('') || '<p class="muted">No comments yet.</p>'}</div>
-  <div class="tk-fr"><input id="tkCmT" maxlength="2000" placeholder="Write a comment" aria-label="Write a comment"><button type="button" class="tk-btn" id="tkCmS">Send</button></div>
-  <div class="sec">Activity</div><ul class="tk-act">${(d.activity || []).map(a => `<li><span data-noi18n>${esc(a.name)}</span> ${esc(a.what)} <span class="muted">${esc(fDT(a.at))}</span></li>`).join('')}</ul>
+  <ul class="tk-items">${items.map(i => `<li><label class="tk-cb"><input type="checkbox" data-it="${esc(i.id)}"${i.done ? ' checked' : ''}${ro ? ' disabled' : ''}><span class="${i.done ? 'done' : ''}" data-noi18n>${esc(i.text)}</span></label>${ro ? '' : `<button type="button" class="tk-x" data-ren="${esc(i.id)}" aria-label="Rename item">✎</button><button type="button" class="tk-x" data-rmi="${esc(i.id)}" aria-label="Remove item">✕</button>`}</li>`).join('')}</ul>
+  ${ro ? '' : '<div class="tk-fr"><input id="tkNewItem" maxlength="200" placeholder="Add an item" aria-label="New checklist item"><button type="button" class="tk-btn" id="tkAddI">Add</button></div>'}
+  <div class="sec">Comments</div><div class="tk-cm">${(d.comments || []).map(c => `<div class="tk-c"><b data-noi18n>${esc(c.name)}</b> <span class="muted">${esc(fDT(c.at))}</span>${!ro && (admin || c.uid === me) ? ` <button type="button" class="tk-cx" data-rmc="${esc(c.id)}">Delete</button>` : ''}<p data-noi18n>${esc(c.text)}</p></div>`).join('') || '<p class="muted">No comments yet.</p>'}</div>
+  ${ro ? '' : `<div class="tk-fr"><textarea id="tkCmT" rows="1" maxlength="2000" placeholder="Write a comment" aria-label="Write a comment" title="Enter sends. Shift+Enter makes a new line."></textarea><button type="button" class="tk-btn" id="tkCmS">Send</button></div>`}
+  <div class="sec">Activity</div>${d.activity_more ? '<p class="muted">Older activity is not shown: these are the newest 300 lines.</p>' : ''}<ul class="tk-act">${(d.activity || []).map(a => `<li><span data-noi18n>${esc(a.name)}</span> <span>${esc(a.what)}</span> <span class="muted">${esc(fDT(a.at))}</span></li>`).join('')}</ul>
   <div class="tk-foot">${t.source === 'chat' ? '<a href="#chat" class="tk-link">Open in chat</a>' : ''}<span class="tk-sp"></span>${can ? '<button type="button" class="b-red" id="tkDel">Delete</button>' : ''}</div>`;
 }
 
 /* ---------- people sheet (checkboxes, 44 px rows) ---------- */
-async function tkPeople() { if (!TK.people || Date.now() - (TK.peopleAt || 0) > 60000) { const j = await (await cfApi('chat/people')).json(); TK.people = (j.people || []).map(p => ({ uid: p.id, name: p.name })).sort((a, b) => cmp(a.name, b.name)); TK.peopleAt = Date.now(); } return TK.people; } // CT42: read again after a minute
+async function tkPeople() { if (!TK.people || Date.now() - (TK.peopleAt || 0) > 60000) { const j = await tkGet('people'), me = tkMe(); TK.people = (j.people || []).map(p => ({ uid: p.id, name: p.name })).sort((a, b) => (b.uid === me) - (a.uid === me) || cmp(a.name, b.name)); /* R81: from Tasks itself, myself first */ TK.peopleAt = Date.now(); } return TK.people; } // CT42: read again after a minute
 async function tkPplSheet(sel, cb) { let list; try { list = await tkPeople(); } catch (e) { return toast(tkErr(e)); }
   TK.pplList = list; TK.pplCb = cb; const on = new Set(sel.map(s => s.uid));
-  $('tkPplList').innerHTML = list.length ? list.map(p => `<label class="tk-pr"><input type="checkbox" value="${esc(p.uid)}"${on.has(p.uid) ? ' checked' : ''}><span>${esc(p.name)}</span></label>`).join('')
-    : '<p class="note">No other users have chat yet. An admin adds users in Admin Panel → Users & PIN.</p>';
+  $('tkPplList').innerHTML = list.length ? list.map(p => `<label class="tk-pr"><input type="checkbox" value="${esc(p.uid)}"${on.has(p.uid) ? ' checked' : ''}><span data-noi18n>${esc(p.name)}</span>${p.uid === tkMe() ? ' <span class="muted">(you)</span>' : ''}</label>`).join('')
+    : '<p class="note">No users yet. An admin adds users in Admin Panel → Users & PIN.</p>';
   $('tkPplDlg').showModal(); }
 
 /* ---------- new task ---------- */
@@ -206,9 +214,10 @@ function tkDetOp(el) { /* detail changes: a single field each */
     if (t.dataset.rmi) return tkMut('item', { id: TK.open, item_id: t.dataset.rmi, remove: true });
     if (t.dataset.ren) { const li = t.closest('li'), lb = li && li.querySelector('label'); if (!lb) return; const inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 200; inp.value = (lb.querySelector('span') || {}).textContent || ''; inp.dataset.ritem = t.dataset.ren; inp.setAttribute('aria-label', 'Item text'); lb.replaceWith(inp); inp.focus(); return; }
     if (t.id === 'tkAddP') { const cur = (TK.det.task.assignees || []).slice(); return tkPplSheet(cur, objs => tkMut('update', { id: TK.open, assignees: objs.map(o => o.uid) })); }
-    if (t.id === 'tkAddI') { const v = $('tkNewItem').value.trim(); if (!v) return; return tkMut('item', { id: TK.open, text: v }); }
-    if (t.id === 'tkCmS') { const v = $('tkCmT').value.trim(); if (!v) return; return tkMut('comment', { id: TK.open, text: v }); }
-    if (t.id === 'tkDel') { if (!t.dataset.armed) { t.dataset.armed = '1'; t.textContent = 'Tap again to delete'; return; }
+    if (t.id === 'tkAddI') { const v = $('tkNewItem').value.trim(); if (!v) return; return tkMut('item', { id: TK.open, text: v }, () => { const el = $('tkNewItem'); if (el && el.value.trim() === v) el.value = ''; }); }
+    if (t.id === 'tkCmS') { const v = $('tkCmT').value.trim(); if (!v) return; return tkMut('comment', { id: TK.open, text: v }, () => { const el = $('tkCmT'); if (el && el.value.trim() === v) el.value = ''; }); }
+    if (t.dataset.rmc) { if (!t.dataset.armed) { t.dataset.armed = '1'; t.textContent = 'Tap again to delete'; setTimeout(() => { if (t.isConnected) { delete t.dataset.armed; t.textContent = 'Delete'; } }, 4000); return; } return tkMut('comment-del', { id: TK.open, comment_id: +t.dataset.rmc }); } // CT45
+    if (t.id === 'tkDel') { if (!t.dataset.armed) { t.dataset.armed = '1'; t.textContent = 'Tap again to delete'; setTimeout(() => { if (t.isConnected) { delete t.dataset.armed; t.textContent = 'Delete'; } }, 4000); return; } // CT71: armed for 4 seconds only
       const id = TK.open; return tkOnce('del:' + id, () => tkPost('delete', { id }).then(async () => { TK.open = ''; TK.det = null; toast('Task deleted'); await tkLoad(true); }).catch(x => toast(tkErr(x)))); }
     /* new task form */
     if (t.dataset.npr) { TK.nw.pri = t.dataset.npr; return tkNewDraw(); }
@@ -220,8 +229,8 @@ function tkDetOp(el) { /* detail changes: a single field each */
   root.addEventListener('change', e => { const el = e.target;
     if (el.id === 'tkProjSel') { if (el.value === '__new') { el.value = TK.proj || ''; return tkNewProject(); } TK.proj = el.value; return tkLoad(true); } // __new: the mobile way to make a project
     if (el.closest('#tkDet')) tkDetOp(el); });
-  root.addEventListener('keydown', e => { if (e.key !== 'Enter') return; if (e.target.id === 'tkCmT') { e.preventDefault(); $('tkCmS').click(); } if (e.target.id === 'tkNewItem') { e.preventDefault(); $('tkAddI').click(); } if (e.target.id === 'tkNIt') { e.preventDefault(); $('tkNAddI').click(); } });
-  root.addEventListener('input', e => { if (e.target.id === 'tkQ') { TK.q = e.target.value; tkDraw(); } });
+  root.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.isComposing) return; if (e.target.id === 'tkCmT') { if (e.shiftKey) return; e.preventDefault(); $('tkCmS').click(); } if (e.target.id === 'tkNewItem') { e.preventDefault(); $('tkAddI').click(); } if (e.target.id === 'tkNIt') { e.preventDefault(); $('tkNAddI').click(); } });
+  root.addEventListener('input', e => { if (e.target.id === 'tkQ') { TK.q = e.target.value; tkDraw(); } if (e.target.id === 'tkCmT') tkCmGrow(); });
   $('tkNewForm').addEventListener('submit', tkNewSave);
   $('tkNewDlg').addEventListener('change', e => { if (e.target.id === 'tkNPj' && TK.nw) TK.nw.proj = e.target.value; }); // CT18
   for (const id of ['tkNCancel', 'tkNCancelX']) $(id).onclick = () => { $('tkNewDlg').close(); TK.nw = null; };

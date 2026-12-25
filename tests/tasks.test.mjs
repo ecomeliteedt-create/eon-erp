@@ -174,7 +174,7 @@ await test('comments: plain text, 500 per task at most, each one an activity row
   eq((await a.T('ub', 'comment', { id: t.id, text: 'x'.repeat(2001) })).status, 400, 'too long');
   eq((await a.T('ub', 'comment', { id: t.id, text: 42 })).status, 400, 'not text');
   const ins = a.DB.raw.prepare('INSERT INTO task_comments (task_id, uid, text, at) VALUES (?, ?, ?, ?)');
-  for (let i = 1; i < 499; i++) ins.run(t.id, 'ua', 'Comment ' + i, Date.now()); // with the one above: 499 comments
+  for (let i = 1; i < 499; i++) ins.run(t.id, 'ua', 'Comment ' + i, Date.now() - 3600000); // with the one above: 499 comments (written an hour ago: the per-minute limit of R23 is not what is tested here)
   eq(a.DB.raw.prepare('SELECT COUNT(*) AS n FROM task_comments WHERE task_id = ?').get(t.id).n, 499);
   const last = await a.T('ua', 'comment', { id: t.id, text: 'The 500th' });
   eq(last.status, 200, 'the 500th is fine');

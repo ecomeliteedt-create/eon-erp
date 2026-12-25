@@ -113,7 +113,7 @@ await test('CT45: a task comment can be deleted by the person who wrote it or by
   eq(g.activity.filter(x => x.what === 'comment deleted').length, 2, 'the activity says a comment was deleted');
   const other = (await a.T('ua', 'create', { title: 'Another task' })).body.task;
   eq((await a.T('ub', 'comment-del', { id: other.id, comment_id: c2.id })).status, 404, 'a task that is not mine is not found');
-  for (let i = 0; i < 500; i++) a.set('INSERT INTO task_comments (task_id, uid, text, at) VALUES (?, ?, ?, ?)', t.id, 'ub', 'note ' + i, Date.now());
+  for (let i = 0; i < 500; i++) a.set('INSERT INTO task_comments (task_id, uid, text, at) VALUES (?, ?, ?, ?)', t.id, 'ub', 'note ' + i, Date.now() - 3600000);
   eq((await a.T('ub', 'comment', { id: t.id, text: 'one too many' })).status, 400, 'full at 500');
   const first = a.one('SELECT id FROM task_comments WHERE task_id = ? ORDER BY id LIMIT 1', t.id).id;
   eq((await a.T('ub', 'comment-del', { id: t.id, comment_id: first })).status, 200); eq((await a.T('ub', 'comment', { id: t.id, text: 'room again' })).status, 200, 'after a delete there is room again');
@@ -263,6 +263,43 @@ await test('CT109 and CT77: the list of tasks and the file clean-up read through
   const p2 = plan("SELECT t.id FROM tasks t WHERE t.project_id = 'p' ORDER BY t.updated_at DESC, t.id DESC LIMIT 201"); ok(/tasks_proj_updated/.test(p2) && !/TEMP B-TREE/.test(p2), p2);
   const p3 = plan("DELETE FROM chat_files WHERE fid = 'x' AND NOT EXISTS (SELECT 1 FROM chat_msgs m WHERE m.kind IN ('file','voice') AND json_extract(m.meta,'$.fid') = 'x')"); ok(/chat_msgs_fid/.test(p3), p3);
   for (const f of ['schema-tasks.sql', 'schema-chat-a.sql']) for (const l of readFileSync(path.join(root, f), 'utf8').split('\n').filter(x => /^CREATE (UNIQUE )?INDEX/.test(x))) ok(/IF NOT EXISTS/.test(l), 'safe to run twice: ' + l);
+});
+
+/* ---------- rows handed over by the EON agent (their list, our files) ---------- */
+await test('R81: the people a task can be given to come from Tasks itself: me too, a person without chat too, not an EDP-only person', async () => {
+  const a = await app();
+  a.seed('roles', 'edponly', { name: 'EDP desk', rights: { edp: 'va' } });
+  a.seed('ops', 'ud', { name: 'Dina NoChat', role: 'nochat' }); a.seed('ops', 'ue', { name: 'Esha Edp', role: 'edponly' }); a.seed('ops', 'uz', { name: 'Zed Paused', role: 'staff', active: false });
+  const r = await a.TG('people', 'ud'); eq(r.status, 200, 'a person without the chat right can open the list');
+  const ids = r.body.people.map(p => p.id).sort(); ok(ids.includes('ud'), 'the asker is in it (a task for myself)'); ok(ids.includes('ua') && ids.includes('ux'));
+  ok(!ids.includes('ue'), 'an EDP-only person is not'); ok(!ids.includes('uz'), 'nor a paused one');
+  eq(Object.keys(r.body.people[0]).sort(), ['id', 'name'], 'id and name, nothing else');
+  eq((await a.T('ud', 'create', { title: 'For myself', assignees: ['ud'] })).status, 200, 'and the server takes each of them');
+  eq((await a.TG('people', 'ue')).status, 403, 'an EDP-only person has no Tasks');
+});
+
+await test('R23: one person makes 30 tasks, or writes 30 comments on a task, in a minute at most', async () => {
+  const a = await app();
+  for (let i = 0; i < 30; i++) a.set("INSERT INTO tasks (id, title, status, priority, due, due_time, by_uid, created_at, updated_at, repeat, description, source) VALUES (?, 'Made-up', 'todo', 'normal', '', '', 'ua', ?, ?, 'never', '', 'manual')", 'tk_made_up_' + String(i).padStart(4, '0'), Date.now(), Date.now());
+  eq((await a.T('ua', 'create', { title: 'One more' })).status, 429, 'the 31st in a minute waits'); eq((await a.T('ub', 'create', { title: 'Another person' })).status, 200, 'another person is not held up');
+  a.set('UPDATE tasks SET created_at = created_at - 61000'); const t = await a.T('ua', 'create', { title: 'A minute later' }); eq(t.status, 200);
+  for (let i = 0; i < 30; i++) a.set('INSERT INTO task_comments (task_id, uid, text, at) VALUES (?, ?, ?, ?)', t.body.task.id, 'ua', 'note ' + i, Date.now());
+  eq((await a.T('ua', 'comment', { id: t.body.task.id, text: 'too fast' })).status, 429);
+});
+
+await test('R79: the last pin taken off, the last mute turned off: the device hears of it', async () => {
+  const a = await app(), c = await a.group('ua', ['ub']), m = await a.say(c, 'ua', 'to pin');
+  await a.P('pin', { id: m.id }, 'ua'); const v1 = (await a.poll('ub')).v;
+  await a.P('pin', { id: m.id, on: false }, 'ua'); const p = await a.poll('ub', v1);
+  eq(p.chats.map(x => x.id), [c], 'the chat is in the answer'); eq(p.one('bx'), null, 'with no pin note: the app reads that as "no pins" (chat-b.js)');
+  await a.P('emute', { c, for: 'on' }, 'ub'); const v2 = (await a.poll('ub')).v; await a.P('emute', { c, for: 'off' }, 'ub');
+  eq((await a.poll('ub', v2)).one('emute').m, {}, 'an empty mute list arrives, and clears the mute on the other device');
+});
+
+await test('R108: new announcement chats are limited like new groups', async () => {
+  const a = await app(); let last;
+  for (let i = 0; i < 11; i++) last = await a.P('dann', { name: 'Notices ' + i, members: ['ua'] }, 'ux');
+  eq(last.status, 429);
 });
 
 done();

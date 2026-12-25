@@ -1798,6 +1798,7 @@ CHAT_POST.dann = async (u, env, b) => {
   if (!name) return fail(400, 'invalid_argument', 'Enter a name (' + CHAT_NAME + ' letters at most, no < or >)');
   const list = evr ? Object.keys(people) : chatList(b.members, CHAT_GROUP), mem = list && list.filter(x => x !== u.op);
   if (!mem || (!evr && (!mem.length || mem.length > CHAT_GROUP - 1 || mem.some(x => !Object.prototype.hasOwnProperty.call(people, x))))) return fail(400, 'invalid_argument', 'Choose 1 to ' + (CHAT_GROUP - 1) + ' members who are on chat');
+  if (!(await chatbRate(env, u, 'group', CHAT_GROUPS_PER_MIN))) return fail(429, 'rate_limited', 'Too many new groups in a short time. Wait a minute and try again.'); // R108: the limit of new groups
   const id = chatNew(), now = Date.now();
   await env.DB.batch([env.DB.prepare(`INSERT INTO chat_rooms (id, kind, name, by, at, ver, last) VALUES (?, 'g', ?, ?, ?, ${CHAT_NEXT}, 0)`).bind(id, name, u.op, now),
     env.DB.prepare('INSERT INTO chat_ann (chat, evr) VALUES (?, ?)').bind(id, evr ? 1 : 0),
@@ -2056,6 +2057,7 @@ const TASK_LBL = { todo: 'To do', doing: 'In progress', waiting: 'Waiting', done
 const TASK_MAX = { title: 200, desc: 5000, items: 50, itemText: 200, assignees: 20, comments: 500, commentText: 2000, projects: 200, projectName: 60, page: 200, activity: 300 };
 const TASK_ID = /^[A-Za-z0-9_-]{20}$/, TASK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/, TASK_CTRL = /[\u0000-\u001f\u007f]/, TASK_CTRL_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const taskNew = () => b64u(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(15)))); // 120 random bits
+const TASK_PER_MIN = 30, taskBusy = () => fail(429, 'rate_limited', 'Too many in a short time. Wait a minute and try again.'); // R23
 const TASK_MIN_DUE = '2020-01-01', TASK_MAX_DUE = '2099-12-31'; // CT21
 const istToday = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
 const addDays = (ymd, n) => { const d = new Date(ymd + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -2140,6 +2142,7 @@ async function taskVals(env, b, was) {
 async function taskCreate(u, env, b) {
   const r = await taskVals(env, b, null); if (r.err) return taskErr(r.err);
   const o = r.v, id = taskNew(), now = Date.now();
+  if ((await env.DB.prepare('SELECT COUNT(*) AS n FROM tasks WHERE by_uid = ?1 AND created_at > ?2').bind(u.op, now - 60000).first()).n >= TASK_PER_MIN) return taskBusy(); // R23
   const st = [env.DB.prepare(`INSERT INTO tasks (id, title, status, priority, due, due_time, project_id, by_uid, created_at, updated_at, done_at, repeat, description, source)
     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13)`).bind(id, o.title, o.status, o.priority, o.due, o.due_time, o.project_id, u.op, now, o.status === 'done' ? now : null, o.repeat, o.description, o.source)];
   o.assignees.forEach(a => st.push(env.DB.prepare('INSERT OR IGNORE INTO task_assignees (task_id, uid) VALUES (?1, ?2)').bind(id, a.uid)));
@@ -2215,6 +2218,7 @@ async function taskStatus(u, env, b) {
 async function taskComment(u, env, b) {
   if (typeof b.id !== 'string' || !b.id) return taskErr('Bad task id');
   const was = await taskOf(env, u, b.id); if (!was) return taskGone();
+  if ((await env.DB.prepare('SELECT COUNT(*) AS n FROM task_comments WHERE task_id = ?3 AND uid = ?1 AND at > ?2').bind(u.op, Date.now() - 60000, was.id).first()).n >= TASK_PER_MIN) return taskBusy(); // R23
   const text = typeof b.text === 'string' ? b.text.replace(/\r\n?/g, '\n').trim() : '';
   if (!text || text.length > TASK_MAX.commentText || TASK_CTRL_TEXT.test(text)) return taskErr('Write a comment (2,000 letters at most)');
   const now = Date.now();
@@ -2292,6 +2296,18 @@ async function edpOnlyOp(env, o) {
   const r = rightsOf(o, await roleRow(env, o.role || 'staff'));
   return !!(r.R && r.R.edp) && Object.keys(r.R).every(k => k === 'edp' || k === 'chat' || !r.R[k]);
 }
+// R81: GET /api/tasks/people: everyone a task can be given to, the asker included: active users who have Tasks (the rule of taskVals: not EDP-only).
+async function taskPeople(u, env) {
+  const [{ results: ops }, { results: roles }] = await env.DB.batch([env.DB.prepare("SELECT id, data FROM docs WHERE col='ops' AND deleted=0"), env.DB.prepare("SELECT id, data FROM docs WHERE col='roles' AND deleted=0")]);
+  const RD = {}, out = [];
+  for (const r of roles) try { RD[r.id] = JSON.parse(r.data); } catch (e) {}
+  for (const r of ops) { let o; try { o = JSON.parse(r.data); } catch (e) { continue; }
+    if (!o || typeof o !== 'object' || o.active === false || o.active === 0) continue;
+    const lv = levelOf(o), RO = rightsOf(o, RD[o.role || 'staff'] || null);
+    if (lv !== 'admin' && !!(RO.R && RO.R.edp) && Object.keys(RO.R).every(k => k === 'edp' || k === 'chat' || !RO.R[k])) continue; // EDP-only: the rule of edpOnlyOp
+    out.push({ id: r.id, name: String(o.name || '') }); }
+  return json({ people: out });
+}
 async function taskProjects(env) {
   const { results } = await env.DB.prepare('SELECT id, name, created_by, created_at FROM task_projects ORDER BY name COLLATE NOCASE LIMIT ?1').bind(TASK_MAX.projects).all();
   return json({ projects: results });
@@ -2342,11 +2358,12 @@ const TASK_POST = { create: taskCreate, update: taskUpdate, status: taskStatus, 
 async function tasksRoute(u, env, request, url, parts) {
   if (!coOk(u, 'tasks')) return fail(403, 'permission_denied', 'Tasks are not on for your role');
   const b = parts[1] || '';
-  if (request.method === 'HEAD' && ['list', 'get', 'projects'].includes(b)) return new Response(null, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } }); // a HEAD costs no query
+  if (request.method === 'HEAD' && ['list', 'get', 'projects', 'people'].includes(b)) return new Response(null, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } }); // a HEAD costs no query
   if (request.method === 'GET' || request.method === 'HEAD') {
     if (b === 'list') return await taskList(u, env, url);
     if (b === 'get') return await taskGet(u, env, url);
     if (b === 'projects') return await taskProjects(env);
+    if (b === 'people') return await taskPeople(u, env);
     return fail(404, 'not_found', 'Unknown');
   }
   if (request.method !== 'POST') return fail(405, 'method_not_allowed', 'Use GET or POST', { allow: 'GET, POST' });
