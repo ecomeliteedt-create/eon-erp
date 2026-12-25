@@ -5,7 +5,7 @@
    the page is in front, every 30 s otherwise (for the unread badge and pop-ups), and loads a chat's messages a page at a time.
    Photos use the same small-JPEG rules as the app's other photos (imgToData, 700,000 letters at most) and are fetched when shown.
    Right: 'chat' (Roles & rights; on unless unticked). The server checks membership on every request. Loaded after edp.js. */
-const TC = { on: false, v: 0, me: '', chats: {}, M: {}, open: '', sel: 0, re: null, ph: '', imgs: {}, t: 0, p: null, fails: 0, mark: 0, first: true, q: '', draft: {}, sigL: null, sigM: null, sigH: null, reading: false, people: [], nd: { mode: 'one', q: '', pick: new Set() }, info: { add: false, pick: new Set() } };
+const TC = { on: false, v: 0, me: '', chats: {}, M: {}, open: '', sel: 0, re: null, ph: '', imgs: {}, t: 0, p: null, fails: 0, mark: -1, first: true, q: '', draft: {}, sigL: null, sigM: null, sigH: null, reading: false, people: [], nd: { mode: 'one', q: '', pick: new Set() }, info: { add: false, pick: new Set() } };
 /* ----- places where another feature plugs in (each from its own file, loaded after this one) -----
    TC_KIND[kind] = { html(c, m) → HTML of the message's body (escape what you show: esc()), prev(m) → one line of text for the chat list and quotes }
        how a message of that kind is drawn (m.kind, m.meta come from the server: CHAT_KINDS in the API file). 'text' is built in.
@@ -24,7 +24,7 @@ const tcPhone = () => matchMedia('(max-width:700px)').matches;
 const tcOthers = c => (c.members || []).filter(m => m.id !== TC.me);
 const tcTitle = c => c.kind === 'g' ? c.name || 'Group' : (tcOthers(c)[0] || {}).name || 'User';
 const tcWho = (c, id) => id === TC.me ? 'You' : ((c.all || c.members || []).find(m => m.id === id) || {}).name || 'Former member'; // all: with those who left, so their old messages keep their name
-const tcIni = n => { const w = String(n || '?').trim().split(/\s+/); return ((w[0] || '?')[0] + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase(); };
+const tcIni = n => { const w = String(n || '?').trim().split(/\s+/), f = x => [...(x || '?')][0] || '?'; return (f(w[0]) + (w.length > 1 ? f(w[w.length - 1]) : '')).toUpperCase(); }; // [...x][0]: a whole sign, also an emoji (two code units)
 const tcHue = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
 const tcAv = (c, cls = '') => c.kind === 'g' ? `<span class="tcav g ${cls}" aria-hidden="true">👥</span>` : `<span class="tcav ${cls}" style="--h:${tcHue(tcTitle(c))}" aria-hidden="true" data-noi18n>${esc(tcIni(tcTitle(c)))}</span>`;
 const tcDayOf = t => ymd(new Date(t));
@@ -64,19 +64,22 @@ TC_EV.chat = (e, x) => { const c = e.chat, prev = TC.chats[c.id]; c.all = c.memb
   if (x.since > 0 && c.last && !c.last.del && c.last.u !== TC.me && c.unread > 0 && (!prev || !prev.last || c.last.id > prev.last.id)) tcNotify(c);
   // this answer has no messages for the chat: what is loaded of it is out of date
   // (any change counts, not only a new newest message: an older message may have been deleted, and this device would go on showing it)
-  if (c.id !== x.c && TC.M[c.id] && TC.M[c.id].loaded) { if (c.id === TC.open && tab === 'chat') tcLoad(c.id); else { const S = TC.M[c.id]; S.loaded = false; S.more = false; S.list = S.list.filter(m => m.pend); if (S.busy) S.again = true; } } }; // loaded again when it is opened; messages still to be sent (or not sent) stay
+  if (c.id !== x.c && TC.M[c.id] && TC.M[c.id].loaded) { if (c.id === TC.open && tab === 'chat') tcLoad(c.id); else { const S = TC.M[c.id]; S.loaded = false; S.more = false; S.list = S.list.filter(m => m.pend); if (S.busy) S.again = true; } }
+  else if (c.id !== x.c && x.since > 0 && TC.M[c.id] && TC.M[c.id].busy) TC.M[c.id].again = true; }; // its first page is on its way and may have been read before this change (a delete, a card): load once more // loaded again when it is opened; messages still to be sent (or not sent) stay
 TC_EV.msg = (e, x) => { x.msgs.push(e.m); };
 function tcTake(j, since) {
   if (j.reset) { TC.v = 0; TC.chats = {}; TC.M = {}; TC.first = true; TC.fails = 1; return; } // the server's numbers started again: load everything again on the next ask
   if (j.me) TC.me = j.me;
   const x = { since, c: j.c || '', msgs: [] }; let chg = false;
   for (const e of j.ev || []) { const f = TC_EV[e.k]; if (f) try { if (f(e, x) !== false) chg = true; } catch (err) { console.error(err); } }
-  if (x.c && TC.M[x.c] && TC.M[x.c].loaded) { if (j.stale) tcLoad(x.c); else if (x.msgs.length) tcMerge(TC.M[x.c], x.msgs); }
+  if (x.c && TC.M[x.c] && TC.M[x.c].loaded) { if (j.stale) { const S = TC.M[x.c]; S.loaded = false; S.more = false; S.list = S.list.filter(m => m.pend); TC.sigM = null; tcLoad(x.c); } // the older pages too: a message deleted there would stay on screen
+    else if (x.msgs.length) tcMerge(TC.M[x.c], x.msgs); }
   TC.v = j.v;
   if (chg || TC.first) { TC.first = false; tcBadge(); if (tab === 'chat') renderTab(); }
 }
 function tcMerge(S, msgs) {
-  const by = new Map(S.list.map(m => [m.id, m]));
+  const mine = new Set(msgs.filter(m => m.cid && m.u === TC.me).map(m => m.cid)); // my own messages as the server has them: the copy that still says "sending" or "not sent" (the answer to the send was lost) goes
+  const by = new Map(S.list.filter(m => !(m.pend && mine.has(m.cid))).map(m => [m.id, m]));
   msgs.forEach(m => by.set(m.id, m));
   S.list = [...by.values()].sort((a, b) => (a.pend ? 1 : 0) - (b.pend ? 1 : 0) || (a.pend ? a.at - b.at : a.id - b.id));
 }
@@ -143,7 +146,7 @@ function tcDrawConv() {
     let day = '', lastU = '', marked = false; const by = new Map(S.list.map(m => [m.id, m]));
     for (const m of S.list) {
       const d = tcDayOf(m.at); if (d !== day) { day = d; lastU = ''; h += `<div class="tcd"><span>${esc(tcDayName(d))}</span></div>`; }
-      if (!marked && TC.mark > 0 && !m.pend && m.id > TC.mark && m.u !== TC.me) { marked = true; lastU = ''; h += '<div class="tcd tcnew"><span>New messages</span></div>'; }
+      if (!marked && TC.mark >= 0 && !m.pend && m.id > TC.mark && m.u !== TC.me) { marked = true; lastU = ''; h += '<div class="tcd tcnew"><span>New messages</span></div>'; }
       h += tcMsgHtml(c, m, c.kind === 'g' && m.u !== TC.me && m.u !== lastU, by); lastU = m.u;
     }
     if (!S.list.length) h = '<p class="empty">No messages yet. Say hello.</p>';
@@ -161,6 +164,7 @@ function tcDrawConv() {
   // the reply and photo strips above the message box
   $('tcRe').hidden = !TC.re; if (TC.re) { $('tcReWho').textContent = tcWho(c, TC.re.u); $('tcReTx').textContent = tcPrev(c, TC.re); }
   $('tcPh').hidden = !TC.ph; if (TC.ph && $('tcPhImg').getAttribute('src') !== TC.ph) $('tcPhImg').src = TC.ph;
+  if (!S || !S.loaded) TC.jump = true; // still loading: the first drawing of the messages themselves goes to the "New messages" line (or to the end), not this placeholder
   // read mark: the chat is open and in front, so everything loaded counts as read
   if (S && S.loaded && tab === 'chat' && !document.hidden) { const top = S.list.filter(m => !m.pend && m.u !== TC.me).pop(); if (top && top.id > (c.seen || 0)) tcRead(c.id, top.id); }
 }
@@ -188,13 +192,19 @@ if (window.visualViewport) { visualViewport.addEventListener('resize', tcSize); 
 function tcOpen(id) {
   if (TC.open && $('tcIn')) TC.draft[TC.open] = $('tcIn').value;
   TC.open = Object.prototype.hasOwnProperty.call(TC.chats, id) ? id : ''; TC.sel = 0; TC.re = null; TC.ph = ''; TC.sigM = null; $('tcDown').hidden = true;
-  const c = TC.chats[TC.open]; TC.mark = c && c.unread ? c.seen || 0 : 0;
+  const c = TC.chats[TC.open]; TC.mark = c && c.unread ? c.seen || 0 : -1; // -1: no "New messages" line (0 = nothing of this chat was read yet: the line goes above its first message)
   $('tcIn').value = (c && TC.draft[c.id]) || ''; tcGrow();
   if (c && !(TC.M[c.id] && TC.M[c.id].loaded)) tcLoad(c.id);
 }
 function tcGrow() { const t = $('tcIn'); t.style.height = 'auto'; t.style.height = Math.min(132, Math.max(44, t.scrollHeight + 2)) + 'px'; }
-async function tcPost(c, m) {
+const TC_Q = {}; // per chat: the send that is on its way. The next one waits for it, so messages arrive in the order they were written
+function tcPost(c, m) {
   m.fail = false; if (tab === 'chat' && TC.open === c) tcDraw();
+  const go = () => tcPost1(c, m), p = TC_Q[c] = (TC_Q[c] || Promise.resolve()).then(go, go);
+  p.then(() => { if (TC_Q[c] === p) delete TC_Q[c]; }); return p;
+}
+async function tcPost1(c, m) {
+  { const S = TC.M[c]; if (S && !S.list.includes(m)) return; } // it was sent meanwhile (the server's copy came with the news) or removed
   try {
     const j = await tcApi('send', { c, text: m.t, img: m.local || null, re: m.re ? m.re.id : null, cid: m.cid, ...(m.kind && m.kind !== 'text' ? { kind: m.kind, meta: m.meta } : m.meta ? { meta: m.meta } : {}) });
     const S = TC.M[c]; if (j.msg.img && m.local) TC.imgs[j.msg.id] = m.local;
@@ -208,7 +218,7 @@ function tcPush(cid0, f) {
   const c = TC.chats[cid0]; if (!c) return null;
   const S = TC.M[c.id] = TC.M[c.id] || { list: [], more: false, loaded: false, busy: false }; // may be sent while the older messages are still loading
   const cid = uid('m'), r = f.re, m = { id: 'p' + cid, cid, pend: true, c: c.id, u: TC.me, at: Date.now(), kind: f.kind || 'text', meta: f.meta ?? null, t: f.text || '', img: f.img ? 1 : 0, local: f.img || '', re: r ? { id: r.id, u: r.u, kind: r.kind, t: r.t, img: r.img, del: r.del } : null, del: 0 };
-  S.list.push(m); if (c.id === TC.open) { TC.sel = 0; TC.mark = 0; TC.jump = true; }
+  S.list.push(m); if (c.id === TC.open) { TC.sel = 0; TC.mark = -1; TC.jump = true; }
   tcPost(c.id, m); return m;
 }
 function tcSend() {
@@ -222,8 +232,9 @@ $('tcForm').onsubmit = e => { e.preventDefault(); tcSend(); $('tcIn').focus(); }
 $('tcIn').addEventListener('input', tcGrow);
 $('tcIn').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !tcPhone()) { e.preventDefault(); tcSend(); } });
 $('tcFile').onchange = async () => {
-  const f = $('tcFile').files[0]; $('tcFile').value = ''; if (!f) return;
+  const f = $('tcFile').files[0], c0 = TC.open; $('tcFile').value = ''; if (!f) return;
   try { let d = await imgToData(f, 1400, 1400, .7); if (d.length > TC_IMG) d = await imgToData(f, 1000, 1000, .6);
+    if (TC.open !== c0) return; // the chat was left while the photo was being made small: it is not put into another chat
     if (d.length > TC_IMG || !safeImg(d)) return toast('Photo is too large. Try a smaller photo.');
     TC.ph = d; tcDraw(); $('tcIn').focus(); }
   catch (e) { toast('This file is not a photo the app can read.'); }
@@ -308,7 +319,7 @@ $('tcIAdd').onclick = async () => { TC.info.add = true; TC.info.pick = new Set()
 $('tcIAddList').addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.ak; if (k) e.target.checked ? TC.info.pick.add(k) : TC.info.pick.delete(k); });
 $('tcIAddGo').onclick = async () => { if (!TC.info.pick.size) return $('tcIErr').textContent = 'Tick who to add.'; if (await tcEdit({ add: [...TC.info.pick] })) { TC.info = { add: false, pick: new Set() }; tcDrawInfo(); toast('Added to the group'); } };
 $('tcIMem').addEventListener('click', async e => { const b = e.target.closest('[data-rm]'); if (!b) return; const c = TC.chats[TC.open], m = c && c.members.find(x => x.id === b.dataset.rm); if (!m) return;
-  $('tcInfoDlg').close(); const yes = await confirm2('Remove ' + m.name + ' from ' + c.name + '?', 'They will no longer see this group or its messages.', 'Remove'); $('tcInfoDlg').showModal(); if (yes && await tcEdit({ remove: [m.id] })) toast(m.name + ' removed'); });
+  $('tcInfoDlg').close(); const yes = await confirm2('Remove ' + m.name + ' from ' + c.name + '?', 'They will no longer see this group or its messages.', 'Remove'); $('tcInfoDlg').showModal(); if (yes && await tcEdit({ remove: [m.id] })) toast(m.name + ' removed from the group'); });
 $('tcILeave').onclick = async () => { const c = TC.chats[TC.open]; if (!c) return; $('tcInfoDlg').close();
   if (!(await confirm2('Leave ' + c.name + '?', 'You will no longer see this group or its messages. Someone in the group can add you again.', 'Leave group'))) return $('tcInfoDlg').showModal();
   try { await tcApi('leave', { c: c.id }); delete TC.chats[c.id]; delete TC.M[c.id]; TC.open = ''; location.hash = 'chat'; tcBadge(); toast('You left ' + c.name); } catch (x) { toast(failMsg(x)); } };

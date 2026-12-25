@@ -225,10 +225,14 @@ const TC_FWD = { text: true };
   // The mentions of a text about to be sent: the people chosen from the list whose @name is still in the text (or a member's full name typed
   // after @ when only one member has that name), and @all in a group.
   function atOf(c, text) {
-    const others = tcOthers(c), at = new Set(), P = B.pick[c.id];
-    if (P) for (const [id, name] of P) if (text.includes('@' + name) && others.some(p => p.id === id)) at.add(id);
-    const low = text.toLowerCase();
-    if (low.includes('@')) for (const p of others) { const n = String(p.name || '').trim().toLowerCase(); if (n.length > 1 && !at.has(p.id) && new RegExp('(^|[\\s(])@' + reEsc(n) + '(?![\\w])').test(low) && others.filter(o => String(o.name || '').trim().toLowerCase() === n).length === 1) at.add(p.id); }
+    const others = tcOthers(c), at = new Set(), P = B.pick[c.id], N = new Map(), low = s => String(s || '').trim().toLowerCase();
+    // names to look for, each with the people it stands for: those chosen from the list, and a member's full name when only one member has it
+    if (P) for (const [id, name] of P) if (others.some(p => p.id === id)) { const n = low(name); if (n) N.set(n, [...(N.get(n) || []), id]); }
+    for (const p of others) { const n = low(p.name); if (n.length > 1 && !N.has(n) && others.filter(o => low(o.name) === n).length === 1) N.set(n, [p.id]); }
+    // the longest name first, and what it matched is taken out of the text: "@Bala Demo" is not also a mention of the member called "Bala"
+    let rest = text.toLowerCase();
+    if (rest.includes('@')) for (const n of [...N.keys()].sort((a, b) => b.length - a.length)) { const re = new RegExp('(^|[\\s(])@' + reEsc(n) + '(?![\\w])', 'g'); if (!re.test(rest)) continue; re.lastIndex = 0;
+      N.get(n).forEach(id => at.add(id)); rest = rest.replace(re, (m, p) => p + ' '.repeat(m.length - p.length)); }
     const all = c.kind === 'g' && /(^|[\s(])@all(?![\w])/i.test(text), ids = [...at].slice(0, AT_MAX);
     return ids.length || all ? { ...(ids.length ? { at: ids } : {}), ...(all ? { all: 1 } : {}) } : null;
   }

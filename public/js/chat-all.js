@@ -84,6 +84,31 @@
     box.addEventListener('click', e => { if (held && Date.now() - held < 1200) { held = 0; e.stopPropagation(); e.preventDefault(); } }, true); // the finger lifting after a hold is not a tap
     box.addEventListener('contextmenu', e => { const row = e.target.closest('.tcb[data-m]'); if (!row || e.target.closest('a,input,textarea')) return; e.preventDefault(); stop(); if (String(TC.sel) !== row.dataset.m && pick(row)) held = e.pointerType === 'mouse' || e.button === 2 ? 0 : Date.now(); }); }
 
-  { const d0 = tcDrawConv; tcDrawConv = function () { d0(); fold(); X.upd(); if (!TC.chats[TC.open] || ro(TC.chats[TC.open])) shut(); }; }
+  /* ----- the keyboard: Up / Down move between messages, Enter or Space opens a message's options, Esc closes them ----- */
+  { const box = $('tcMsgs'), bb = () => [...box.querySelectorAll('.tcb[data-m] > .tcbb')];
+    const close = id => { TC.sel = 0; tcDraw(); const el = [...box.querySelectorAll('.tcb[data-m]')].find(x => x.dataset.m === String(id)); if (el) el.querySelector('.tcbb').focus({ preventScroll: true }); };
+    box.addEventListener('keydown', e => {
+      const t = e.target, row = t.closest && t.closest('.tcb[data-m]'); if (!row || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'Escape' && TC.sel) { e.preventDefault(); e.stopPropagation(); return close(TC.sel); }
+      if (!t.classList.contains('tcbb')) return;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { const all = bb(), i = all.indexOf(t), n = all[i + (e.key === 'ArrowUp' ? -1 : 1)]; if (n) { e.preventDefault(); n.focus(); } return; }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); const c = TC.chats[TC.open], S = c && TC.M[c.id], m = S && S.list.find(x => String(x.id) === row.dataset.m); if (!m || m.del || (m.pend && !m.fail)) return;
+        if (TC.sel === m.id) return close(m.id);
+        TC.sel = m.id; X.all = 0; tcDraw(); const b = box.querySelector('.tcb.sel .tcbbar button, .tcb.sel .tca button'); if (b) b.focus(); } });
+    document.addEventListener('keydown', e => { if (e.key !== 'Escape' || !TC.sel || tab !== 'chat' || document.querySelector('dialog[open]') || form.classList.contains('tcxopen') || e.target.closest('#tcMsgs')) return; TC.sel = 0; tcDraw(); }); }
+
+  { const d0 = tcDrawConv; tcDrawConv = function () {
+      // the message whose options are open was deleted meanwhile (or is no longer loaded): nothing stays picked, the other messages do not stay faded
+      if (TC.sel) { const S = TC.M[TC.open], m = S && S.list.find(x => x.id === TC.sel); if (!m || m.del) TC.sel = 0; }
+      const box = $('tcMsgs'), f = document.activeElement, fr = f && box.contains(f) ? f.closest('.tcb[data-m]') : null, fid = fr && fr.dataset.m, sig = TC.sigM;
+      d0(); fold(); X.upd(); if (!TC.chats[TC.open] || ro(TC.chats[TC.open])) shut();
+      // every message can be reached with the keyboard: the newest (or the one last used) with Tab, the others with the arrow keys
+      { const all = box.querySelectorAll('.tcb[data-m] > .tcbb'); if (all.length && !box.querySelector('.tcbb[tabindex="0"]')) { let on = fid && [...box.querySelectorAll('.tcb[data-m]')].find(x => x.dataset.m === fid); on = on ? on.querySelector('.tcbb') : all[all.length - 1];
+          all.forEach(el => el.setAttribute('tabindex', el === on ? '0' : '-1')); if (fid && sig !== TC.sigM && !box.contains(document.activeElement) && on && on.closest('.tcb').dataset.m === fid) on.focus({ preventScroll: true }); } } // the list was drawn again: the keyboard stays on its message
+      // the Group info window follows the group while it is open (a rename, someone added or removed by another person)
+      { const c = TC.chats[TC.open], d = $('tcInfoDlg'); if (c && d && d.open) { const s = c.id + '|' + c.name + '|' + c.by + '|' + c.members.map(m => m.id + ':' + m.name).join(); if (X.isig !== s) { X.isig = s; tcDrawInfo(); } } else X.isig = ''; }
+    }; }
+  $('tcMsgs').addEventListener('focusin', e => { const t = e.target; if (!t.classList || !t.classList.contains('tcbb')) return; // Tab comes back to the message last used
+    $('tcMsgs').querySelectorAll('.tcbb[tabindex="0"]').forEach(el => { if (el !== t) el.setAttribute('tabindex', '-1'); }); t.setAttribute('tabindex', '0'); });
   addEventListener('resize', () => { if (!narrow()) shut(); });
 }

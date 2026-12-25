@@ -11,7 +11,7 @@ const tccName = (c, id) => id === TC.me ? '<b>You</b>' : `<b data-noi18n>${esc(c
 function tccPut(msg, fresh) {
   const S = TC.M[msg.c], c = TC.chats[msg.c];
   if (S && (fresh || S.list.some(m => m.id === msg.id))) tcMerge(S, [msg]);
-  if (fresh && c) { if (!c.last || c.last.id < msg.id) c.last = { id: msg.id, u: msg.u, at: msg.at, kind: msg.kind, t: msg.t, img: 0, del: 0 }; if (c.id === TC.open) { TC.sel = 0; TC.mark = 0; TC.jump = true; } }
+  if (fresh && c) { if (!c.last || c.last.id < msg.id) c.last = { id: msg.id, u: msg.u, at: msg.at, kind: msg.kind, t: msg.t, img: 0, del: 0 }; if (c.id === TC.open) { TC.sel = 0; TC.mark = -1; TC.jump = true; } }
   if (tab === 'chat') tcDraw();
   tcNow();
 }

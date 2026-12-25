@@ -930,9 +930,9 @@ async function chatPeople(env) {
     if (levelOf(o) === 'admin' || (rightsOf(o, RD[o.role || 'staff'] || null).R.chat || '').includes('v')) out[r.id] = String(o.name || ''); }
   return out;
 }
-const CHAT_MSG = 'SELECT m.id, m.chat, m.uid, m.at, m.body, m.img, m.del, m.re, m.kind, m.meta, q.uid AS quid, substr(q.body, 1, 140) AS qbody, q.img AS qimg, q.del AS qdel, q.kind AS qkind FROM chat_msgs m LEFT JOIN chat_msgs q ON q.id = m.re AND q.chat = m.chat';
+const CHAT_MSG = 'SELECT m.id, m.chat, m.uid, m.at, m.body, m.img, m.del, m.re, m.kind, m.meta, m.cid, q.uid AS quid, substr(q.body, 1, 140) AS qbody, q.img AS qimg, q.del AS qdel, q.kind AS qkind FROM chat_msgs m LEFT JOIN chat_msgs q ON q.id = m.re AND q.chat = m.chat';
 const chatMeta = s => { if (!s) return null; try { return JSON.parse(s); } catch (e) { return null; } };
-const chatMsg = r => ({ id: r.id, c: r.chat, u: r.uid, at: r.at, kind: r.kind || 'text', t: r.del ? '' : r.body || '', img: r.del ? 0 : r.img ? 1 : 0, del: r.del ? 1 : 0, meta: r.del ? null : chatMeta(r.meta),
+const chatMsg = r => ({ id: r.id, c: r.chat, u: r.uid, at: r.at, kind: r.kind || 'text', t: r.del ? '' : r.body || '', img: r.del ? 0 : r.img ? 1 : 0, del: r.del ? 1 : 0, meta: r.del ? null : chatMeta(r.meta), ...(r.cid ? { cid: r.cid } : {}), // cid: the sending device's own id for the message, so that device knows its own message when the answer to the send was lost
   re: r.re && r.quid != null ? { id: r.re, u: r.quid, kind: r.qkind || 'text', t: r.qdel ? '' : r.qbody || '', img: r.qdel ? 0 : r.qimg ? 1 : 0, del: r.qdel ? 1 : 0 } : null });
 const chatList = (v, max) => Array.isArray(v) && v.length <= max && v.every(x => typeof x === 'string' && ID_RE.test(x)) ? [...new Set(v)] : null;
 const chatName = v => { const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : ''; return s && s.length <= CHAT_NAME && !/[<>]/.test(s) ? s : ''; };
@@ -958,12 +958,12 @@ async function chatPoll(u, env, url) {
   let reset = false; const mine = live.some(r => r.id === open);
   if (live.length) {
     const ids = JSON.stringify(live.map(r => r.id)), st = [
-      env.DB.prepare("SELECT m.chat, m.uid, m.seen, m.gone, json_extract(d.data,'$.name') AS n, COALESCE(json_extract(d.data,'$.active'), 1) AS act FROM chat_members m LEFT JOIN docs d ON d.col = 'ops' AND d.id = m.uid AND d.deleted = 0 WHERE m.chat IN (SELECT value FROM json_each(?)) ORDER BY m.at, m.uid").bind(ids),
+      env.DB.prepare("SELECT m.chat, m.uid, m.seen, m.gone, json_extract(d.data,'$.name') AS n, COALESCE(json_extract(d.data,'$.active'), 1) AS act, json_extract(d.data,'$.role') AS role, json_extract(rl.data,'$.rights.chat') AS rc FROM chat_members m LEFT JOIN docs d ON d.col = 'ops' AND d.id = m.uid AND d.deleted = 0 LEFT JOIN docs rl ON rl.col = 'roles' AND rl.id = COALESCE(json_extract(d.data,'$.role'), 'staff') AND rl.deleted = 0 WHERE m.chat IN (SELECT value FROM json_each(?)) ORDER BY m.at, m.uid").bind(ids),
       env.DB.prepare('SELECT id, chat, uid, at, kind, substr(body, 1, 140) AS body, img, del FROM chat_msgs WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(live.map(r => r.last).filter(Boolean)))];
     if (mine) st.push(env.DB.prepare(CHAT_MSG + ' WHERE m.chat = ? AND m.ver > ? ORDER BY m.id LIMIT 101').bind(open, since));
     const [mem, last, chg] = await env.DB.batch(st);
     const M = {}, L = {};
-    mem.results.forEach(r => (M[r.chat] = M[r.chat] || []).push({ id: r.uid, name: r.n == null ? (r.uid === 'dev' ? 'Admin' : 'Former user') : String(r.n), ...(r.gone ? { gone: 1 } : { seen: r.seen, ...((r.n == null && r.uid !== 'dev') || !r.act ? { off: 1 } : {}) }) })); // off: deleted or paused, cannot read any more ("read by everyone" does not wait for them) // those who left: the name only, for their old messages
+    mem.results.forEach(r => (M[r.chat] = M[r.chat] || []).push({ id: r.uid, name: r.n == null ? (r.uid === 'dev' ? 'Admin' : 'Former user') : String(r.n), ...(r.gone ? { gone: 1 } : { seen: r.seen, ...((r.n == null && r.uid !== 'dev') || !r.act || (r.role !== 'admin' && r.role !== 'super' && typeof r.rc === 'string' && !r.rc.includes('v')) ? { off: 1 } : {}) }) })); // off: deleted, paused, or in a role without the chat right (the rule of chatPeople): cannot read any more ("read by everyone" does not wait for them) // those who left: the name only, for their old messages
     last.results.forEach(r => L[r.chat] = { id: r.id, u: r.uid, at: r.at, kind: r.kind || 'text', t: r.del ? '' : r.body || '', img: r.del ? 0 : r.img ? 1 : 0, del: r.del ? 1 : 0 });
     live.forEach(r => ev.push({ k: 'chat', chat: { id: r.id, kind: r.kind, name: r.kind === 'g' ? r.name || '' : '', by: r.by, seen: r.seen, unread: r.unread, last: L[r.id] || null, members: M[r.id] || [] } }));
     if (mine) { if (chg.results.length > 100) reset = true; else chg.results.forEach(r => ev.push({ k: 'msg', m: chatMsg(r) })); }
@@ -1275,7 +1275,7 @@ CHAT_POST.fwd = async (u, env, b) => {
       st.push(chatBump(env, room.id),
         env.DB.prepare('INSERT INTO chat_msgs (chat, uid, at, body, img, re, ver, cid, kind, meta) VALUES (?1, ?2, ?3, ?4, ?5, NULL, (SELECT ver FROM chat_rooms WHERE id = ?1), ?6, ?7, ?8)').bind(room.id, u.op, now, String(r.text || '').slice(0, CHAT_TEXT), r.img ? 1 : 0, cid, x.m.kind || 'text', meta),
         env.DB.prepare('UPDATE chat_rooms SET last = (SELECT MAX(id) FROM chat_msgs WHERE chat = ?1) WHERE id = ?1').bind(room.id),
-        env.DB.prepare('UPDATE chat_members SET seen = (SELECT last FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND uid = ?2').bind(room.id, u.op),
+        env.DB.prepare('UPDATE chat_members SET seen = (SELECT last FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND uid = ?2 AND NOT EXISTS (SELECT 1 FROM chat_msgs x WHERE x.chat = ?1 AND x.id > chat_members.seen AND x.uid != ?2 AND x.del = 0)').bind(room.id, u.op), // a forward goes into a chat that is not open: what the others wrote there and I have not read stays unread
         ...(r.st || []), env.DB.prepare('SELECT id, last FROM chat_rooms WHERE id = ?').bind(room.id));
       at.push(st.length - 1);
     }
@@ -1528,9 +1528,10 @@ CHAT_GET.dsearch = async (u, env, url) => {
   if (top <= 0) top = (await env.DB.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS n FROM chat_msgs').first()).n;
   const lo = Math.max(1, top - CHATD_WIN);
   const { results } = await env.DB.prepare(`SELECT m.id, m.chat, m.uid, m.at, m.body FROM chat_msgs m JOIN chat_members mm ON mm.chat = m.chat AND mm.uid = ?1 AND mm.gone = 0
-    WHERE m.id >= ?2 AND m.id < ?3 AND m.del = 0 AND m.body IS NOT NULL AND instr(lower(m.body), ?4) > 0 ORDER BY m.id DESC LIMIT ?5`).bind(u.op, lo, top, q, CHATD_HITS + 1).all();
+    WHERE m.id >= ?2 AND m.id < ?3 AND m.del = 0 AND m.body IS NOT NULL AND instr(replace(replace(replace(lower(m.body), char(10), ' '), char(13), ' '), char(9), ' '), ?4) > 0 ORDER BY m.id DESC LIMIT ?5`).bind(u.op, lo, top, q, CHATD_HITS + 1).all();
   const full = results.length > CHATD_HITS, rows = results.slice(0, CHATD_HITS);
-  const hits = rows.map(r => { const body = String(r.body), i = Math.max(0, body.replace(/[A-Z]/g, c => c.toLowerCase()).indexOf(q)), a = Math.max(0, i - 40), z = Math.min(body.length, i + q.length + 80);
+  const half = (s, i) => i > 0 && i < s.length && /[\ud800-\udbff]/.test(s[i - 1]) && /[\udc00-\udfff]/.test(s[i]); // i would cut an emoji (two code units) in two
+  const hits = rows.map(r => { const body = String(r.body), i = Math.max(0, body.replace(/[A-Z]/g, c => c.toLowerCase()).replace(/[\n\r\t]/g, ' ').indexOf(q)); let a = Math.max(0, i - 40), z = Math.min(body.length, i + q.length + 80); if (half(body, a)) a--; if (half(body, z)) z++;
     return { id: r.id, c: r.chat, u: r.uid, at: r.at, s: (a ? '…' : '') + body.slice(a, z).replace(/\s+/g, ' ') + (z < body.length ? '…' : '') }; });
   return json({ q, hits, next: full ? rows[rows.length - 1].id : lo > 1 ? lo : 0 });
 };
