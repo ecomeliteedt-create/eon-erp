@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Elite Edition ERP</title>
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#e9eefc">
@@ -272,7 +272,7 @@
 <div class="tool card edptool"><div class="seg" id="edpSeg"><button type="button" data-edp="mc">Morning Check</button><button type="button" data-edp="dr">Daily Report</button><button type="button" data-edp="hist">History</button></div>
 <div class="edpdate" id="edpDateBox"><button type="button" id="edpPrev" aria-label="Day before">‹</button><input type="date" id="edpDate" aria-label="Report date"><button type="button" id="edpNext" aria-label="Day after">›</button><b id="edpDay"></b></div></div>
 <div id="edpBody"></div>
-<dialog id="edpPhDlg" class="edpph"><img id="edpPhImg" alt="Report photo"><div class="foot"><button type="button" id="edpPhX">Close</button></div></dialog>
+<dialog id="edpPhDlg" class="edpph" aria-label="Report photo"><img id="edpPhImg" alt="Report photo"><div class="foot"><button type="button" id="edpPhX">Close</button></div></dialog>
 </section>
 
 <!-- Team chat: direct and group chats between the app's users; drawn by js/chat.js -->
@@ -286,9 +286,9 @@
 <div class="tcstrip" id="tcPh" hidden><img id="tcPhImg" alt="Photo to send"><button type="button" id="tcPhX" aria-label="Remove photo">✕</button></div>
 <form class="tcf" id="tcForm" autocomplete="off"><label class="tcatt" title="Add photo"><span aria-hidden="true">📷</span><input type="file" id="tcFile" accept="image/*" aria-label="Add photo"></label><span class="tchb" id="tcBtns"></span><textarea id="tcIn" rows="1" maxlength="4000" placeholder="Message" aria-label="Message" enterkeyhint="enter"></textarea><button class="b-ind tcsend" id="tcSend" aria-label="Send" title="Send">➤</button></form></div></div>
 </div>
-<dialog id="tcBigDlg" class="edpph"><img id="tcBigImg" alt="Photo"><div class="foot"><button type="button" id="tcBigX">Close</button></div></dialog>
-<dialog id="tcNewDlg" class="sm"><div class="dlg"><h2>New chat</h2><div class="seg" id="tcNewSeg"><button type="button" data-nm="one">One person</button><button type="button" data-nm="grp">New group</button></div><input id="tcGName" maxlength="60" placeholder="Group name" aria-label="Group name" hidden><input type="search" id="tcNewQ" placeholder="Search people" aria-label="Search people" autocomplete="off"><div class="tcpl" id="tcNewList"></div><p class="err" id="tcNewErr"></p><div class="foot"><button type="button" id="tcNewX">Cancel</button><button type="button" class="b-ind" id="tcNewGo" hidden>Create group</button></div></div></dialog>
-<dialog id="tcInfoDlg" class="sm"><div class="dlg"><h2>Group info</h2><div class="tciname"><input id="tcIName" maxlength="60" aria-label="Group name"><button type="button" id="tcISave">Save name</button></div><p class="note" id="tcINote"></p><div class="tcpl" id="tcIMem"></div><button type="button" id="tcIAdd">+ Add people</button><div id="tcIAddBox" hidden><div class="tcpl" id="tcIAddList"></div><label class="tcp tcgap"><input type="checkbox" id="tcIHist"><span class="tcgapt"><b>Show them the earlier messages</b><small>If not ticked, they see only what is written from now on, and what they could already see before they left.</small></span></label><div class="foot"><button type="button" class="b-ind" id="tcIAddGo">Add to group</button></div></div><p class="err" id="tcIErr"></p><div class="foot"><button type="button" class="l tcdanger" id="tcILeave">Leave group</button><button type="button" id="tcIX">Close</button></div></div></dialog>
+<dialog id="tcBigDlg" class="edpph" aria-label="Photo"><img id="tcBigImg" alt="Photo"><div class="foot"><button type="button" id="tcBigX">Close</button></div></dialog>
+<dialog id="tcNewDlg" class="sm" aria-label="New chat"><div class="dlg"><h2>New chat</h2><div class="seg" id="tcNewSeg"><button type="button" data-nm="one">One person</button><button type="button" data-nm="grp">New group</button></div><input id="tcGName" maxlength="60" placeholder="Group name" aria-label="Group name" hidden><input type="search" id="tcNewQ" placeholder="Search people" aria-label="Search people" autocomplete="off"><div class="tcpl" id="tcNewList"></div><p class="err" id="tcNewErr"></p><div class="foot"><button type="button" id="tcNewX">Cancel</button><button type="button" class="b-ind" id="tcNewGo" hidden>Create group</button></div></div></dialog>
+<dialog id="tcInfoDlg" class="sm" aria-label="Group info"><div class="dlg"><h2>Group info</h2><div class="tciname"><input id="tcIName" maxlength="60" aria-label="Group name"><button type="button" id="tcISave">Save name</button></div><p class="note" id="tcINote"></p><div class="tcpl" id="tcIMem"></div><button type="button" id="tcIAdd">+ Add people</button><div id="tcIAddBox" hidden><div class="tcpl" id="tcIAddList"></div><label class="tcp tcgap"><input type="checkbox" id="tcIHist"><span class="tcgapt"><b>Show them the earlier messages</b><small>If not ticked, they see only what is written from now on, and what they could already see before they left.</small></span></label><div class="foot"><button type="button" class="b-ind" id="tcIAddGo">Add to group</button></div></div><p class="err" id="tcIErr"></p><div class="foot"><button type="button" class="l tcdanger" id="tcILeave">Leave group</button><button type="button" id="tcIX">Close</button></div></div></dialog>
 </section>
 
 <!-- RETURNS: parcels that come back from Myntra, Shopdeck, Flipkart, Meesho -->
@@ -309,7 +309,7 @@
 </div>
 <aside class="tk-det" id="tkDet" hidden aria-label="Task details"></aside>
 </div>
-<dialog id="tkNewDlg" class="tk-dlg"><form class="tk-form" id="tkNewForm" autocomplete="off">
+<dialog id="tkNewDlg" class="tk-dlg" aria-label="New task"><form class="tk-form" id="tkNewForm" autocomplete="off">
 <div class="tk-dh"><h2>New task</h2><span class="tk-sp"></span><button type="button" class="tk-x" id="tkNCancelX" aria-label="Close">✕</button></div>
 <label class="tk-lb">Title<input id="tkNT" maxlength="200" placeholder="For example: Count rack 4"></label>
 <div class="tk-lb">Assignees<div class="tk-fr" id="tkNAss"></div><button type="button" class="tk-btn" id="tkNAddP">+ Add person</button></div>
@@ -321,7 +321,7 @@
 <p class="err" id="tkNErr"></p>
 <div class="tk-foot"><span class="tk-sp"></span><button type="button" id="tkNCancel">Cancel</button><button type="submit" class="b-ind" id="tkNSave">Save</button></div>
 </form></dialog>
-<dialog id="tkPplDlg" class="tk-sheet"><div class="tk-dh"><h2>Add people</h2></div><div class="tk-pplist" id="tkPplList"></div><div class="tk-foot"><span class="tk-sp"></span><button type="button" id="tkPplCancel">Cancel</button><button type="button" class="b-ind" id="tkPplOk">Done</button></div></dialog>
+<dialog id="tkPplDlg" class="tk-sheet" aria-label="Add people"><div class="tk-dh"><h2>Add people</h2></div><div class="tk-pplist" id="tkPplList"></div><div class="tk-foot"><span class="tk-sp"></span><button type="button" id="tkPplCancel">Cancel</button><button type="button" class="b-ind" id="tkPplOk">Done</button></div></dialog>
 </section>
 
 <section id="v-finance" hidden>
@@ -390,7 +390,7 @@
 </div>
 
 <!-- dialogs -->
-<dialog id="eDlg"><form class="dlg" id="eForm" autocomplete="off">
+<dialog id="eDlg" aria-label="Add Inward Stock"><form class="dlg" id="eForm" autocomplete="off">
 <h2 id="eTitle">Add Inward Stock</h2>
 <div class="g4"><label>Date<input type="date" id="eDate" required min="2020-01-01"></label><label>Number<input id="eNo" required maxlength="30"></label>
 <label id="ePartyL">Vendor / supplier<select id="eParty"></select></label><label id="eRefL">Bill no.<input id="eRef" maxlength="60"></label>
@@ -406,9 +406,9 @@
 <div class="foot"><span class="note l">Type or scan the SKU code. Enter moves to the next box. Ctrl+S saves.</span><button type="button" id="eCancel">Cancel</button><button id="eSave" class="b-grn">Save challan</button></div>
 </form></dialog>
 
-<dialog id="vDlg"><div class="dlg"><div id="vBody"></div><p class="err" id="vErr"></p><div class="foot" id="vActs"></div></div></dialog>
+<dialog id="vDlg" aria-label="vDlg"><div class="dlg"><div id="vBody"></div><p class="err" id="vErr"></p><div class="foot" id="vActs"></div></div></dialog>
 
-<dialog id="pDlg"><form class="dlg" id="pForm" autocomplete="off">
+<dialog id="pDlg" aria-label="New product"><form class="dlg" id="pForm" autocomplete="off">
 <h2 id="pTitle">New product</h2>
 <div class="chr" id="pCh" role="radiogroup" aria-label="Channel"><span class="cht">Channel</span><button type="button" data-ch="live" role="radio">🟢 Live<small>On Myntra / Uniware</small></button><button type="button" data-ch="nl" role="radio">🟡 Not live yet<small>Stock made, not listed yet</small></button><button type="button" data-ch="off" role="radio">🔵 Offline only<small>For shop / offline sale</small></button></div>
 <div class="g4"><label>Item name<input id="pName" required maxlength="120" placeholder="433"></label><label>Item code (SKU prefix)<span class="row2"><input id="pCode" required maxlength="40" placeholder="A-433"><button type="button" id="pNext" title="Take the next number in the series">#️⃣ Next no.</button></span></label><label>Category<select id="pCat"></select></label><label>Colour<input id="pColor" maxlength="40" placeholder="GREEN"></label>
@@ -424,7 +424,7 @@
 <div class="foot"><button type="button" id="pCancel">Cancel</button><button class="b-ind">Save product</button></div>
 </form></dialog>
 
-<dialog id="glDlg"><form class="dlg" id="glForm" autocomplete="off"><h2 id="glT">🚀 Go live</h2>
+<dialog id="glDlg" aria-label="🚀 Go live"><form class="dlg" id="glForm" autocomplete="off"><h2 id="glT">🚀 Go live</h2>
 <div class="g2"><label>Current code<input id="glOld" disabled></label><label>New Myntra / Uniware code<input id="glNew" required placeholder="e.g. ELT-KS-2291"></label></div>
 <label>Marketplace style ID (optional)<input id="glMkt" placeholder="Myntra / Ajio style id"></label>
 <p class="note"><b>What will happen, size by size:</b></p>
@@ -432,22 +432,22 @@
 <label class="ck"><input type="checkbox" id="glPrint" checked> After saving, open the label screen for the new labels <span id="glPcs"></span></label>
 <p class="note">✔ Stock, challans, aging and history all stay as they are; no new product is made. ✔ The old code <b id="glOldB"></b> is kept, so old labels still scan. ✖ No other product can take this old number.</p>
 <p class="err" id="glErr"></p><div class="foot"><button type="button" id="glCancel">Cancel</button><button class="b-grn" id="glGo">🚀 Go live</button></div></form></dialog>
-<dialog id="hDlg"><div class="dlg"><div id="hHead"></div>
+<dialog id="hDlg" aria-label="hDlg"><div class="dlg"><div id="hHead"></div>
 <div class="scroll bordered" tabindex="0"><table id="tHist"><thead></thead><tbody></tbody></table></div>
 <div class="foot"><label class="ck l"><input type="checkbox" id="hAll"> All facilities</label><button id="hClose">Close</button><button class="b-pdf dlw" id="hPdf">Download PDF</button></div></div></dialog>
 
-<dialog id="cDlg"><div class="dlg"><h2>Physical stock count</h2>
+<dialog id="cDlg" aria-label="Physical stock count"><div class="dlg"><h2>Physical stock count</h2>
 <p class="note">Count what is on the shelf. Scan each piece, or type the counted quantity. Saving posts one adjustment for the differences only.</p>
 <div class="g4"><label>Facility<select id="cFac"></select></label><label>Scan to count +1<span class="row2"><input id="cScan" placeholder="▮▯▮ scan here"><button type="button" id="cCam" title="Scan with phone camera">📷</button></span></label><label>Filter<input id="cQ" type="search" placeholder="SKU or item"></label><label class="ck"><input type="checkbox" id="cOnly"> Show differences only</label></div>
 <div class="scroll bordered" style="max-height:48vh" tabindex="0"><table><thead><tr><th>SKU</th><th>Item</th><th class="n">System</th><th>Counted</th><th class="n">Difference</th></tr></thead><tbody id="cBody"></tbody></table></div>
 <p class="note" id="cSum"></p><p class="err" id="cErr"></p>
 <div class="foot"><button id="cCancel">Cancel</button><button class="b-ind" id="cGo">Post adjustment</button></div></div></dialog>
 
-<dialog id="cfDlg" class="sm"><form class="dlg" method="dialog"><h2 id="cfT"></h2><p id="cfX"></p><div class="foot"><button value="no">Cancel</button><button class="b-ind" value="yes" id="cfY">Yes</button></div></form></dialog>
-<dialog id="rtDlg"><form class="dlg" id="rtForm" autocomplete="off"><h2 id="rtDlgT">Return parcel</h2><div id="rtDlgB"></div><p class="err" id="rtErr"></p><div class="foot"><button type="button" class="b-red" id="rtDel" hidden>Delete</button><span style="flex:1"></span><button type="button" id="rtCancel">Close</button><button class="b-ind" id="rtSave">Save</button></div></form></dialog>
-<dialog id="stDlg"><form class="dlg" id="stForm" autocomplete="off"><h2 id="stDlgT"></h2><div id="stBody"></div><p class="err" id="stErr"></p><div class="foot"><button type="button" class="b-red" id="stDel" hidden>Delete item</button><span style="flex:1"></span><button type="button" id="stCancel">Close</button><button class="b-ind" id="stSave">Save</button></div></form></dialog>
-<dialog id="rsDlg" class="sm"><form class="dlg" method="dialog"><h2 id="rsT"></h2><p id="rsX" class="note"></p><label>Reason<input id="rsIn" maxlength="200"></label><div class="foot"><button class="b-red" value="ok">Confirm</button><button type="button" id="rsNo">Back</button></div></form></dialog>
-<dialog id="bDlg" class="bulk"><div class="dlg"><h2>Bulk product import</h2>
+<dialog id="cfDlg" class="sm" aria-label="cfDlg"><form class="dlg" method="dialog"><h2 id="cfT"></h2><p id="cfX"></p><div class="foot"><button value="no">Cancel</button><button class="b-ind" value="yes" id="cfY">Yes</button></div></form></dialog>
+<dialog id="rtDlg" aria-label="Return parcel"><form class="dlg" id="rtForm" autocomplete="off"><h2 id="rtDlgT">Return parcel</h2><div id="rtDlgB"></div><p class="err" id="rtErr"></p><div class="foot"><button type="button" class="b-red" id="rtDel" hidden>Delete</button><span style="flex:1"></span><button type="button" id="rtCancel">Close</button><button class="b-ind" id="rtSave">Save</button></div></form></dialog>
+<dialog id="stDlg" aria-label="stDlg"><form class="dlg" id="stForm" autocomplete="off"><h2 id="stDlgT"></h2><div id="stBody"></div><p class="err" id="stErr"></p><div class="foot"><button type="button" class="b-red" id="stDel" hidden>Delete item</button><span style="flex:1"></span><button type="button" id="stCancel">Close</button><button class="b-ind" id="stSave">Save</button></div></form></dialog>
+<dialog id="rsDlg" class="sm" aria-label="rsDlg"><form class="dlg" method="dialog"><h2 id="rsT"></h2><p id="rsX" class="note"></p><label>Reason<input id="rsIn" maxlength="200"></label><div class="foot"><button class="b-red" value="ok">Confirm</button><button type="button" id="rsNo">Back</button></div></form></dialog>
+<dialog id="bDlg" class="bulk" aria-label="Bulk product import"><div class="dlg"><h2>Bulk product import</h2>
 <ol class="bsteps">
 <li><div><b>Download the template</b><span class="note">Excel file with all columns, sample rows and a “How to fill” sheet.</span></div><button id="bTpl">⬇ Template (.xlsx)</button></li>
 <li><div><b>Fill it and choose the file</b><span class="note">Excel or CSV. A Unicommerce product export (Products → Export) also works as it is: SKUs, sizes, colour, brand, MRP, cost and photo links are read automatically. One row per size is best. <span id="bFileN" class="pos"></span></span></div><button class="b-ind" id="bPick">Choose Excel / CSV</button></li>
@@ -459,7 +459,7 @@
 <p class="note">Photos: a web link (https://…) in the Image Link column is shown in the app as the photo. You can also add the photo files themselves: pick them below, named with the item code (e.g. 266.jpg).</p>
 <p class="err" id="bErr"></p>
 <div class="foot"><button id="bCancel">Close</button><button class="b-ind" id="bGo" disabled>Import</button></div></div></dialog>
-<dialog id="dupDlg" class="bulk"><div class="dlg"><h2>Duplicate products · Merge styles</h2>
+<dialog id="dupDlg" class="bulk" aria-label="Duplicate products · Merge styles"><div class="dlg"><h2>Duplicate products · Merge styles</h2>
 <p class="note">Products with the same item code, or the same name and colour, are shown together. Choose the one to <b>keep</b> and press <b>Merge</b>: the other one's sizes, prices, photo and every challan / order move into it, its old SKU codes keep scanning, and then it is removed. Stock adds up.</p>
 <div class="mgs"><b>Old style → New style</b><p class="note">Same maal, new style number (for example new photos, live as 500, stock still in 400). Old style's stock, piece IDs and aging (old inward dates and cost) move into the new style. The old style is removed; its old SKU codes and labels keep scanning as the new style.</p>
 <div class="mgrow"><label>Old style (stock is here)<input id="mgOld" list="dlStyle" placeholder="e.g. 400" autocomplete="off" maxlength="40"></label><span class="mgar" aria-hidden="true">→</span><label>New style (keep this one)<input id="mgNew" list="dlStyle" placeholder="e.g. 500" autocomplete="off" maxlength="40"></label><button class="b-ind" id="mgGo" type="button" disabled>Merge old into new</button></div>
@@ -469,11 +469,11 @@
 <div id="dupList" class="duplist"></div>
 <p class="err" id="dupErr"></p>
 <div class="foot"><button id="dupClose">Close</button></div></div></dialog>
-<dialog id="pcDlg"><div class="dlg"><h2>🏷 Piece history</h2>
+<dialog id="pcDlg" aria-label="🏷 Piece history"><div class="dlg"><h2>🏷 Piece history</h2>
 <input class="search" id="pcIn" type="search" placeholder="Scan or type a piece ID, e.g. EE000123" aria-label="Piece ID">
 <div id="pcBody"></div>
 <div class="foot"><button id="pcClose">Close</button><button class="b-ind" id="pcLbl">🖨 Print label</button></div></div></dialog>
-<dialog id="facDlg" class="sm"><form class="dlg" id="facForm" autocomplete="off"><h2 id="facT">Facility</h2>
+<dialog id="facDlg" class="sm" aria-label="Facility"><form class="dlg" id="facForm" autocomplete="off"><h2 id="facT">Facility</h2>
 <div class="g2"><label>Facility name<input id="fcN" maxlength="40" required></label><label>Type<select id="fcType"><option value="own">Own godown</option><option value="mkt">Marketplace warehouse (SJIT)</option><option value="store">Store</option><option value="other">Other</option></select></label></div>
 <div class="g2" id="fcMktW"><label>Marketplace<select id="fcMkt"><option>Myntra</option><option>Flipkart</option><option>Other</option></select></label><label>Marketplace warehouse ID<input id="fcWh" maxlength="20" placeholder="e.g. 94035 or 28"></label></div>
 <div class="g2"><label>State<select id="fcState"><option value="">Choose state…</option><option value="Andaman and Nicobar Islands">Andaman and Nicobar Islands</option><option value="Andhra Pradesh">Andhra Pradesh</option><option value="Arunachal Pradesh">Arunachal Pradesh</option><option value="Assam">Assam</option><option value="Bihar">Bihar</option><option value="Chandigarh">Chandigarh</option><option value="Chhattisgarh">Chhattisgarh</option><option value="Dadra and Nagar Haveli and Daman and Diu">Dadra and Nagar Haveli and Daman and Diu</option><option value="Delhi">Delhi</option><option value="Goa">Goa</option><option value="Gujarat">Gujarat</option><option value="Haryana">Haryana</option><option value="Himachal Pradesh">Himachal Pradesh</option><option value="Jammu and Kashmir">Jammu and Kashmir</option><option value="Jharkhand">Jharkhand</option><option value="Karnataka">Karnataka</option><option value="Kerala">Kerala</option><option value="Ladakh">Ladakh</option><option value="Lakshadweep">Lakshadweep</option><option value="Madhya Pradesh">Madhya Pradesh</option><option value="Maharashtra">Maharashtra</option><option value="Manipur">Manipur</option><option value="Meghalaya">Meghalaya</option><option value="Mizoram">Mizoram</option><option value="Nagaland">Nagaland</option><option value="Odisha">Odisha</option><option value="Puducherry">Puducherry</option><option value="Punjab">Punjab</option><option value="Rajasthan">Rajasthan</option><option value="Sikkim">Sikkim</option><option value="Tamil Nadu">Tamil Nadu</option><option value="Telangana">Telangana</option><option value="Tripura">Tripura</option><option value="Uttar Pradesh">Uttar Pradesh</option><option value="Uttarakhand">Uttarakhand</option><option value="West Bengal">West Bengal</option></select></label><label>GSTIN<input id="fcGstin" maxlength="15" style="text-transform:uppercase" placeholder="15 characters"></label></div>
@@ -481,8 +481,8 @@
 <div class="g2"><label>City<input id="fcCity" maxlength="60"></label><label>Pincode<input id="fcPin" maxlength="6" inputmode="numeric" placeholder="6 digits"></label></div>
 <p class="note" id="fcStat"></p><p class="err" id="fcErr"></p>
 <div class="foot"><button type="button" id="fcArch" class="b-red">Archive</button><span class="sp"></span><button type="button" id="fcCancel">Cancel</button><button class="b-ind">OK</button></div></form></dialog>
-<dialog id="ptDlg" class="sm"><div class="dlg" id="ptBody"></div></dialog>
-<dialog id="ssDlg"><form class="dlg" id="ssForm" autocomplete="off"><h2>⚙ Stock settings</h2>
+<dialog id="ptDlg" class="sm" aria-label="ptDlg"><div class="dlg" id="ptBody"></div></dialog>
+<dialog id="ssDlg" aria-label="⚙ Stock settings"><form class="dlg" id="ssForm" autocomplete="off"><h2>⚙ Stock settings</h2>
 <h3>Storage facilities</h3><p class="note">Where stock is kept. Click Edit to set the type, state, GSTIN and address, rename it or archive it. A facility can be archived only when it holds no stock. Changes are saved with “Save”.</p>
 <div id="ssFacs" class="ssfacs"></div><div id="ssUnk"></div>
 <div class="row2 ssadd"><input id="ssFacN" maxlength="40" placeholder="New facility name, e.g. Godown 2" aria-label="New facility name"><button type="button" id="ssFacAdd">+ Add facility</button></div>
@@ -500,23 +500,23 @@
 <h3>More</h3>
 <div class="foot" style="justify-content:flex-start;margin:0"><button type="button" id="ssAging">⏳ Aging &amp; piece ID settings</button><button type="button" id="ssAll">All settings (Admin Panel)</button></div>
 <p class="err" id="ssErr"></p><div class="foot"><button type="button" id="ssCancel">Cancel</button><button class="b-ind" id="ssSave">Save</button></div></form></dialog>
-<dialog id="fDlg" class="sm"><form class="dlg" id="fForm"><h2>Access</h2><p class="note" id="fWho"></p><b>Facilities they can work in</b><div id="fList"></div><p class="note">None ticked = all facilities.</p><b>They can also</b><div id="fPerms"></div><div class="foot"><button type="button" id="fCancel">Cancel</button><button class="b-ind">Save</button></div></form></dialog>
-<dialog id="oDlg" class="sm"><form class="dlg" id="oForm" autocomplete="off"><h2 id="oTitle">Add user</h2>
+<dialog id="fDlg" class="sm" aria-label="Access"><form class="dlg" id="fForm"><h2>Access</h2><p class="note" id="fWho"></p><b>Facilities they can work in</b><div id="fList"></div><p class="note">None ticked = all facilities.</p><b>They can also</b><div id="fPerms"></div><div class="foot"><button type="button" id="fCancel">Cancel</button><button class="b-ind">Save</button></div></form></dialog>
+<dialog id="oDlg" class="sm" aria-label="Add user"><form class="dlg" id="oForm" autocomplete="off"><h2 id="oTitle">Add user</h2>
 <div class="g2"><label>Name<input id="oName" maxlength="40"></label><label>Phone (optional)<input id="oPhone" type="tel" inputmode="tel" maxlength="16" placeholder="98765 43210"></label></div>
 <label id="oRoleL">Role<select id="oRole"><option value="staff">Staff: entries, no buy prices</option><option value="admin">Admin: everything</option><option value="viewer">Viewer</option></select></label>
 <div class="g2"><label>PIN (4–8 digits)<input id="oPin" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label><label>Repeat PIN<input id="oPin2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label></div>
 <p class="err" id="oErr"></p><div class="foot"><button type="button" id="oCancel">Cancel</button><button class="b-ind">Save</button></div></form></dialog>
-<dialog id="payDlg" class="sm"><form class="dlg" id="payForm" autocomplete="off"><h2>Record vendor payment</h2>
+<dialog id="payDlg" class="sm" aria-label="Record vendor payment"><form class="dlg" id="payForm" autocomplete="off"><h2>Record vendor payment</h2>
 <div class="g2"><label>Date<input type="date" id="yDate"></label><label>Vendor<select id="yParty"></select></label><label>Amount ₹<input id="yAmt" type="number" min="0.01" max="100000000" step="0.01"></label><label>Mode<select id="yMode"><option>Bank / UPI</option><option>Cash</option><option>Cheque</option><option>Credit note</option></select></label><label>Ref / UTR / cheque no.<input id="yRef" maxlength="60"></label><label>Note<input id="yNote" maxlength="200"></label></div>
 <p class="err" id="yErr"></p><div class="foot"><button type="button" id="yCancel">Cancel</button><button class="b-ind">Save payment</button></div></form></dialog>
-<dialog id="palDlg" class="pal"><div class="dlg"><input id="palQ" type="search" placeholder="Search SKU, challan, party, report or action…" aria-label="Search everything" autocomplete="off"><ul id="palList" class="pall"></ul><p class="note">↑ ↓ to move · Enter to open · Esc to close</p></div></dialog>
+<dialog id="palDlg" class="pal" aria-label="palDlg"><div class="dlg"><input id="palQ" type="search" placeholder="Search SKU, challan, party, report or action…" aria-label="Search everything" autocomplete="off"><ul id="palList" class="pall"></ul><p class="note">↑ ↓ to move · Enter to open · Esc to close</p></div></dialog>
 
-<dialog id="rkDlg" class="sm"><form class="dlg" id="rkForm" autocomplete="off"><h2>▤ Rack / location</h2><p class="note" id="rkInfo"></p>
+<dialog id="rkDlg" class="sm" aria-label="▤ Rack / location"><form class="dlg" id="rkForm" autocomplete="off"><h2>▤ Rack / location</h2><p class="note" id="rkInfo"></p>
 <label>Rack number<input id="rkIn" maxlength="20" placeholder="e.g. R1-B2"></label>
 <label class="ck" id="rkAllL"><input type="checkbox" id="rkAll"> Same rack for all sizes of this product</label>
 <p class="note">Shown in the catalog, stock overview, scan look-up and pick list, and printed under the barcode and QR. Leave empty to clear.</p>
 <div class="foot"><button type="button" id="rkCancel">Cancel</button><button class="b-ind" id="rkGo">Save</button></div></form></dialog>
-<dialog id="aiDlg" class="bulk"><div class="dlg"><h2 id="aiT">📄 Auto entry from photo / PDF</h2>
+<dialog id="aiDlg" class="bulk" aria-label="📄 Auto entry from photo / PDF"><div class="dlg"><h2 id="aiT">📄 Auto entry from photo / PDF</h2>
 <p class="note">Take a photo of a handwritten note (SKU, size, pieces, rate), a party challan or a bill, or choose a PDF. Claude reads it and fills the entry. You check it before saving.</p>
 <div class="aipick"><label class="camph"><span class="b-pdf big">📸 Take photo</span><input type="file" id="aiCam" accept="image/*" capture="environment"></label><label class="camph"><span class="b-pdf big">🖼 Choose photos / PDF</span><input type="file" id="aiFile" accept="image/*,application/pdf,.pdf" multiple></label></div>
 <div id="aiPages" class="aipages"></div>
@@ -528,7 +528,7 @@
 </div>
 <p class="err" id="aiErr"></p>
 <div class="foot"><button id="aiCancel">Close</button><button class="b-ind" id="aiRead" disabled>✨ Read with AI</button><button class="b-grn" id="aiUse" hidden>Fill entry</button></div></div></dialog>
-<dialog id="qkDlg" class="lbld"><div class="dlg">
+<dialog id="qkDlg" class="lbld" aria-label="🏷 Print labels"><div class="dlg">
 <div class="lbhd"><div><h2>🏷 Print labels</h2><p class="note" id="qkInfo"></p></div><button type="button" class="lbsb" id="qkSetB" aria-expanded="false">⚙ Settings</button></div>
 <div id="qkMain">
 <div class="lbm"><div id="qkPrev" class="qkprev"></div><p class="note" id="qkSum"></p></div>
@@ -550,11 +550,11 @@
 <div class="foot"><button type="button" class="b-ind" id="qkSetDone">✓ Save settings</button></div>
 </div>
 <div class="foot" id="qkFoot"><button type="button" id="qkCancel">Cancel</button><button type="button" id="qkDl">⬇ Download PDF</button><button type="button" class="b-ind" id="qkGo">🖨 Print</button></div></div></dialog>
-<dialog id="camDlg" class="cam"><div class="dlg"><div class="head2" style="margin:0"><h2 id="camT">Scan</h2><button class="b-ind" id="camX">Done</button></div>
+<dialog id="camDlg" class="cam" aria-label="Scan"><div class="dlg"><div class="head2" style="margin:0"><h2 id="camT">Scan</h2><button class="b-ind" id="camX">Done</button></div>
 <div id="camView"></div><p id="camMsg" class="qsmsg"></p>
 <label class="camph"><span class="b-pdf big">📸 Take photo of code</span><input type="file" id="camPhoto" accept="image/*" capture="environment"></label>
 <ul id="camLog" class="att"></ul><div id="camFile" class="offs"></div></div></dialog>
-<dialog id="appDlg" class="sm"><div class="dlg"><h2>📱 Use on phone (iPhone & Android)</h2>
+<dialog id="appDlg" class="sm" aria-label="📱 Use on phone (iPhone &amp; Android)"><div class="dlg"><h2>📱 Use on phone (iPhone & Android)</h2>
 <p class="note">Every team member opens the same link and signs in with their own email (a one-time code is sent to it). Then add it to the home screen: it opens like an app, full screen, with its own icon.</p>
 <div class="apgrid"><div id="apQr"></div><div><p class="note">Scan this QR with the phone camera to open the app.</p><label>App link<input id="apUrl"></label><div class="foot" style="justify-content:flex-start"><button id="apCopy">Copy link</button><button id="apSave">Save link</button></div></div></div>
 <div class="seg" id="apTabs"><button data-os="android">Android (Chrome)</button><button data-os="ios">iPhone (Safari / Chrome)</button></div>
@@ -562,7 +562,7 @@
 <ol data-pane="ios" class="steps" hidden><li>Open the link in <b>Safari</b> (or Chrome) and sign in with your email.</li><li>Tap the <b>Share</b> button (square with arrow ↑).</li><li>Scroll and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open it from the new icon. Tap <b>📷 Scan with phone camera</b> in Quick Scan.</li></ol>
 <p class="note">Camera: if the phone asks, tap <b>Allow</b>. If live camera does not start, use <b>📸 Take photo of code</b>: the phone camera opens, you snap the label and it is read at once. A Bluetooth / USB barcode scanner also works on phones: it types the code into the scan box.</p>
 <div class="foot"><button class="b-ind" id="apClose">Close</button></div></div></dialog>
-<dialog id="mnDlg" class="mn"><div class="dlg"><div class="mnh"><b>Menu</b></div><div id="mnGrid" class="mng"></div></div></dialog>
+<dialog id="mnDlg" class="mn" aria-label="mnDlg"><div class="dlg"><div class="mnh"><b>Menu</b></div><div id="mnGrid" class="mng"></div></div></dialog>
 <nav id="bnav" aria-label="Phone navigation"><a href="#dashboard" data-t="dashboard"><i>⌂</i>Home</a><a href="#scan" data-t="scan"><i>📷</i>Quick Scan</a><a href="#overview" data-t="overview"><i>▦</i>Overview</a><a href="#inward" data-t="inward"><i>↘</i>Inward</a><a href="#outward" data-t="outward"><i>↗</i>Outward</a><a href="#edp" data-t="edp" id="bnEdp"><i>📝</i>EDP</a><a href="#chat" data-t="chat" id="bnChat"><i>💬</i>Chat<b class="tcn" id="tcBnN" hidden></b></a><a href="#" id="bnMore"><i>☰</i>More</a></nav>
 <datalist id="dlFac"></datalist><datalist id="dlBrand"></datalist><datalist id="dlCat"></datalist><datalist id="dlParty"></datalist><datalist id="dlVen"></datalist><datalist id="dlCus"></datalist><datalist id="dlSku"></datalist>
 <div class="keys" aria-hidden="true"><span><kbd>Alt+1…7</kbd>Menu · <kbd>Alt+8/9</kbd>In / Out</span><span><kbd>Alt+N</kbd>New</span><span><kbd>Ctrl+K</kbd>Search</span><span><kbd>Alt+Q</kbd>Quick scan</span><span><kbd>Enter</kbd>Next field</span><span><kbd>Ctrl+S</kbd>Save</span><span><kbd>Alt+E</kbd>Export PDF</span><span><kbd>Alt+L</kbd>Sign out</span><span><kbd>Esc</kbd>Cancel / Back</span></div>

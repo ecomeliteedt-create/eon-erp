@@ -20,7 +20,7 @@ function agStock() {
   return Object.values(V.pc || {}).filter(p => (p.st === 'in' || p.st === 'dmg') && D.products[p.pid] && agFacOk(p, f) && (a === '' || agBand(pcDays(p)) === +a)
     && (!q || pcCode(p.n).toLowerCase().includes(q) || (pcSku(p) + ' ' + pcName(p) + ' ' + ((D.products[p.pid] || {}).brand || '')).toLowerCase().includes(q)));
 }
-function agUntracked() { let u = 0; const by = {}; Object.entries(V.stock).forEach(([kl, q]) => { if (q <= 0) return; const t = ((V.pcPool || {})[kl] || []).length; if (q > t) { u += q - t; by[kl] = q - t; } }); return { u, by }; }
+function agUntracked() { let u = 0; const by = {}; Object.entries(V.stock).forEach(([kl, q]) => { if (q <= 0) return; if (myFacs && !myFacs.includes(kl.split('|')[2])) return; /* R278: only the facilities this user may see */ const t = ((V.pcPool || {})[kl] || []).length; if (q > t) { u += q - t; by[kl] = q - t; } }); return { u, by }; }
 function agGroups(list) {
   const m = {}; list.forEach(p => { const k = p.pid + '|' + p.size, g = m[k] = m[k] || { k, pid: p.pid, size: p.size, ps: [], facs: new Set(), val: 0, pd: 0, it: 0, old: 0, sum: 0, since: p.since };
     g.ps.push(p); g.facs.add(p.loc); const d = pcDays(p); g.val += +p.buy || 0; g.pd += ipd(p.buy); g.it += ipd(p.buy) * d; g.sum += d; if (d >= g.old) { g.old = d; g.since = p.since; } });
@@ -101,7 +101,7 @@ function agSold(B) {
   B.innerHTML = `<div class="agtiles">${agTile('PIECES OUT', num(L.length), 'sold, returned or written off')}${agTile('AVERAGE DAYS HELD', num(L.length ? Math.round(td / L.length) : 0), 'from coming in to going out')}${seeMoney ? agTile('HOLDING COST', inr0(ti), 'interest, rent, electricity, salary, other', 'ag3') + agTile('REAL PROFIT', inr0(tp), 'sale − buy − holding cost', 'ag0') : ''}</div>
   ${seeMoney ? hcChips() : ''}<div class="card"><div class="agbar"><select class="auto" id="agPer" aria-label="Period">${[['month', 'This month'], ['30', 'Last 30 days'], ['last', 'Last month'], ['year', 'This year'], ['all', 'All time']].map(([k, l]) => `<option value="${k}"${agPer === k ? ' selected' : ''}>${l}</option>`).join('')}</select><span class="note">Every piece that went out: how long it lay and what it really earned.</span></div>
   <div class="scroll" tabindex="0"><table class="agtbl"><thead><tr><th>Piece ID</th><th>Item / SKU</th><th>In → Out</th><th>Days</th><th>How it went</th>${seeMoney ? '<th class="n">Buy</th><th class="n">Holding cost</th><th class="n">Real cost</th><th class="n">Sale</th><th class="n">Real profit</th>' : ''}</tr></thead><tbody>
-  ${sh.map(p => { const d = pcDays(p), c = seeMoney ? pcCost(p) : { hold: 0, real: 0 }, it = c.hold, pr = pcGot(p) - (+p.buy || 0) - it, t = D.txns[p.outT]; return `<tr><td><button class="lnk mono" data-pc="${p.n}">${esc(pcCode(p.n))}</button></td><td>${esc(pcName(p))}<small class="small">${esc(pcSku(p))}</small></td><td>${esc(fD(p.since))} → ${esc(fD(p.out))}</td><td>${agChip(d)}</td><td>${esc(pcStTxt(p))}${t ? ` <button class="lnk" data-view="${esc(t.id)}">${esc(t.no)}</button>` : ''}${t && t.party ? '<small class="small">' + esc(t.party) + '</small>' : ''}</td>${seeMoney ? `<td class="n">${inr0(p.buy)}</td><td class="n ag3" title="${esc(HC_K.filter(([k]) => hcOn[k]).map(([k, l]) => l + ' ' + inr2(c[k])).join(' · '))}">${inr2(it)}</td><td class="n">${inr2(c.real)}</td><td class="n">${p.sale ? inr0(p.sale) : '—'}</td><td class="n"><b class="${pr >= 0 ? 'pos' : 'neg'}">${inr2(pr)}</b></td>` : ''}</tr>`; }).join('') || '<tr><td colspan="10" class="empty">Nothing went out in this period.</td></tr>'}
+  ${sh.map(p => { const d = pcDays(p), c = seeMoney ? pcCost(p) : { hold: 0, real: 0 }, it = c.hold, pr = pcGot(p) - (+p.buy || 0) - it, t = D.txns[p.outT]; return `<tr><td><button class="lnk mono" data-pc="${p.n}">${esc(pcCode(p.n))}</button></td><td>${esc(pcName(p))}<small class="small">${esc(pcSku(p))}</small></td><td>${esc(fD(p.since))} → ${esc(fD(p.out))}</td><td>${agChip(d)}</td><td>${esc(pcStTxt(p))}${t ? ` <button class="lnk" data-view="${esc(t.id)}">${esc(t.no)}</button>` : ''}${t && t.party ? '<small class="small">' + esc(t.party) + '</small>' : ''}</td>${seeMoney ? `<td class="n">${inr0(p.buy)}</td><td class="n ag3" title="${esc(HC_K.filter(([k]) => hcOn[k]).map(([k, l]) => l + ' ' + inr2(c[k])).join(' · '))}">${inr2(it)}</td><td class="n">${inr2(c.real)}</td><td class="n">${p.sale ? inr0(p.sale) : '—'}</td><td class="n"><b class="${pr >= 0 ? 'pos' : 'neg'}">${inr2(pr)}</b></td>` : ''}</tr>`; }).join('') || `<tr><td colspan="${seeMoney ? 10 : 5}" class="empty">Nothing went out in this period.</td></tr>`}
   ${seeMoney && L.length ? `<tr class="tot"><td colspan="5"><b>Total · ${num(L.length)} ${L.length === 1 ? 'piece' : 'pieces'}</b></td><td></td><td class="n ag3"><b>${inr2(ti)}</b></td><td></td><td class="n"><b>${inr0(ts)}</b></td><td class="n"><b class="${tp >= 0 ? 'pos' : 'neg'}">${inr2(tp)}</b></td></tr>` : ''}
   </tbody></table></div>${L.length > sh.length ? `<div class="more"><button id="agMore">Show more (${num(L.length - sh.length)} left)</button></div>` : ''}</div>`;
 }
@@ -161,6 +161,7 @@ function pcRanges(ns) { const r = []; [...ns].sort((a, b) => a - b).forEach(n =>
 let agBusy = false;
 /* remove the second set of IDs (the IDs given last) from the entries that hold them; stock does not change */
 async function agDupFix() {
+  if (!(admin || (canWrite && canS('aging', 'e')))) return toast('Only an admin, or a user who may edit aging, can remove duplicate piece IDs.'); /* R270 */
   if (agBusy) return; const dup = new Set(V.pcDup || []); if (!dup.size) return;
   const docs = [], has = d => (d.lines || []).some(l => (l.ser || []).some(n => dup.has(n)));
   Object.values(D.txns).forEach(t => { if (has(t)) docs.push(['txns', t]); });
@@ -350,7 +351,9 @@ function hcSetHtml() {
 }
 function hcEx() { const s = +($('hcSq') || {}).value || 0, r = +($('hcRt') || {}).value || 0, n = Object.values(V.pc || {}).filter(p => p.st === 'in' || p.st === 'dmg').length, d = s * r / mDays(srvToday().slice(0, 7));
   if ($('hcEx')) $('hcEx').innerHTML = s && r ? `= <b>${inr0(s * r)}</b> a month, <b>${inr(d)}</b> a day this month.${n ? ` With ${num(n)} pieces in stock today: <b>₹${(d / n).toFixed(3)}</b> a piece a day.` : ''}` : 'Enter the area and the rate.'; }
+let hcSaving = false;
 async function hcSave() {
+  if (!admin || hcSaving) return; /* R279: only the admin, one save at a time */
   const h = HC(), N = id => $(id).value.trim(), sq = N('hcSq'), rt = N('hcRt'), from = N('hcFrom'), m = N('hcM'), E = s => { $('hcErr').textContent = s; };
   const bad = x => x !== '' && !(+x >= 0 && isFinite(+x));
   if ([sq, rt, N('hcEl'), N('hcSa'), N('hcOt')].some(bad)) return E('Every amount must be a number, 0 or more.');
@@ -362,7 +365,8 @@ async function hcSave() {
   if (sq !== '' && !(lastR && +lastR.sqft === +sq && +lastR.rate === +rt && lastR.from <= from)) rents = rents.filter(x => x.from !== from).concat([{ from, sqft: +sq, rate: +rt }]).sort((a, b) => cmp(a.from, b.from));
   const mm = { ...(h.m || {}) }, row = {}; [['elec', 'hcEl'], ['sal', 'hcSa'], ['oth', 'hcOt']].forEach(([f, id]) => { if (N(id) !== '') row[f] = +N(id); }); if (N('hcNote')) row.note = N('hcNote');
   if (Object.keys(row).length) mm[m] = row; else delete mm[m];
-  try { await put('costs', '_holding', { ...strip((D.costs || {})._holding || {}), hold: { rents, m: mm, salBy: $('hcBy').value } }); logIt('Holding cost: rent and bills saved'); toast('Rent and bills saved'); } catch (x) { E(failMsg(x)); }
+  hcSaving = true;
+  try { await put('costs', '_holding', { ...strip((D.costs || {})._holding || {}), hold: { rents, m: mm, salBy: $('hcBy').value } }); logIt('Holding cost: rent and bills saved'); toast('Rent and bills saved'); } catch (x) { E(failMsg(x)); } finally { hcSaving = false; }
 }
 async function hcDel(from) { const h = HC(); if (!admin || !(await confirm2('Remove this rent line?', `The rent from ${fD(from)} is removed. Days after it use the line before it.`, 'Remove'))) return;
   try { await put('costs', '_holding', { ...strip((D.costs || {})._holding || {}), hold: { ...h, rents: (h.rents || []).filter(x => x.from !== from) } }); toast('Rent line removed'); logIt('Holding cost: removed rent line from ' + fD(from)); } catch (x) { toast(failMsg(x)); } }

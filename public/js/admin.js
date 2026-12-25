@@ -429,9 +429,9 @@ VIEWS.finance = () => {
   ], pays, { empty: 'No payments recorded yet.' });
 };
 EXPORTS.finance = () => { const x = vendorBal(); return seeMoney ? { title: 'Vendor Outstanding', ...x } : { title: 'Vendor Outstanding', ...x, rows: x.rows.map(r => [r[0], '', '', r[3], '', r[5]]), sum: [3] }; }; /* c1.2 */
-$('payNew').onclick = () => openPay('');
+$('payNew').onclick = () => { if (!canWrite || !canS('finance', 'a')) return toast('You do not have permission to record a payment.'); openPay(''); }; /* R268: the button is not enough: the right is checked here */
 document.addEventListener('click', async e => { const p = e.target.closest('[data-pay]'); if (p && canS('finance', 'a')) openPay(p.dataset.pay);
-  const d = e.target.closest('[data-paydel]'); if (d) { if (!(await confirm2('Delete this payment?', 'The vendor balance will go up again.', 'Delete'))) return; try { await del('pay', d.dataset.paydel); logIt('Deleted a vendor payment'); } catch (x) { toast(failMsg(x)); } } });
+  const d = e.target.closest('[data-paydel]'); if (d) { if (!canWrite || !canS('finance', 'd')) return toast('You do not have permission to delete a payment.'); if (!(await confirm2('Delete this payment?', 'The vendor balance will go up again.', 'Delete'))) return; try { await del('pay', d.dataset.paydel); logIt('Deleted a vendor payment'); } catch (x) { toast(failMsg(x)); } } });
 function openPay(v) { $('yDate').value = srvToday(); $('yDate').max = srvToday(); fillPick('yParty', 'ven', v || ''); [...$('yParty').options].forEach(o => { if (isOpening(o.value)) o.remove(); }); /* B30 */ $('yAmt').value = ''; $('yMode').value = 'Bank / UPI'; $('yRef').value = ''; $('yNote').value = ''; $('yErr').textContent = ''; $('payDlg').showModal(); (v ? $('yAmt') : $('yParty')).focus(); }
 $('yCancel').onclick = () => $('payDlg').close();
 let payBusy = false;

@@ -103,7 +103,7 @@ async function stSave() {
       if ($('stR')) doc.rate = +$('stR').value || 0;
       const ops = [['store', id, doc]], op = $('stOpen') ? Math.floor(+$('stOpen').value || 0) : 0;
       if (op > 0) ops.push(['storemv', uid('sm'), { item: id, type: 'add', qty: op, rate: doc.rate || 0, date: srvToday(), note: 'Opening stock', by: me, byName: who, at: Date.now() }]);
-      await putMany(ops); /* the item and its opening stock together */ toast(old.name ? 'Item updated.' : 'Item added to store.');
+      await putMany(ops); /* the item and its opening stock together */ logIt((old.name ? 'Store item changed: ' : 'Store item added: ') + name + (op > 0 ? ` (opening stock ${op})` : '')); /* R285: store changes reach the Activity Log */ toast(old.name ? 'Item updated.' : 'Item added to store.');
     } else {
       const rawQ = +$('stQ').value; if (!Number.isInteger(rawQ)) return err('Quantity must be a whole number (no decimals).'); /* T84: was rounded down silently */ const id = $('stI').value, qty = rawQ; if (!(qty > 0)) return err('Enter a quantity of 1 or more.'); if (qty > 1e6) return err('Quantity is too large (max 1000000).');
       const date = $('stD').value || srvToday();
@@ -113,14 +113,14 @@ async function stSave() {
         const then = stLowFrom(id, date); if (qty > then) return err(`Only ${num(Math.max(0, then))} in store on ${fD(date)}. Choose a later date, or add the stock that was bought first.`); } // a use dated before the stock came
       const doc = { item: id, type: mode, qty, date, note: $('stNote').value.trim(), by: me, byName: who, at: Date.now() };
       if (mode === 'add') doc.rate = $('stR') ? +$('stR').value || 0 : 0;
-      await put('storemv', uid('sm'), doc); toast(mode === 'use' ? 'Use recorded.' : 'Stock added.');
+      await put('storemv', uid('sm'), doc); logIt(`Store: ${mode === 'use' ? 'used' : 'added'} ${num(qty)} ${(D.store[id] || {}).name || 'item'}`); /* R285 */ toast(mode === 'use' ? 'Use recorded.' : 'Stock added.');
     }
     $('stDlg').close();
   } catch (e) { err(failMsg(e)); } finally { stBusy = false; }
 }
 $('stForm').addEventListener('submit', e => { e.preventDefault(); stSave(); });
 $('stCancel').onclick = () => $('stDlg').close();
-$('stDel').onclick = async () => { const id = $('stDlg').dataset.id, it = D.store[id]; if (!it || !(await confirm2(`Delete “${it.name}” from the store?`, 'Its history is kept.', 'Delete'))) return;
+$('stDel').onclick = async () => { if (!admin) return toast('Only an admin can delete a store item.'); /* R285: not left to the hidden button */ const id = $('stDlg').dataset.id, it = D.store[id]; if (!it || !(await confirm2(`Delete “${it.name}” from the store?`, 'Its history is kept.', 'Delete'))) return;
   try { await put('store', id, { ...strip(it), active: false }); $('stDlg').close(); toast('Deleted store item'); } catch (e) { $('stErr').textContent = 'Could not delete: ' + (e.message || e); } };
 $('stNew').onclick = () => stItemDlg(); $('stAdd').onclick = () => stMvDlg('add'); $('stUse').onclick = () => stMvDlg('use');
 $('stQ0').oninput = e => { STF.q = e.target.value; VIEWS.store(); };

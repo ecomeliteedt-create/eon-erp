@@ -8,7 +8,9 @@ const verOf = t => (String(t).match(/\?v=([\w.-]+)/) || [])[1] || '';
 const filesOf = t => [...String(t).matchAll(/(?:src|href)="([^"]+\?v=[^"]+)"/g)].map(m => new URL(m[1], location.origin).href);
 // Save a fetched page with all of its files. Files of the page before it stay (it may still be loading them); older ones go.
 async function keepShell(c, res, oldHtml) {
-  const html = await res.clone().text(), need = filesOf(html);
+  const html = await res.clone().text(), need = filesOf(html), ver = verOf(html);
+  // the Hindi / Gujarati text file is loaded by the page only when that language is chosen (not listed in the page): save it with the shell, so it opens offline too
+  if (ver) need.push(new URL('js/i18n.js?v=' + ver, location.origin).href);
   await Promise.all(need.map(async u => { if (await c.match(u)) return; const x = await fetch(u, { cache: 'no-cache' }); if (!x.ok) throw new Error('file ' + u); await c.put(u, x); }));
   await c.put('/', res);
   const keep = new Set(need.concat(oldHtml ? filesOf(oldHtml) : []));

@@ -1437,3 +1437,15 @@ body.ln-on .wrap{padding-bottom:96px}
 #tabs a.on{background:var(--indbg);color:var(--ind);border-color:light-dark(#c7d2fe,#3b3f80);box-shadow:none}
 body.gated #topRow a:not(.on){display:none!important}
 @media (max-width:700px){ body:not(.gated):not(.locked) #topRow{display:none} }
+
+/* R288: printing a screen prints the screen only: no navigation, buttons or dialogs, light colours, wide tables not clipped */
+@media print {
+  *, *::before, *::after { background: #fff !important; color: #111 !important; box-shadow: none !important; text-shadow: none !important; }
+  .topbar, nav, aside, #bnav, .toast, button, select, textarea, input, dialog, .noprint { display: none !important; }
+  .scroll, .overflow-x-auto { overflow: visible !important; max-height: none !important; }
+  table { width: 100% !important; table-layout: auto; border-collapse: collapse; }
+  thead { display: table-header-group; }
+  tr, td, th { break-inside: avoid; page-break-inside: avoid; }
+  body, main, .app { margin: 0 !important; padding: 0 !important; }
+  @page { margin: 10mm; }
+}

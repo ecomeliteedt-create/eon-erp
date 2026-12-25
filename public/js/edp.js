@@ -77,6 +77,7 @@ function edpClean(W) {
     for (const x of d.extra) { const size = String(x.size || '').trim(), n = edpN(x.qty); if (!size && n == null) continue;
       if (!size) return { err: 'Enter the size for the extra size you added.' }; if (Number.isNaN(n)) return { err: 'Stock numbers must be numbers, 0 or more.' };
       doc.extra.push({ item: x.item === 'butter' ? 'butter' : 'white', size, qty: n }); }
+    if (doc.extra.length > EDP_MAXX) return { err: `${EDP_MAXX} extra sizes at most.` }; /* R281: the same cap as the Add button */
   } else {
     doc.rows = [];
     for (const r of d.rows) { edpRowTotal(r); if (edpRowEmpty(r, ['ch', 'job', 'party', ...EDP_NUM])) continue; const o = { ch: String(r.ch || '').trim(), job: String(r.job || '').trim(), party: String(r.party || '').trim() };
@@ -85,7 +86,7 @@ function edpClean(W) {
     doc.purchase = [];
     for (const r of d.purchase) { if (edpRowEmpty(r, ['party', 'type', 'details', 'qty'])) continue; const n = edpN(r.qty); if (Number.isNaN(n)) return { err: `Purchase row ${doc.purchase.length + 1}: quantity must be a number, 0 or more.` };
       doc.purchase.push({ party: String(r.party || '').trim(), type: String(r.type || '').trim(), details: String(r.details || '').trim(), qty: n }); }
-    doc.times = {}; EDP_TIMES.forEach(([k]) => { if (/^\d\d:\d\d$/.test(d.times[k] || '')) doc.times[k] = d.times[k]; });
+    doc.times = {}; for (const [k, l] of EDP_TIMES) { const tv = String(d.times[k] || ''); if (tv && !/^([01]\d|2[0-3]):[0-5]\d$/.test(tv)) return { err: `${l}: enter a time from 00:00 to 23:59.` }; /* R281: 99:99 is not a time */ if (tv) doc.times[k] = tv; }
   }
   return { doc };
 }
@@ -209,7 +210,7 @@ async function edpSave() {
   const b = $('edpSave'); W.saving = true; if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   const doc = W.base ? { ...c.doc, _at: W.base } : c.doc, adds = Object.entries(W.add).filter(([n]) => c.doc.photos.includes(+n));
   try {
-    if (local) { await put('edp', W.key, c.doc); for (const [n, img] of adds) await putAtt(edpPhId(W.key, n), { img, at: Date.now() }); }
+    if (local) { for (const [n, img] of adds) await putAtt(edpPhId(W.key, n), { img, at: Date.now() }); await put('edp', W.key, c.doc); } /* R281: the photos first, then the report that points to them */
     else await putMany([...adds.map(([n, img]) => ['att', edpPhId(W.key, n), { img, at: Date.now() }]), ['edp', W.key, doc]]); // the report and its new photos go together: all saved, or none
   } catch (e) { W.saving = false; if (b && b.isConnected) { b.disabled = false; b.textContent = 'Save'; } return toast(failMsg(e)); }
   edpDraftDrop(W.key); clearTimeout(edpDT); W.dirty = false; W.saving = false;
@@ -220,7 +221,7 @@ async function edpSave() {
 }
 async function edpDelete() {
   const W = EDP.W; if (!W || !admin || W.isNew) return;
-  if (!confirm(`Delete the ${EDP_KIND[W.kind].toLowerCase()} of ${fD(W.date)} and its photos? This cannot be undone.`)) return;
+  if (!(await confirm2(`Delete the ${EDP_KIND[W.kind].toLowerCase()} of ${fD(W.date)}?`, 'Its photos are deleted too. This cannot be undone.', 'Delete'))) return; /* R290/R287: the app's own dialog, not the browser's */
   try { await del('edp', W.key); if (local) W.d.photos.forEach(n => putAtt(edpPhId(W.key, n), null).catch(() => {})); } catch (e) { return toast(failMsg(e)); }
   edpDraftDrop(W.key); logIt(`Deleted EDP ${EDP_KIND[W.kind].toLowerCase()} for ${fD(W.date)}`); toast('Deleted'); EDP.W = null; EDP.sig = ''; renderTab();
 }
@@ -241,7 +242,7 @@ function edpPrint() {
       <p class="tm">${EDP_TIMES.map(([k, l]) => `${l}: <u>${esc(d.times[k] || '')}</u>`).join(' &nbsp;&nbsp; ')}</p>`;
   }
   const saved = D.edp[W.key], title = `${EDP_KIND[W.kind]} ${W.date}`;
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>@page{size:A4 portrait;margin:12mm}body{font:13px system-ui,sans-serif;color:#111}h1{font-size:19px;margin:0 0 4px}h2{font-size:14px;margin:14px 0 4px}p{margin:3px 0}table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;padding:4px 6px;text-align:left;font-size:12px}th{background:#eee;-webkit-print-color-adjust:exact;print-color-adjust:exact}tr.tot td{font-weight:700}.it{display:flex;gap:8px;margin:7px 0;align-items:flex-start}.sub{margin:5px 0 5px 4px}.bx{display:inline-grid;place-items:center;width:16px;height:16px;border:1.5px solid #333;font-size:13px;line-height:1;flex:none;vertical-align:middle}u{display:inline-block;min-width:34px;text-align:center}.tm{margin-top:12px;font-weight:600}</style></head><body>
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>@page{size:A4 portrait;margin:12mm}body{font:13px system-ui,sans-serif;color:#111}h1{font-size:19px;margin:0 0 4px}h2{font-size:14px;margin:14px 0 4px}p{margin:3px 0}table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{overflow-wrap:anywhere}th,td{border:1px solid #999;padding:4px 6px;text-align:left;font-size:12px}th{background:#eee;-webkit-print-color-adjust:exact;print-color-adjust:exact}tr.tot td{font-weight:700}.it{display:flex;gap:8px;margin:7px 0;align-items:flex-start}.sub{margin:5px 0 5px 4px}.bx{display:inline-grid;place-items:center;width:16px;height:16px;border:1.5px solid #333;font-size:13px;line-height:1;flex:none;vertical-align:middle}u{display:inline-block;min-width:34px;text-align:center}.tm{margin-top:12px;font-weight:600}</style></head><body>
     <h1>${EDP_KIND[W.kind]}</h1><p>Date: <b>${esc(fD(W.date))}</b> &nbsp; Day: <b>${edpDayOf(W.date)}</b>${saved ? ` &nbsp; Saved by: ${esc(edpWho(saved.editedBy || saved.by))}` : ''}</p>
     ${body}${d.notes ? `<h2>Notes</h2><p>${esc(d.notes).replace(/\n/g, '<br>')}</p>` : ''}</body></html>`;
   const w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups for this site to print.');
