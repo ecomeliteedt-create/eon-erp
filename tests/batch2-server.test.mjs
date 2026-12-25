@@ -53,7 +53,7 @@ await test('bug 97: a repeating task makes its next repeat once, even when it is
 
 await test('bug 97: an overdue repeating task makes the next one due after today, not already overdue', async () => {
   const a = await app();
-  const t = await a.make('ua', { title: 'Daily check', assignees: ['ub'], due: '2001-01-01', repeat: 'daily' });
+  const t = await a.make('ua', { title: 'Daily check', assignees: ['ub'], due: '2021-01-01', repeat: 'daily' });
   await a.T('ub', 'status', { id: t.id, status: 'done' });
   const next = a.DB.raw.prepare("SELECT due FROM tasks WHERE title = 'Daily check' AND status != 'done'").get();
   ok(next && next.due > new Date(Date.now() + 19800000).toISOString().slice(0, 10), 'next due is after today, got ' + (next && next.due));

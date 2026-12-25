@@ -15,7 +15,7 @@ function tcdDlg(id, html) {
   $('v-chat').appendChild(d); return d;
 }
 const tcdSleep = ms => new Promise(r => setTimeout(r, ms));
-const tcdRO = c => !!(c && c.ann) && !(admin || c.by === TC.me); // an announcement chat I can only read
+const tcdRO = c => !!(c && c.ann) && !admin; // CT105: only an admin writes there (the maker too, once no longer an admin) // an announcement chat I can only read
 
 /* ----- 1. links to records ----- */
 const TCD_IC = { txn: '▤', so: '◫', po: '◫', sku: '▦', pc: '🏷' };
@@ -92,7 +92,7 @@ $('tcINote').after(tcdEl('p', { class: 'note', id: 'tcdINote' }, 'This chat is f
 function tcdSync(c) {
   const ro = tcdRO(c); $('tc').classList.toggle('tcdro', ro);
   if (ro && (TC.re || TC.ph)) { TC.re = null; TC.ph = ''; $('tcRe').hidden = true; $('tcPh').hidden = true; }
-  const d = $('tcInfoDlg'); d.classList.toggle('tcdevr', !!c.evr); d.classList.toggle('tcdkeep', !!c.ann && c.by === TC.me);
+  const d = $('tcInfoDlg'); d.classList.toggle('tcdevr', !!c.evr); d.classList.toggle('tcdkeep', !!c.ann && c.by === TC.me && admin);
   const ht = $('tcHead').querySelector('.tcht'), old = ht && ht.querySelector('.tcdsub');
   if (ht && !c.ann && old) old.remove();
   else if (ht && c.ann) { const tx = c.evr ? '📢 Announcements · Everyone' : '📢 Announcements'; if (!old) ht.querySelector('b').after(tcdEl('small', { class: 'tcdsub' }, tx)); else if (old.dataset.t !== tx) old.textContent = tx; ht.querySelector('.tcdsub').dataset.t = tx; }

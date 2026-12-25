@@ -18,7 +18,7 @@ async function chatApp() {
   const group = async (me, name, members) => (await P('group', { name, members }, me)).body.c;
   const say = async (c, who, text, x = {}) => (await P('send', { c, text, ...x }, who)).body.msg;
   const poll = async (who, since = 0, c = '') => { const b = (await G('poll?since=' + since + (c ? '&c=' + c : ''), who)).body, ev = b.ev || [];
-    return { ...b, chats: ev.filter(e => e.k === 'chat').map(e => e.chat), pres: ev.find(e => e.k === 'epres') || null, mute: ev.find(e => e.k === 'emute') || null }; };
+    return { ...b, chats: ev.filter(e => e.k === 'chat').map(e => e.chat), pres: ev.find(e => e.k === 'epres' && (e.typ.length || Object.keys(e.on).length)) || null, mute: ev.find(e => e.k === 'emute' && Object.keys(e.m).length) || null, presRaw: ev.find(e => e.k === 'epres') || null, muteRaw: ev.find(e => e.k === 'emute') || null }; }; // CT81 / CT116: the server now sends these notes empty too
   const n = sql => a.DB.raw.prepare(sql).get().n;
   return { ...a, P, G, open, group, say, poll, n };
 }

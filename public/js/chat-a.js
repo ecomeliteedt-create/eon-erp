@@ -4,6 +4,8 @@
    GET /api/chat/file/<message id>, which the server gives only to members of that message's chat, always as a download:
    the app saves it (file) or plays it from memory (voice); nothing uploaded is ever opened as a page.
    Uses the hooks of js/chat.js (TC_KIND, TC_BTN). Loaded after chat.js. */
+// CT36: at most 20 voice notes are kept ready to play; an older one is let go (and read again if it is played again)
+function tcaUrlTrim(keep) { const ks = Object.keys(TCA.urls); for (const k of ks.slice(0, Math.max(0, ks.length - 20))) { if (k === String(keep) || k === String(TCA.cur)) continue; try { URL.revokeObjectURL(TCA.urls[k]); } catch (e) {} delete TCA.urls[k]; } }
 const TCA = { max: 3000000, vmax: 1000000, secs: 120, ext: ['pdf', 'xlsx', 'xls', 'csv', 'docx', 'doc', 'pptx', 'ppt', 'txt', 'rtf', 'odt', 'ods', 'odp', 'zip', 'jpg', 'jpeg', 'png', 'webp'],
   urls: {}, audio: null, playing: 0, rec: null, busy: {} };
 const tcaSize = n => n >= 1e6 ? (Math.round(n / 1e5) / 10) + ' MB' : n >= 1000 ? Math.round(n / 1000) + ' KB' : (n || 0) + ' B'; // 1 MB = 1,000,000 bytes, the unit of the 3 MB limit
@@ -39,7 +41,7 @@ $('tcMsgs').addEventListener('click', async e => {
   if (TCA.playing === id) { a.pause(); TCA.playing = 0; TC.sigM = ''; return tcDraw(); }
   a.pause(); TCA.playing = 0; const chat0 = TC.open; // CT85: a note that was being fetched is played only if its chat is still the open one
   try {
-    if (!TCA.urls[id]) { TCA.busy[id] = 1; TC.sigM = ''; tcDraw(); try { TCA.urls[id] = URL.createObjectURL(await tcaBlob(id, (m.meta && m.meta.mime) || 'audio/webm')); } finally { delete TCA.busy[id]; } }
+    if (!TCA.urls[id]) { TCA.busy[id] = 1; TC.sigM = ''; tcDraw(); try { TCA.urls[id] = URL.createObjectURL(await tcaBlob(id, (m.meta && m.meta.mime) || 'audio/webm')); tcaUrlTrim(id); } finally { delete TCA.busy[id]; } }
     if (TC.open !== chat0) { TC.sigM = ''; return tcDraw(); } // CT85: the chat changed while the note was downloading: nothing plays in the new chat
     if (TCA.cur !== id) { a.src = TCA.urls[id]; TCA.cur = id; } // CT37: the same note resumes from its place; only another note is loaded again
     TCA.playing = id; await a.play();
