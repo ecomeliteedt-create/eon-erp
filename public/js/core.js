@@ -588,7 +588,9 @@ const TOP_TABS = ['edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'c
    eonSubOK: the user may open at least one EON screen (set by refresh()). */
 const EON_SCREENS = ['dashboard', 'overview', 'inward', 'outward', 'orders', 'reports', 'store', 'returns', 'finance'];
 let eonSubOK = false;
-function syncSubBar() { $('tabs').classList.toggle('eonOff', TOP_TABS.includes(tab) || tab === 'admin' || !eonSubOK); }
+/* One check for desktop and phone: the EON screens (sub-bar, bottom-bar buttons, More menu) are listed only while EON is the open company. */
+function eonOpen() { return !(TOP_TABS.includes(tab) || tab === 'admin' || !eonSubOK); }
+function syncSubBar() { const off = !eonOpen(); $('tabs').classList.toggle('eonOff', off); const bn = $('bnav'); if (bn) bn.classList.toggle('eonOff', off); }
 const STOCK_TABS = ['scan', 'overview', 'inward', 'outward', 'ops', 'ledger', 'aging', 'catalog'];
 const ADMIN_TABS = ['finance', 'admin'], NO_KPI = ['dashboard', 'reports', 'finance', 'admin', 'scan', 'inward', 'aging', 'store', 'returns', 'orders', 'ledger', 'edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'chat', 'tasks']; /* B7: stock cards are not about orders */
 const VIEWS = {};
