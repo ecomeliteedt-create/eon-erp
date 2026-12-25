@@ -11,10 +11,10 @@ export const apiUrl = pathToFileURL(path.join(root, 'functions/api/[[path]].js')
 class Stmt {
   constructor(db, sql, args = []) { this.db = db; this.sql = sql; this.args = args; }
   bind(...a) { return new Stmt(this.db, this.sql, a.map(v => (v === undefined ? null : typeof v === 'boolean' ? +v : v))); }
-  _all() { const s = this.db.prepare(this.sql); return /^\s*(select|with|pragma)/i.test(this.sql) || /returning/i.test(this.sql) ? s.all(...this.args) : (s.run(...this.args), []); }
+  _all() { const s = this.db.prepare(this.sql); if (/^\s*(select|with|pragma)/i.test(this.sql) || /returning/i.test(this.sql)) return s.all(...this.args); this.changes = s.run(...this.args).changes; return []; }
   async all() { return { results: this._all().map(r => ({ ...r })) }; }
   async first() { const r = this._all()[0]; return r ? { ...r } : null; }
-  async run() { this._all(); return { success: true }; }
+  async run() { this._all(); return { success: true, meta: { changes: this.changes || 0 } }; } // meta.changes as D1 gives it
 }
 export function makeDb() {
   const db = new DatabaseSync(':memory:');

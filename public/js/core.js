@@ -14,7 +14,7 @@ let todayV = '', todayT = 0; const today = () => { const t = Date.now(); if (t -
 // Today by the server's clock (a phone with a wrong date still gets the right default date).
 // b1.12: by India's date, not the device's time zone (a laptop set to another zone dated entries on the wrong day).
 const srvToday = () => new Date(Date.now() - (window.cfClockOff || 0) + 19800000).toISOString().slice(0, 10);
-const pd = s => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, m - 1, d); };
+const pd = s => { const [y, m, d] = String(s).split('-').map(Number), x = new Date(2000, 0, 1); x.setFullYear(y, m - 1, d); return x; }; // batch 2 bug 69: years 0 to 99 keep their year (not 1900 to 1999)
 /* P151: names must have real text, no < > and no emoji. Returns a message or ''. */
 const nameBad = (n, l = 'Name') => !String(n || '').trim() ? `Enter the ${l.toLowerCase()}.` : /[<>]/.test(n) ? `${l} cannot contain < or >.` : /\p{Extended_Pictographic}/u.test(n) ? `${l} cannot contain emoji.` : '';
 const addDays = (s, n) => { const d = pd(s); d.setDate(d.getDate() + n); return ymd(d); };
@@ -235,7 +235,7 @@ function pcDupCheck() { const dup = [];
     const drop = new Set([...a].sort((x, y) => (fromTag(y) - fromTag(x)) || y - x).slice(0, extra));
     V.pcPool[kl] = a.filter(n => !drop.has(n)); drop.forEach(n => { if (V.pc[n]) V.pc[n].st = 'dup'; dup.push(n); }); });
   V.pcDup = dup.sort((a, b) => a - b); }
-const status = o => { const q = (V.vt[o.k] || 0) - (V.reserved[o.k] || 0); return (V.vt[o.k] || 0) <= 0 ? 'out' : q <= reorderOf(o.p) ? 'low' : 'ok'; };
+const status = o => { const t = myFacs ? myFacs.reduce((a, f) => a + (V.stock[o.k + '|' + f] || 0), 0) : (V.vt[o.k] || 0), q = t - (V.reserved[o.k] || 0); return t <= 0 ? 'out' : q <= reorderOf(o.p) ? 'low' : 'ok'; }; // batch 2 bug 83: a restricted user's counts are their own facilities' stock
 const freeQty = k => (V.vt[k] || 0) - (V.reserved[k] || 0);
 
 /* ---------- piece IDs: one ID per piece, from inward to sale ---------- */
@@ -587,7 +587,7 @@ const STOCK_TABS = ['scan', 'overview', 'inward', 'outward', 'ops', 'ledger', 'a
 const ADMIN_TABS = ['finance', 'admin'], NO_KPI = ['dashboard', 'reports', 'finance', 'admin', 'scan', 'inward', 'aging', 'store', 'returns', 'orders', 'ledger', 'edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'chat', 'tasks']; /* B7: stock cards are not about orders */
 const VIEWS = {};
 let tab = 'dashboard';
-function renderTab() { if (!VIEWS[tab]) return; try { VIEWS[tab](); } catch (e) { console.error(e); } }
+function renderTab() { if (!VIEWS[tab]) return; try { VIEWS[tab](); } catch (e) { console.error(e); if (typeof toast === 'function') toast('This screen could not be shown. Reload the page, or open it again from the menu.'); } } // batch 2 bug 70: the user is told, not left with a silent blank screen
 let routeKey = '';
 function route() {
   { const AL = { transfer: 'ops/tr', damage: 'ops/dmg', adjust: 'ops/adj', count: 'ops/count', products: 'catalog', dispatch: 'outward', stock: 'overview' }, h0 = location.hash.slice(1).toLowerCase(); if (AL[h0]) { location.replace('#' + AL[h0]); return; } } /* N77 */

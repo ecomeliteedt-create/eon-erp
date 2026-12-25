@@ -65,7 +65,7 @@
   try { localStorage.removeItem('erpCache1'); } catch (e) {}
   const CK = 'erpCache2', whoNow = () => { try { return localStorage.getItem('erpOp') || ''; } catch (e) { return ''; } };
   let idbP = null;
-  const idb = () => idbP || (idbP = new Promise((res, rej) => { const q = indexedDB.open('erp-cache', 1); q.onupgradeneeded = () => q.result.createObjectStore('c'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }));
+  const idb = () => idbP || (idbP = new Promise((res, rej) => { const q = indexedDB.open('erp-cache', 1); q.onupgradeneeded = () => q.result.createObjectStore('c'); q.onsuccess = () => res(q.result); q.onerror = () => { idbP = null; rej(q.error); }; q.onblocked = () => { idbP = null; rej(new Error('blocked')); }; })); // batch 2 bug 67: a failed open is tried again next time, not kept
   const idbDo = (mode, f) => idb().then(d => new Promise((res, rej) => { const t = d.transaction('c', mode), r = f(t.objectStore('c')); t.oncomplete = () => res(r && r.result); t.onerror = t.onabort = () => rej(t.error); }));
   const cacheDrop = () => { try { localStorage.removeItem(CK); } catch (e) {} return idbDo('readwrite', st => st.delete('v1')).catch(() => {}); };
   // the copy's change number, readable at once, so the first request can ask for changes only
@@ -162,8 +162,9 @@
   function cacheSave() {
     clearTimeout(saveT);
     saveT = setTimeout(() => {
-      if (!S.loaded || !S.me || !window.indexedDB) return; const who = whoNow(), seq = S.seq;
-      idbDo('readwrite', st => st.put({ who, seq, me: S.me, level: S.level, lv: S.lv, cols: S.cols, at: S.at, t: Date.now() }, 'v1'))
+      if (!S.loaded || !S.me || !window.indexedDB) return; const who = whoNow(); let seq = 0;
+      // batch 2 bug 68: seq is read in the same synchronous step as the records it describes (the put copies them at once)
+      idbDo('readwrite', st => { seq = S.seq; return st.put({ who, seq, me: S.me, level: S.level, lv: S.lv, cols: S.cols, at: S.at, t: Date.now() }, 'v1'); })
         .then(() => { try { localStorage.setItem(CK, JSON.stringify({ who, seq })); } catch (e) {} }).catch(() => {});
     }, 1500);
   }
@@ -306,7 +307,8 @@
           return {
             // data._at (from the copy that was edited) goes along, so the server can refuse a save over someone else's newer one
             set: (data, o) => { const d = JSON.parse(JSON.stringify(data)), base = d._at; delete d._at; return enqueue({ col, id: String(id), data: d, base, g: o && o.g }); },
-            delete: o => enqueue({ col, id: String(id), del: true, g: o && o.g }),
+            // batch 2 bug 61: the delete carries the copy's server time, so the server refuses it when someone saved a newer copy
+            delete: o => enqueue({ col, id: String(id), del: true, base: S.at[col + '|' + id], g: o && o.g }),
             get: async () => {
               const j = await (await api('doc/' + encodeURIComponent(col) + '/' + encodeURIComponent(id))).json();
               if (j.exists && j.at && j.data && typeof j.data === 'object') Object.defineProperty(j.data, '_at', { value: j.at, enumerable: true, writable: true });

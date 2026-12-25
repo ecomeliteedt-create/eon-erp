@@ -474,8 +474,9 @@ function ssSelfTransferBad(txns, from, to) {
 async function ssMove(from, to) {
   if (ssSelfTransferBad(D.txns, from, to)) throw new Error('There are transfers between “' + from + '” and “' + to + '”. After the merge they would be transfers to the same facility. Nothing was changed. Cancel or correct those transfers first.');
   const swap = f => f === from ? to : f, ops = [];
-  Object.values(D.txns).forEach(t => { if (!(t.lines || []).some(l => l.loc === from || l.to === from)) return;
-    ops.push(['txns', t.id, { ...strip(t), lines: t.lines.map(l => ({ ...l, loc: swap(l.loc), ...(l.to != null ? { to: swap(l.to) } : {}) })) }]); });
+  // batch 2 bug 57: a damaged sales return keeps the facility it came from in its line (rf), so that goes too
+  Object.values(D.txns).forEach(t => { if (!(t.lines || []).some(l => l.loc === from || l.to === from || l.rf === from)) return;
+    ops.push(['txns', t.id, { ...strip(t), lines: t.lines.map(l => ({ ...l, loc: swap(l.loc), ...(l.to != null ? { to: swap(l.to) } : {}), ...(l.rf != null ? { rf: swap(l.rf) } : {}) })) }]); });
   Object.values(D.tags || {}).forEach(g => { if (!(g.lines || []).some(l => l.loc === from)) return; ops.push(['tags', g.id, { ...strip(g), lines: g.lines.map(l => ({ ...l, loc: swap(l.loc) })) }]); });
   Object.values(D.ops).forEach(o => { if (!(o.facs || []).includes(from)) return; ops.push(['ops', o.id, { ...strip(o), facs: [...new Set(o.facs.map(swap))] }]); });
   Object.values(D.products).forEach(p => { if (p.loc === from) ops.push(['products', p.id, { ...strip(p), loc: to }]); });
@@ -573,7 +574,7 @@ function ssSerEx() { [['Nl', 'nl'], ['Of', 'off']].forEach(([x]) => { $('ss' + x
 $('ssForm').onsubmit = async e => {
   e.preventDefault(); $('ssErr').textContent = '';
   const facs = SS.facs.filter(x => !x.gone).map(x => x.n);
-  const busy = SS.facs.filter(x => x.gone && !x.isNew && ssStock(x.was || x.n) > 0);
+  const busy = SS.facs.filter(x => x.gone && !x.isNew && facHas(x.was || x.n)); // batch 2 bug 84: any stock line (negative too) keeps a facility
   if (busy.length) return $('ssErr').textContent = `${busy.map(x => x.n).join(', ')} still has stock. Transfer it out first.`;
   if (!facs.length) return $('ssErr').textContent = 'Keep at least one storage facility.';
   const series = {}; for (const [x, c] of [['Nl', 'nl'], ['Of', 'off']]) { const pre = $('ss' + x + 'Pre').value.trim().toUpperCase();

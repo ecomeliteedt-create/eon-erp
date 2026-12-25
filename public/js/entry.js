@@ -17,6 +17,8 @@ const showRate = type => rateKind(type) === 'sale' || (rateKind(type) === 'buy' 
 const facMode = type => TYPE[type].fac;
 const stockFacs = (k, type) => [...V.fac, ...(type === 'pret' || type === 'adj' ? [DMG] : [])].map(f => [f, V.stock[k + '|' + f] || 0]).filter(x => (type === 'adj' || x[1] > 0) && (!myFacs || myFacs.includes(x[0]) || x[0] === DMG));
 
+// batch 2 bug 77: the label's text is set in its first text node; if there is none, one is made (no crash on another layout)
+const setLbl = (el, txt) => { const n = el.firstChild; if (n && n.nodeType === 3) n.textContent = txt; else el.insertBefore(document.createTextNode(txt), n || null); };
 function openEntry(type, id, pre) {
   if (!canWrite) return toast('You have view-only access.');
   if (!canS(type, id ? 'e' : 'a')) return toast(id ? 'You do not have permission to edit this.' : 'You do not have permission to add this.');
@@ -27,8 +29,8 @@ function openEntry(type, id, pre) {
   { const L = $('eImpL'); if (L) L.textContent = 'Lines from Excel (SKU, Qty' + (rateKind(type) || isOrder(type) ? ', Rate)' : ')'); } /* N87 */ sh('ePartyL', !!cfg.party); sh('eRefL', !!cfg.ref); sh('eDueL', isOrder(type)); sh('eFacL', !isOrder(type)); { const L = $('eFacL'); if (L && L.firstChild && L.firstChild.nodeType === 3) L.firstChild.textContent = facMode(type) === 'input' ? 'Storage facility (all lines)' : type === 'adj' || type === 'conv' ? 'Facility (all lines)' : 'From facility (all lines)'; }
   sh('eToL', type === 'tr'); sh('eTStyleL', type === 'conv'); $('eTStyle').value = ''; if (type === 'conv') $('dlStyle').innerHTML = V.prods.filter(p => p.active !== false).map(p => `<option value="${esc(p.code)}">${esc([p.name, p.color].filter(Boolean).join(' · '))}</option>`).join(''); sh('eReasonL', !!cfg.reason); sh('eChgL', type === 'in' && seeMoney); sh('eGstL', type === 'out'); sh('eGstL2', type === 'out');
   sh('eLinkL', (type === 'in' && canS('po')) || (type === 'out' && canS('so'))); sh('eAttL', !isOrder(type)); sh('eStyleL', true); sh('eScanL', true);
-  if (cfg.party) { $('ePartyL').firstChild.textContent = cfg.party; }
-  if (cfg.ref) $('eRefL').firstChild.textContent = cfg.ref;
+  if (cfg.party) setLbl($('ePartyL'), cfg.party);
+  if (cfg.ref) setLbl($('eRefL'), cfg.ref);
   if (cfg.reason) $('eReason').innerHTML = cfg.reason.map(r => `<option>${esc(r)}</option>`).join('');
   $('eSave').className = cfg.btn; $('eSave').textContent = isOrder(type) ? 'Save order' : type === 'in' ? 'Save inward challan' : type === 'out' ? 'Save dispatch' : 'Save ' + (type === 'conv' ? 'SKU change' : cfg.n.toLowerCase());
   $('eDate').value = t ? t.date : (pre && pre.date) || srvToday(); $('eNo').value = t ? t.no : nextNo(type, $('eDate').value); E.autoNo = t ? null : $('eNo').value; /* the number the app chose: a date change may replace only this one, never a typed number */
@@ -97,7 +99,7 @@ function drawLines0() {
     $('eLines').querySelectorAll('tr').forEach(r => [...r.children].forEach((td, j) => { if (hs[j]) td.dataset.l = typeof colL === 'function' ? colL(hs[j]) : hs[j]; })); }
   sumLines();
 }
-function sumLines() { const q = E.lines.reduce((a, l) => a + (parseInt(l.qty) || 0), 0), amt = E.lines.reduce((a, l) => a + Math.abs(parseInt(l.qty) || 0) * (+l.rate || 0), 0);
+function sumLines() { const q = E.lines.reduce((a, l) => a + (parseInt(l.qty, 10) || 0), 0), amt = E.lines.reduce((a, l) => a + Math.abs(parseInt(l.qty, 10) || 0) * (+l.rate || 0), 0);
   $('eSum').textContent = `${E.lines.filter(l => l.pid).length} SKU line(s) · ${num(q)} pcs` + (showRate(E.type) ? ` · ${inr(amt)}` : ''); }
 function defaults(l, o) {
   l.code = o.code; l.pid = o.pid; l.size = o.s; const type = E.type;
@@ -283,7 +285,7 @@ function buyOps(id, date, at, lines) { const byP = {};
 /* piece IDs shown under each line: scanned ones, or the oldest that will go (with days and interest) */
 function pcLineInfo(l, type) {
   if (!l.pid || isOrder(type) || !V.pc) return '';
-  const q = parseInt(l.qty) || 0, kind = pcKind(type, q), sc = (l.ser || []);
+  const q = parseInt(l.qty, 10) || 0, kind = pcKind(type, q), sc = (l.ser || []);
   if (kind === 'add') return sc.length ? `<small class="pcl">🏷 ${sc.slice(0, 4).map(pcCode).join(' ')}${sc.length > 4 ? ' +' + (sc.length - 4) : ''}${q > sc.length ? ` · ${q - sc.length} new ID(s) on save` : ''}</small>` : (q > 0 ? `<small class="pcl">🏷 ${q} new piece ID(s) on save</small>` : '');
   if (!l.loc || !q) return '';
   const r = pcPick({}, l.pid + '|' + l.size + '|' + l.loc, Math.abs(q), sc.length ? sc : ((E.id && D.txns[E.id] && D.txns[E.id].lines) || []).flatMap(x => x.pid === l.pid && x.size === l.size ? x.ser || [] : []));
@@ -309,7 +311,7 @@ $('eForm').onsubmit = async e => {
     const r = await saveEntry({ type: E.type, id: E.id, autoNo: !E.id && E.autoNo === $('eNo').value.trim(), lines: E.lines, no: $('eNo').value.trim(), date: $('eDate').value, party: $('eParty').value.trim(), ref: $('eRef').value.trim(), note: $('eNote').value.trim(),
       due: $('eDue').value, fac: $('eFac').value.trim(), to: $('eTo').value.trim(), reason: $('eReason').value, extra: $('eChg').value, bgst: $('eBGst').value.trim(), bstate: $('eBState').value.trim(), link: E.link, att: E.att });
     if (typeof r === 'string') { err.textContent = r; eErrFocus(r); }
-    else { if (r.no) $('eNo').value = r.no; /* a number taken meanwhile was changed on save */ $('eDlg').close(); if (!isOrder(E.type) && $('eFac').value) lsSet('erpEFac', $('eFac').value); /* remembered for the next entry */ const q = E.lines.reduce((a, l) => a + Math.abs(parseInt(l.qty) || 0), 0); toast(`${TYPE[E.type].n} ${$('eNo').value} saved · ${num(q)} ${q === 1 ? 'pc' : 'pcs'}${r.pending ? ' · waiting for admin approval' : ''}`); if (r.ser && r.ser.length) askPcLabels(r.ser); }
+    else { if (r.no) $('eNo').value = r.no; /* a number taken meanwhile was changed on save */ $('eDlg').close(); if (!isOrder(E.type) && $('eFac').value) lsSet('erpEFac', $('eFac').value); /* remembered for the next entry */ const q = E.lines.reduce((a, l) => a + Math.abs(parseInt(l.qty, 10) || 0), 0); toast(`${TYPE[E.type].n} ${$('eNo').value} saved · ${num(q)} ${q === 1 ? 'pc' : 'pcs'}${r.pending ? ' · waiting for admin approval' : ''}`); if (r.ser && r.ser.length) askPcLabels(r.ser); }
   } catch (x) { err.textContent = failMsg(x); }
   $('eSave').disabled = false; eBusy = false;
 };
@@ -408,7 +410,8 @@ function pickList(o) {
 function words(n) {
   const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'], b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
   const two = x => x < 20 ? a[x] : b[Math.floor(x / 10)] + (x % 10 ? ' ' + a[x % 10] : ''), three = x => (x >= 100 ? a[Math.floor(x / 100)] + ' Hundred' + (x % 100 ? ' ' : '') : '') + (x % 100 ? two(x % 100) : '');
-  n = Math.round(n); if (!n) return 'Zero'; let s = ''; const cr = Math.floor(n / 1e7), la = Math.floor(n / 1e5) % 100, th = Math.floor(n / 1e3) % 100, rest = n % 1000;
+  n = Math.round(n); if (n < 0) return 'Minus ' + words(-n); // batch 2 bug 71: a negative amount reads as Minus ...
+  if (!n) return 'Zero'; let s = ''; const cr = Math.floor(n / 1e7), la = Math.floor(n / 1e5) % 100, th = Math.floor(n / 1e3) % 100, rest = n % 1000;
   if (cr) s += (cr >= 1000 ? words(cr) : three(cr)) + ' Crore '; if (la) s += two(la) + ' Lakh '; if (th) s += two(th) + ' Thousand '; if (rest) s += three(rest); return s.trim();
 }
 // Rupees and paise in words: 1234.5 → "Rupees One Thousand Two Hundred Thirty Four and Fifty Paise only"
@@ -422,7 +425,7 @@ async function invNoOf(t) {
   if (local || typeof window.cfSerial !== 'function') return 'INV-' + t.no;
   if (!canWrite) throw Object.assign(new Error('An admin or staff member must make this invoice first.'), { code: 'permission_denied' });
   // a second click while the first is still running (or before the saved number has come back) gets the same number, not a new one
-  return invBusy[t.id] || (invBusy[t.id] = invNoNew(t).catch(e => { delete invBusy[t.id]; throw e; }));
+  return invBusy[t.id] || (invBusy[t.id] = invNoNew(t).finally(() => { delete invBusy[t.id]; })); // batch 2 bug 71: the entry is dropped once the number is back (or failed)
 }
 async function invNoNew(t) {
   const r = await window.cfInvoice(t.id, fyOf(t.date), t.no, t.date); if (!r || !r.no) throw new Error('invoice number'); return r.no;

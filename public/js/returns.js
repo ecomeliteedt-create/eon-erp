@@ -28,6 +28,9 @@ function rtItem(v) {
   const n = pcNum(v);
   if (n) { const p = V.pc && V.pc[n]; if (!p || !D.products[p.pid]) return { err: `Piece ${v.toUpperCase()} is not known.` };
     if (p.st === 'in' || p.st === 'dmg') return { err: `Piece ${pcCode(n)} is already in stock at ${p.loc}.` };
+    // batch 2 bug 56: a piece that went back to the vendor, or was written off, is not a customer return
+    if (p.st === 'pret') return { err: `Piece ${pcCode(n)} was returned to the vendor. It cannot come back as a customer return.` };
+    if (p.st === 'lost') return { err: `Piece ${pcCode(n)} was written off as lost. It cannot come back as a customer return.` };
     const t = D.txns[p.outT] || {}; return { n, pid: p.pid, size: p.size, code: skuCode(D.products[p.pid], p.size), order: t.ref || '', party: t.party || '', rate: +p.sale || 0 }; }
   const o = V.skuBy[v.toLowerCase()]; if (!o) return { err: `“${v}” is not a piece ID or a SKU in the catalog.` };
   return { pid: o.pid, size: o.s, code: o.code };

@@ -142,7 +142,7 @@ document.addEventListener('click', e => { const kg = e.target.closest('[data-kgo
 let aiCap = undefined, aiSeq = 0;
 const aiOk = () => !local && aiCap !== null && window.cfAi !== false; /* P4: no AI key on the server = no button */
 function aiFacts() {
-  const rg = perRange('dbPer', 'dbFrom', 'dbTo'), S = salesOf(rg, ''), P = salesOf(prevOf(rg), ''), st = sumStock('');
+  const aiF = ($('dbFac') || {}).value || '', rg = perRange('dbPer', 'dbFrom', 'dbTo'), S = salesOf(rg, aiF), P = salesOf(prevOf(rg), aiF), st = sumStock(aiF); /* batch 2 bug 82: the Dashboard facility */
   const top = Object.values(S.by).sort((a, b) => b.q - a.q).slice(0, 10).map(o => `${skuCode(o.p, o.s)} ${o.p.name}: ${o.q} sold${seeMoney ? ', profit ' + Math.round(o.v - o.c) : ''}`);
   const act = V.skus.filter(o => o.on && V.active.has(o.k)), low = act.filter(o => status(o) !== 'ok').slice(0, 15).map(o => `${o.code}: stock ${vtOf(o.k) || 0}, reorder ${reorderOf(o.p)}, on order ${V.poPend[o.k] || 0}`);
   const lastSale = {}; V.txns.forEach(t => { if (t.type === 'out' && live(t)) (t.lines || []).forEach(l => lastSale[l.pid + '|' + l.size] = t.date); });
@@ -290,4 +290,5 @@ $('rpList').onclick = e => { const b = e.target.closest('[data-rp]'); if (b) { r
 $('tRep').addEventListener('click', e => { const r = e.target.closest('[data-drill]'); if (!r) return; const o = V.skuBy[r.dataset.drill.toLowerCase()]; if (o) openHist(o.pid, o.s, ''); });
 document.addEventListener('click', e => { if (e.target.id !== 'rpToPo') return; const R = REPORTS.find(r => r.id === 'reorder'), x = R.run(perRange('rpPer', 'rpFrom', 'rpTo'), $('rpFac').value);
   const lines = x.rows.map(r => { const o = V.skuBy[String(r[0]).toLowerCase()]; return o ? { code: o.code, pid: o.pid, size: o.s, qty: r[11], rate: buyOf(o.pid, o.s) || r2(V.last[o.k]) || '' /* the plain buy price first: V.last has the freight share mixed in */ } : null; }).filter(Boolean);
+  if (!lines.length) return toast('No SKU in this report needs an order. Change the period or the facility.'); // batch 2 bug 74
   openEntry('po', null, { lines }); });

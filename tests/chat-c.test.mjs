@@ -6,7 +6,7 @@ async function chatApp() {
   a.seed('roles', 'nochat', { name: 'No Chat', rights: { dashboard: 'v', in: 'va', chat: '' } });
   a.seed('ops', 'ua', { name: 'Asha Test', role: 'staff' });
   a.seed('ops', 'ub', { name: 'Bala Test', role: 'staff' });
-  a.seed('ops', 'uc', { name: 'Chitra Test', role: 'viewer' });
+  a.seed('ops', 'uc', { name: 'Chitra Test', role: 'staff' }); // batch 2: chat fixtures use staff (a view-only role has no chat write right, see batch2-server.test.mjs)
   a.seed('ops', 'ud', { name: 'Dev Test', role: 'nochat' });
   a.seed('ops', 'ux', { name: 'Admin Test', role: 'admin' });
   const P = (p, b, who) => a.call('POST', 'chat/' + p, b, who), G = (p, who) => a.call('GET', 'chat/' + p, null, who);
