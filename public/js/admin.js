@@ -196,7 +196,7 @@ $('uPick').addEventListener('click', async e => {
   if (e.target.id === 'pkCancel' || e.target.id === 'pkDone') { pickId = null; drawPick(); return; }
   if (e.target.id !== 'pkAdd') return;
   const r = $('pkRole').value, facs = [...$('uPick').querySelectorAll('input[name=pkFac]:checked')].map(i => i.value);
-  try { await put('team', pickId, { role: r, facs: r === 'staff' ? facs : [], perms: perms($('uPick'), 'pkPerm'), active: true, added: Date.now(), addedBy: me });
+  try { await put('team', pickId, { role: r, facs: r === 'staff' ? facs : [], perms: perms($('uPick'), 'pkPerm'), active: true, added: Date.now(), addedBy: me, cos: ['chat', 'tasks'] }); /* new users: Chat and Tasks only, by default */
     if (D.seen[pickId]) await del('seen', pickId).catch(() => {});
     logIt(`Added a user as ${RN[r]}`); const need = { admin: 'Editor', staff: 'Contributor', viewer: 'Viewer' }[r];
     $('uPick').innerHTML = `${personCell(pickId)}<p><b>Added as ${RN[r]}.</b> Step 2: make sure this email is allowed in Cloudflare Access (Zero Trust → Access → Applications → this ERP → Policy). Then they open the ERP link and sign in with it.</p><div class="foot"><button type="button" class="b-ind" id="pkDone">Done</button></div>`;
@@ -259,7 +259,7 @@ $('oForm').onsubmit = async e => {
   const h = p /* P8: the server checks the digits and makes the hash */, old = tgt ? D.ops[tgt] : null, toRole = old && !old.removed ? opRole : null;
   const sb = $('oForm').querySelector('button:not([type=button])'); opBusy = true; if (sb) sb.disabled = true;
   /* b4.15: a removed user added again starts clean: no old facility limits or extra rights */
-  try { await opsPinSave(tgt || '', old ? { ...strip(old), pin: h, phone: $('oPhone').value.trim(), ...(toRole ? { role: toRole, facs: [] } : {}), ...(old.removed ? { active: true, removed: null, role: $('oRole').value || old.role, facs: [], perms: {} } : {}) } : { name, phone: $('oPhone').value.trim(), role: $('oRole').value, facs: [], perms: {}, active: true, pin: h, added: Date.now(), addedBy: me });
+  try { await opsPinSave(tgt || '', old ? { ...strip(old), pin: h, phone: $('oPhone').value.trim(), ...(toRole ? { role: toRole, facs: [] } : {}), ...(old.removed ? { active: true, removed: null, role: $('oRole').value || old.role, facs: [], perms: {}, cos: ['chat', 'tasks'] } : {}) } : { name, phone: $('oPhone').value.trim(), role: $('oRole').value, facs: [], perms: {}, active: true, pin: h, added: Date.now(), addedBy: me, cos: ['chat', 'tasks'] }); /* new users: Chat and Tasks only, by default */
     logIt(toRole ? `Changed user ${old.name}'s role to ${roleName(toRole)} and set a new PIN` : old ? 'Reset PIN for operator ' + old.name : 'Added operator ' + name); $('oDlg').close(); toast(toRole ? 'Role updated. Tell them the new PIN.' : old ? 'PIN changed' : 'User added. They can now sign in with their name and PIN.'); } catch (x) { err.textContent = x && /Super Admin/.test(x.message || '') ? x.message : failMsg(x); } finally { opBusy = false; if (sb) sb.disabled = false; }
 };
 
