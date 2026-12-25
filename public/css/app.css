@@ -1413,3 +1413,16 @@ body.ln-on .wrap{padding-bottom:96px}
 .ln-bar{position:fixed;right:24px;bottom:24px;height:52px;display:flex;align-items:center;gap:6px;padding:4px;background:var(--solid);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 28px rgba(15,23,42,.2);z-index:61}
 .ln-bb{min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--solid);color:var(--ink);font:inherit;font-weight:700;font-size:14px;display:inline-flex;align-items:center;gap:8px;cursor:pointer}
 .ln-bb b{font-variant-numeric:tabular-nums}
+
+/* Party picker (EDP rows) and the Parties screen */
+.ptpop{position:fixed;z-index:90;background:var(--solid);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px rgba(15,23,42,.25);max-height:260px;overflow:auto;padding:4px}
+.ptopt{padding:8px 10px;border-radius:7px;cursor:pointer;font-size:14px}
+.ptopt.on{background:var(--indbg);color:var(--ind)}
+.ptopt.ptadd{font-style:italic}
+.ptsec{margin:12px 0}
+.ptlist{list-style:none;margin:0 0 8px;padding:0}
+.ptlist li{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
+.ptlist li>span{flex:1}
+.ptlist li>input{flex:1;min-width:0}
+.ptlist li.note{border:0}
+.ptnew{margin-top:6px}

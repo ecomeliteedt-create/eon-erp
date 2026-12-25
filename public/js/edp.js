@@ -128,9 +128,9 @@ function edpMcHtml(W) {
 }
 function edpRowHtml(W, r, i) { const ed = edpCanEdit(W);
   return `<div class="edprow" data-ri="${i}"><b class="edpsr">${i + 1}</b>${EDP_ROW.map(([k, l, max]) => k === 'tw' || k === 'total' ? `<label><span>${l}</span><output data-${k === 'tw' ? 'tw' : 'tot'}>0</output></label>`
-    : `<label${k === 'party' ? ' class="w"' : ''}><span>${l}</span>${max ? `<input data-rf="${k}" maxlength="${max}" autocomplete="off" value="${esc(r[k] ?? '')}" aria-label="${l}"${edpDis(W)}>` : edpNumIn(`data-rf="${k}"`, r[k], l, W)}</label>`).join('')}${ed ? '<button type="button" class="xs edpdel" data-rdel aria-label="Remove this row">×</button>' : '<i></i>'}</div>`; }
+    : `<label${k === 'party' ? ' class="w"' : ''}><span>${l}</span>${max ? `<input data-rf="${k}"${k === 'party' ? ' data-pkind="cus" aria-autocomplete="list"' : ''} maxlength="${max}" autocomplete="off" value="${esc(r[k] ?? '')}" aria-label="${l}"${edpDis(W)}>` : edpNumIn(`data-rf="${k}"`, r[k], l, W)}</label>`).join('')}${ed ? '<button type="button" class="xs edpdel" data-rdel aria-label="Remove this row">×</button>' : '<i></i>'}</div>`; }
 function edpPurHtml(W, r, i) { const ed = edpCanEdit(W);
-  return `<div class="edprow pur" data-pi="${i}"><b class="edpsr">${i + 1}</b>${EDP_PUR.map(([k, l, max]) => `<label${k === 'details' ? ' class="w"' : ''}><span>${l}</span>${max ? `<input data-pf="${k}" maxlength="${max}" autocomplete="off" value="${esc(r[k] ?? '')}" aria-label="${l}"${edpDis(W)}>` : edpNumIn(`data-pf="${k}"`, r[k], l, W)}</label>`).join('')}${ed ? '<button type="button" class="xs edpdel" data-pdel aria-label="Remove this row">×</button>' : '<i></i>'}</div>`; }
+  return `<div class="edprow pur" data-pi="${i}"><b class="edpsr">${i + 1}</b>${EDP_PUR.map(([k, l, max]) => `<label${k === 'details' ? ' class="w"' : ''}><span>${l}</span>${max ? `<input data-pf="${k}"${k === 'party' ? ' data-pkind="ven" aria-autocomplete="list"' : ''} maxlength="${max}" autocomplete="off" value="${esc(r[k] ?? '')}" aria-label="${l}"${edpDis(W)}>` : edpNumIn(`data-pf="${k}"`, r[k], l, W)}</label>`).join('')}${ed ? '<button type="button" class="xs edpdel" data-pdel aria-label="Remove this row">×</button>' : '<i></i>'}</div>`; }
 function edpDrHtml(W) { const ed = edpCanEdit(W);
   return `<h4 class="edph">Delivery challan</h4>
     <div class="edprows" id="edpRows"><div class="edprow edphead"><b>Sr</b>${EDP_ROW.map(([, l]) => `<b>${l}</b>`).join('')}<i></i></div>${W.d.rows.map((r, i) => edpRowHtml(W, r, i)).join('')}
@@ -155,7 +155,7 @@ function edpSums() {
 }
 function edpProgDraw() { const W = EDP.W, el = $('edpProg'); if (!W || !el) return; const [a, b] = edpProg({ kind: W.kind, ticks: W.d.ticks }); el.textContent = `${a}/${b} ticked`; el.className = 'chip ' + (a === b ? 'edpdone' : 'edppart'); }
 function edpDraw() {
-  const W = EDP.W, ed = edpCanEdit(W), saved = D.edp[W.key], body = $('edpBody');
+  const W = EDP.W, ed = edpCanEdit(W), saved = D.edp[W.key], body = $('edpBody'); ptHide(); // the party suggestions belong to the form on screen
   const st = W.dirty ? 'Not saved yet: press Save' : saved ? `Saved by ${esc(edpWho(saved.editedBy || saved.by))}${saved._at ? ' · ' + esc(fDT(saved._at)) : ''}` : 'Not filled yet';
   if (W.isNew && !ed) { body.dataset.k = W.key; body.innerHTML = `<div class="card pad"><h3>${EDP_KIND[W.kind]} · ${esc(fD(W.date))}</h3><p class="note">No ${EDP_KIND[W.kind].toLowerCase()} is saved for this date.</p></div>`; return; }
   body.dataset.k = W.key;
