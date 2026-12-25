@@ -120,7 +120,7 @@ const has = (u, k, a) => u.level === 'admin' || !!(u.R && (u.R[k] || '').include
 // A user's companies: the list saved on the user record (ops.cos) when there is one; else derived from the role's rights,
 // so every user who exists today keeps today's access. New users are given ['chat','tasks'] by the app.
 // A company is a gate on top of the role's rights: a screen needs both.
-const COS = ['eon', 'edp', 'chat', 'tasks'];
+const COS = ['eon', 'edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'chat', 'tasks']; // the 5 new companies: placeholder screens only
 function cosOf(o, R, level) {
   if (level === 'admin') return new Set([...COS, 'admin']);
   if (Array.isArray(o.cos)) return new Set(o.cos.filter(c => COS.includes(c)));

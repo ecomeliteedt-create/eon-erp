@@ -448,13 +448,13 @@ function rightsFor(o) {
 const canS = (k, a = 'v') => admin || !!(myR && (myR[k] || '').includes(a));
 const canAny = k => ['a', 'e', 'd'].some(a => canS(k, a));
 // main tab → can this user open it
-const COMPANY_OF = { edp: 'edp', chat: 'chat', tasks: 'tasks', admin: 'admin' }; // every other screen is in the EON company
+const COMPANY_OF = { edp: 'edp', yamuna: 'yamuna', fabtex: 'fabtex', teaching: 'teaching', elite: 'elite', etnowear: 'etnowear', chat: 'chat', tasks: 'tasks', admin: 'admin' }; // every other screen is in the EON company
 const tabOK = t => admin || (coOK(COMPANY_OF[t] || 'eon') && ({ dashboard: canS('dashboard'), scan: canS('scan'), overview: canS('overview'), inward: canS('in'), outward: canS('out'), ops: ['sret', 'pret', 'tr', 'dmg', 'adj', 'count', 'conv'].some(k => canS(k)),
-  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), chat: canS('chat'), tasks: true, store: true, returns: true, admin: false })[t]);
+  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), yamuna: true, fabtex: true, teaching: true, elite: true, etnowear: true, chat: canS('chat'), tasks: true, store: true, returns: true, admin: false })[t]);
 // A user whose role has the EDP right and nothing else: sees only the EDP screen (the server sends that user no stock data).
 /* Companies (UI 1 + Companies): EON, EDP, Chat, Tasks, Admin. Same rule as the server (cosOf in functions/api/[[path]].js): the list saved on the user (cos) when there is one,
    else derived from the role's rights, so today's users keep today's access. A company is a gate on top of the role's rights. Admin = the admin role. */
-const COS = ['eon', 'edp', 'chat', 'tasks'];
+const COS = ['eon', 'edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'chat', 'tasks']; // the 5 new companies: placeholder screens only, membership gate only
 let myCo = null;
 function coSet(o, R) { if (o && Array.isArray(o.cos)) return new Set(o.cos.filter(c => COS.includes(c))); const edp = !!(R && R.edp), eon = !(edp && Object.keys(R).every(k => k === 'edp' || k === 'chat' || !R[k])); return new Set([...(eon ? ['eon', 'tasks'] : []), ...(edp ? ['edp'] : []), ...((R && R.chat || '').includes('v') ? ['chat'] : [])]); }
 const coOK = c => admin || !!(myCo && myCo.has(c));
@@ -581,10 +581,10 @@ function fixSwap(a, b) { const A = $(a), B = $(b); if (A && B && A.value && B.va
 function inRange(p, d) { const v = $(p + 'Date').value; if (v === 'all') return true; if (!d) return false; const [a, b] = rangeOf(v, $(p + 'From').value, $(p + 'To').value); return d >= a && d <= b; }
 
 /* ---------- routing and refresh ---------- */
-const TABS = ['dashboard', 'overview', 'inward', 'outward', 'ops', 'orders', 'tasks', 'catalog', 'reports', 'ledger', 'finance', 'admin', 'scan', 'aging', 'edp', 'store', 'returns', 'chat']; /* edp before store: a user with only the EDP right opens on it */
-const TOP_TABS = ['edp', 'chat', 'tasks']; /* UI 1: these have their own top-row button; every other screen is under EON */
+const TABS = ['dashboard', 'overview', 'inward', 'outward', 'ops', 'orders', 'tasks', 'catalog', 'reports', 'ledger', 'finance', 'admin', 'scan', 'aging', 'edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'store', 'returns', 'chat']; /* edp before store: a user with only the EDP right opens on it */
+const TOP_TABS = ['edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'chat', 'tasks']; /* UI 1: these have their own top-row button; every other screen is under EON */
 const STOCK_TABS = ['scan', 'overview', 'inward', 'outward', 'ops', 'ledger', 'aging', 'catalog'];
-const ADMIN_TABS = ['finance', 'admin'], NO_KPI = ['dashboard', 'reports', 'finance', 'admin', 'scan', 'inward', 'aging', 'store', 'returns', 'orders', 'ledger', 'edp', 'chat', 'tasks']; /* B7: stock cards are not about orders */
+const ADMIN_TABS = ['finance', 'admin'], NO_KPI = ['dashboard', 'reports', 'finance', 'admin', 'scan', 'inward', 'aging', 'store', 'returns', 'orders', 'ledger', 'edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'chat', 'tasks']; /* B7: stock cards are not about orders */
 const VIEWS = {};
 let tab = 'dashboard';
 function renderTab() { if (!VIEWS[tab]) return; try { VIEWS[tab](); } catch (e) { console.error(e); } }

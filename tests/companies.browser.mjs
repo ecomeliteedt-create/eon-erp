@@ -28,6 +28,7 @@ app.seed('roles', 'bothr', { name: 'Both', rights: { edp: 'vae', chat: 'v', dash
 app.seed('ops', 'both', { name: 'Both Companies', role: 'bothr', cos: ['eon', 'edp', 'chat', 'tasks'] });
 app.seed('ops', 'edpo', { name: 'EDP Only', role: 'edpr', cos: ['edp', 'chat'] });
 app.seed('ops', 'nothing', { name: 'No Company', role: 'stock', cos: [] });
+app.seed('ops', 'newco', { name: 'Two New Companies', role: 'stock', cos: ['yamuna', 'elite'] }); // made-up: member of two of the five new companies
 app.DB.raw.exec(readFileSync(path.join(root, 'schema-tasks.sql'), 'utf8')); // the Tasks screen's tables (made-up, empty)
 const HOP = new Set(['host', 'connection', 'content-length', 'accept-encoding']);
 const server = createServer(async (req, res) => {
@@ -65,7 +66,7 @@ try {
   // 1. a user in EON and EDP (both), and the sub-bar lists EON screens only
   const pb = await openAs('both');
   const tb = await topOf(pb);
-  check('EON+EDP user sees EON, EDP, Chat, Tasks (no Admin)', JSON.stringify(tb) === JSON.stringify(['eon', 'edp', 'chat', 'tasks']), tb);
+  check('EON+EDP user sees EON, EDP, Chat, Tasks (no Admin, no new company)', JSON.stringify(tb) === JSON.stringify(['eon', 'edp', 'chat', 'tasks']), tb);
   await pb.click('#topRow a[data-t="edp"]'); await pb.waitForTimeout(300);
   check('EON+EDP user opens EDP', (await pb.evaluate(() => document.querySelector('section[id^=v-]:not([hidden])')?.id)) === 'v-edp');
   await shot(pb, 'companies-both-edp-active.png');
@@ -95,11 +96,25 @@ try {
   // 4. the dev admin sees all five, Admin last
   const pa = await openAs(null);
   const ta = await topOf(pa);
-  check('admin sees EON, EDP, Chat, Tasks, Admin', JSON.stringify(ta) === JSON.stringify(['eon', 'edp', 'chat', 'tasks', 'admin']), ta);
+  check('admin sees EON, EDP, the 5 new companies, Chat, Tasks, Admin', JSON.stringify(ta) === JSON.stringify(['eon', 'edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'chat', 'tasks', 'admin']), ta);
   const txt = await pa.evaluate(() => [...document.querySelectorAll('#topRow a')].map(a => a.querySelector('span').textContent.trim()));
-  check('top row labels in order', JSON.stringify(txt) === JSON.stringify(['EON', 'EDP', 'Chat', 'Tasks', 'Admin']), txt);
+  check('top row labels in order', JSON.stringify(txt) === JSON.stringify(['EON', 'EDP', 'Yamuna Ji', 'Fabtex', 'Teaching', 'Elite Edition', 'Etnowear', 'Chat', 'Tasks', 'Admin']), txt);
   await shot(pa, 'companies-admin-all.png');
   check('admin: no page errors', pa.errs.length === 0, pa.errs);
+
+  // 5. the five new companies: a member sees only the ones they are in; each opens its "Coming soon" screen
+  const pm = await openAs('newco');
+  const tm = await topOf(pm);
+  check('member of Yamuna Ji and Elite Edition sees only those two company buttons', JSON.stringify(tm) === JSON.stringify(['yamuna', 'elite']), tm);
+  for (const k of ['yamuna', 'elite']) {
+    await pm.click(`#topRow a[data-t="${k}"]`); await pm.waitForTimeout(300);
+    const shown = await pm.evaluate(() => { const s = document.querySelector('section[id^=v-]:not([hidden])'); return s ? [s.id, s.textContent.replace(/\s+/g, ' ').trim()] : null; });
+    check(`${k} opens its placeholder with Coming soon`, !!shown && shown[0] === 'v-' + k && shown[1].includes('Coming soon'), shown);
+  }
+  check('member of new companies: no page errors', pm.errs.length === 0, pm.errs);
+  // a user with no company sees none of the five (checked above with 'nothing'), and EON+EDP does not see them either
+  const tb2 = await topOf(pb);
+  check('EON+EDP user does not see any of the five new company buttons', !tb2.some(k => ['yamuna', 'fabtex', 'teaching', 'elite', 'etnowear'].includes(k)), tb2);
 } catch (e) {
   bad++; console.log('FAIL exception: ' + e.message.slice(0, 300));
 } finally {
