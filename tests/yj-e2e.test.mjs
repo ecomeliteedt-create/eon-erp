@@ -324,6 +324,10 @@ await test('interest debit note on the overdue invoice, then cancelled', async (
 await test('post-dated cheque: register, deposit, clear; a second one bounces', async () => {
   const r = await B('POST', 'receipts', { date: day(5), party_id: P.custX, mode: 'cheque', amount: 890000, cheque_no: '000111', cheque_date: day(2), bank_id: P.bank, bills: [{ bill_id: bill.id, adj: 890000 }] });
   eq(await pend('R', P.custX), 1000000); eq(led(core.LED.PDC_IN_HAND), 890000); await invariants('pdc received');
+  const extra = await B('POST', 'receipts', { date: day(5), party_id: P.custX, mode: 'cheque', amount: 5000, cheque_no: '000999', cheque_date: day(-9), bank_id: P.bank, bills: [] });
+  const os = await G('outstanding/statement?party_id=' + P.custX + '&side=R');
+  eq(os.totals.pending - os.totals.onacc, bal(P.custX), 'a post-dated cheque not set against a bill shows on account: statement = ledger');
+  await B('POST', `receipts/${extra.id}/cancel`, { reason: 'e2e' });
   const ck = Q('SELECT * FROM yj_cheques WHERE voucher_id=?', r.id);
   await B('POST', `cheques/${ck.id}/deposit`, { date: day(2), bank_id: P.bank });
   await B('POST', `cheques/${ck.id}/clear`, { date: day(1) });

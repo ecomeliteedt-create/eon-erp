@@ -319,7 +319,7 @@ async function prepareCredit(c, b) {
   if (inv.status !== 'posted') throw err(409, 'Invoice is cancelled: no credit note can be made on it');
   const date = V.date(b, 'date', { req: true, label: 'Date' });
   const kind = V.one(b, 'kind', ['return', 'rate_diff', 'quality'], { def: 'return', label: 'Kind' });
-  const reason = V.str(b, 'reason', { req: true, max: 200, label: 'Reason' });
+  const reason = V.str(b, 'reason', { req: !c.preview, max: 200, label: 'Reason' }); // the totals show before the reason is chosen
   const remarks = V.str(b, 'remarks', { max: 500, label: 'Remarks' });
   const lines = V.arr(b, 'lines', { req: true, max: 200, label: 'Rolls' });
   const co = await company(c.db), cu = await party(c.db, inv.customer_id);
@@ -369,7 +369,7 @@ function creditView(p) {
     on_account: p.total - p.applied, applied: p.applied };
 }
 // POST credit-notes/preview
-async function previewCn(c) { need(c, ...WRITE); const p = await prepareCredit(c, c.body); return creditView(p); }
+async function previewCn(c) { need(c, ...WRITE); c.preview = true; const p = await prepareCredit(c, c.body); return creditView(p); }
 
 // GET credit-notes?from=&to=
 async function listCn(c) {

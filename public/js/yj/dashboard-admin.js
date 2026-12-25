@@ -49,7 +49,7 @@
     let s = f.s || '';
     if (id === 'finish' && f.val != null) s = s + ' · Rs ' + YJ.rs(f.val);
     if (id === 'cashflow') s = 'Receivable − payable − PDC issued (due by ' + YJ.dmy(d.cashflowWindow.to) + ')';
-    return { l: title, v, s, c: colour, go };
+    return { l: title, v, s, c: id === 'cashflow' && f.v < 0 ? 'c-red' : colour, go };
   }
   function alertCols() {
     return [
@@ -142,7 +142,7 @@
         { k: 'ts', l: 'Single bill above', n: 1, money: 1, v: r => r.threshold_single, r: r => r.threshold_single ? YJ.rs(r.threshold_single) : '—' },
         { k: 'ty', l: 'Year above', n: 1, money: 1, v: r => r.threshold_year, r: r => r.threshold_year ? YJ.rs(r.threshold_year) : '—' },
         { k: 'f', l: 'Applies from', v: r => r.from_date, r: r => YJ.dmy(r.from_date) },
-        { k: 'a', l: 'Status', r: r => YJ.status(r.active ? 'Open' : 'Closed') + (owner ? ` <button data-act="tog" data-id="${esc(r.id)}">${r.active ? 'Switch off' : 'Switch on'}</button>` : '') }
+        { k: 'a', l: 'Status', r: r => YJ.status(r.active ? 'Active' : 'Inactive') + (owner ? ` <button data-act="tog" data-id="${esc(r.id)}">${r.active ? 'Switch off' : 'Switch on'}</button>` : '') }
       ];
       const hsnCols = [
         { k: 'h', l: 'HSN', v: r => r.hsn, r: r => esc(r.hsn) },
@@ -255,7 +255,7 @@
       { k: 'n', l: 'Name', v: r => r.name || '', r: r => esc(r.name || '') },
       { k: 'o', l: 'EON user id', v: r => r.op, r: r => esc(r.op) },
       { k: 'r', l: 'Role', v: r => r.role, r: r => esc(r.role) },
-      { k: 'a', l: 'Active', v: r => r.active, r: r => YJ.status(r.active ? 'Open' : 'Closed') },
+      { k: 'a', l: 'Active', v: r => r.active, r: r => YJ.status(r.active ? 'Active' : 'Inactive') },
       { k: 'l', l: 'Last seen', v: r => r.last_seen || 0, r: r => stamp(r.last_seen) },
       { k: 'x', l: '', x: false, r: r => YJ.isOwner() ? `<div class="acts"><button data-act="editUser" data-id="${esc(r.op)}">Edit</button></div>` : '' }
     ];

@@ -129,13 +129,15 @@
     d.addEventListener('click', e => {
       if (e.target.closest('[data-close]')) { e.preventDefault(); d.close(); return; }
       const a = e.target.closest('[data-act]');
-      if (a && o.actions && o.actions[a.dataset.act]) { e.preventDefault(); e.stopPropagation(); Promise.resolve().then(() => o.actions[a.dataset.act](a, d, e)).catch(x => { YJ.dlgError(d, x.message); if (!$('[data-err]', d)) YJ.error(x); }); }
+      if (a && o.actions && o.actions[a.dataset.act]) { e.preventDefault(); e.stopPropagation(); d._act = (d._act || 0) + 1; Promise.resolve().then(() => o.actions[a.dataset.act](a, d, e)).catch(x => { YJ.dlgError(d, x.message); if (!$('[data-err]', d)) YJ.error(x); }).finally(() => { d._act--; }); }
     });
     document.body.appendChild(d);
     d.showModal();
     if (o.onInput) o.onInput(d);
     return d;
   };
+  // a popup that is saving or already closed: a late live total must not ask the server about the document just saved
+  YJ.stale = d => !d.open || !!d._act;
   YJ.closeDialog = () => { const all = $$('dialog.yjdlg[open]'); const d = all[all.length - 1]; if (d) d.close(); };
   YJ.dlgError = (d, msg) => { const e = d && $('[data-err]', d); if (e) { e.textContent = msg || ''; if (msg) e.scrollIntoView({ block: 'nearest' }); } };
   // YJ.busy(btn, async () => {...}) : disables the button while the work runs (no double save)

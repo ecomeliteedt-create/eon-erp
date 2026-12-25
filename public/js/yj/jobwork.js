@@ -297,6 +297,7 @@
     const open = await YJ.get('job/receipts/open', { date: YJ.today() });
     if (!open.challans.length) { YJ.toast('No job challan is waiting for goods back'); return; }
     const first = open.challans.find(c => c.id === pre.challan_id) || open.challans[0];
+    let cur = null, detail = null; // before the popup: its first draw runs while the dialog is being made
     const d = YJ.dialog(`<div class="dlg"><div class="head2"><div><h2>+ Job Receive</h2><p class="note">Goods back from the jobber. Part receive or close. Shortage is counted only when the challan is closed.</p></div><button data-close class="xs">Close</button></div>
       <div class="yjgrid"><div class="yjleft"><div class="fgrid">
         <label class="w2">Against Job Challan <select name="challan_id" data-chal>${gsel(open.challans, first.id, c => c.challan_no + ' · ' + (c.jobber_name || '') + ' · balance ' + C.fmtMtr(c.balance_mtr) + ' mtr')}</select></label>
@@ -319,7 +320,6 @@
       <p class="yjerr" data-err></p>
       <div class="foot"><p class="note" data-o="warn" style="margin:0;color:var(--red)"></p><button data-close>Cancel</button><button class="b-grn" data-act="save">Save Receive</button></div></div>`,
       { cls: 'big', onInput: draw, actions: { save: (btn, dd) => withBusy(btn, dd, () => saveReceive(dd, ctx)) } });
-    let cur = null, detail = null;
     async function load(cid) {
       cur = open.challans.find(c => c.id === cid) || first;
       const x = await YJ.get('job/receipts/open', { challan_id: cid, date: YJ.today() });
@@ -491,6 +491,7 @@
       preview(dd);
     }
     async function preview(dd) {
+      if (YJ.stale(dd)) return;
       const body = bodyOf(dd); const prev = dd.querySelector('[data-prev]');
       if (!body.jobber_id || !body.links.length || !body.rate) { prev.innerHTML = '<p class="note">Pick the jobber, the challans and the rate. The preview comes here.</p>'; setTot(dd, null); return; }
       try { const x = await YJ.post('job/bills/preview', { ...body, id: ex ? ex.id : undefined }); render(dd, x.calc); }

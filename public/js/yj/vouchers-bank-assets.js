@@ -27,6 +27,11 @@
     .yjva-tool .acts,.yjba-tool .acts,.yjfa-tool .acts{flex-wrap:wrap}
     .yjnw{white-space:nowrap}
     @media (max-width:700px){.yjba-pick select{min-width:120px}}
+    @media (max-width:600px){ /* journal lines as small cards: debit and credit stay on the screen */
+      .yjjv thead{display:none} .yjjv,.yjjv tbody{display:block;width:100%}
+      .yjjv tr{display:grid;grid-template-columns:1fr 1fr auto;gap:6px;padding:8px 0;border-bottom:1px solid var(--line,#e5e7eb)}
+      .yjjv td{display:block;border:0;padding:0;min-width:0} .yjjv td:nth-child(1),.yjjv td:nth-child(2){grid-column:1/-1}
+      .yjjv select,.yjjv input{width:100%!important;min-width:0!important} }
   `);
 
   const ledgers = () => (YJ.boot.ledgers || []).filter(l => l.active);
@@ -44,8 +49,8 @@
   function lineRow(l) {
     return `<tr class="yjva-line"><td><select name="ledger_id">${ledgerOpts(ledgers(), l && l.ledger_id, 'Choose ledger')}</select></td>
       <td><select name="party_id">${partyOpts(l && l.party_id)}</select></td>
-      <td class="n"><input name="dr" data-t="money" inputmode="decimal" value="${l && l.dr ? YJ.inVal(l.dr) : ''}" style="text-align:right"></td>
-      <td class="n"><input name="cr" data-t="money" inputmode="decimal" value="${l && l.cr ? YJ.inVal(l.cr) : ''}" style="text-align:right"></td>
+      <td class="n"><input name="dr" data-t="money" inputmode="decimal" placeholder="Debit" aria-label="Debit" value="${l && l.dr ? YJ.inVal(l.dr) : ''}" style="text-align:right"></td>
+      <td class="n"><input name="cr" data-t="money" inputmode="decimal" placeholder="Credit" aria-label="Credit" value="${l && l.cr ? YJ.inVal(l.cr) : ''}" style="text-align:right"></td>
       <td><button type="button" data-act="rowdel" title="Remove line">×</button></td></tr>`;
   }
   function journalTotals(d) {
@@ -62,7 +67,7 @@
         ${YJ.field('Date', `<input name="date" type="date" value="${esc((v && v.date) || today())}">`)}
         ${YJ.field('Narration', `<input name="narration" value="${esc((v && v.narration) || '')}" maxlength="300">`)}
         <p class="note">Debit must equal credit. Use one line per ledger. Party is optional (for a party account).</p>
-      </div><div class="yjright"><div class="scroll" style="max-height:46vh"><table class="yjgridtbl"><thead><tr><th>Ledger</th><th>Party</th><th class="n">Debit</th><th class="n">Credit</th><th></th></tr></thead>
+      </div><div class="yjright"><div class="scroll" style="max-height:46vh"><table class="yjgridtbl yjjv"><thead><tr><th>Ledger</th><th>Party</th><th class="n">Debit</th><th class="n">Credit</th><th></th></tr></thead>
         <tbody data-rows>${lines.map(lineRow).join('')}</tbody></table></div>
         <div class="acts" style="margin-top:6px"><button type="button" data-act="addrow">+ Line</button></div>
         <div class="yjva-tot" data-tot></div></div></div>
@@ -280,10 +285,10 @@
     return { lines: out, hash, name: file.name, closing: out.length && out[out.length - 1].balance != null ? out[out.length - 1].balance : null };
   }
   function openUpload(ctx) {
-    const banks = (YJ.boot.banks || []).filter(b => b.active);
+    const banks = (YJ.boot.banks || []).filter(b => b.active && b.ledger_id);
     YJ.dialog(`<div class="dlg"><div class="head2"><h2>Upload bank statement</h2></div>
       <div class="fgrid w2">
-        ${YJ.field('Bank account', `<select name="bank_ledger_id">${YJ.opts(banks, banks[0] && banks[0].ledger_id, b => b.bank_name + ' · ' + (b.ac_no || ''), 'Choose bank')}</select>`)}
+        ${YJ.field('Bank account', `<select name="bank_ledger_id">${YJ.opts(banks.map(b => ({ ...b, id: b.ledger_id })), banks[0] && banks[0].ledger_id, b => b.bank_name + ' · ' + (b.ac_no || ''), 'Choose bank')}</select>`)}
         ${YJ.field('Statement file (Excel / CSV)', `<input name="file" type="file" accept=".xlsx,.xls,.csv,.txt">`)}
       </div>
       <p class="note">The software reads the lines, matches them with the books (amount, UTR / cheque no and party name) and lists the rest for you to pick a ledger. The same file, or the same line, is never loaded twice. PDF statements differ by bank: use the Excel or CSV from the bank.</p>

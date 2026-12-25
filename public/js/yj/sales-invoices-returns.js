@@ -75,8 +75,8 @@
         el.innerHTML = YJ.kpis([
           { l: 'Sales this month Rs', v: '<em>Rs</em> ' + rs(k.month_taxable || 0), s: 'taxable value, this month', c: 'c-grn' },
           { l: 'Invoices', v: k.month_count || 0, s: 'this month · ' + (k.fy_count || 0) + ' in FY ' + fyLabel(), c: 'c-ind' },
-          { l: 'IRN Pending', v: k.irn_pending || 0, s: 'Print blocked till IRN', c: 'c-amb' },
-          { l: 'E-way Pending', v: k.eway_pending || 0, s: 'total above Rs ' + rs(k.eway_limit || 0), c: 'c-org' },
+          { l: 'IRN Pending', v: k.irn_pending || 0, s: 'all dates · print blocked till IRN', c: 'c-amb' },
+          { l: 'E-way Pending', v: k.eway_pending || 0, s: 'all dates · total above Rs ' + rs(k.eway_limit || 0), c: 'c-org' },
           { l: 'Avg Rate / Mtr', v: '<em>Rs</em> ' + rs(k.avg_rate || 0), s: mt(k.month_mtr || 0) + ' mtr this month', c: 'c-blu' }
         ], 'yjdash')
         + `<div class="tool card">
@@ -317,6 +317,7 @@
   }
   function schedule(d) { clearTimeout(d._t); d._t = setTimeout(() => previewNow(d), 180); }
   async function previewNow(d) {
+    if (YJ.stale(d)) return;
     const seq = ++d._seq;
     if (!checkedIds(d).length) { totals(d, null); return; }
     let body;
@@ -393,7 +394,7 @@
           { l: 'Returns this month Rs', v: '<em>Rs</em> ' + rs(k.month_total || 0), s: 'total with GST, this month', c: 'c-grn' },
           { l: 'Return Mtr', v: mt(k.month_mtr || 0) + ' <em>mtr</em>', s: 'rolls back to finish stock', c: 'c-blu' },
           { l: 'Rate-difference CN Rs', v: '<em>Rs</em> ' + rs(k.month_rate_diff || 0), s: 'this month', c: 'c-amb' },
-          { l: 'IRN Pending', v: k.irn_pending || 0, s: 'credit notes without IRN', c: 'c-org' }
+          { l: 'IRN Pending', v: k.irn_pending || 0, s: 'all dates · credit notes without IRN', c: 'c-org' }
         ], 'yjdash')
         + `<div class="tool card">
             <div class="seg" role="group">${segs.map(([v, l, n]) => `<button class="${st.f === v ? 'on' : ''}" data-seg="${v}" data-key="f">${esc(l)}<i>${n}</i></button>`).join('')}</div>
@@ -537,6 +538,7 @@
     return body;
   }
   async function credPreview(d) {
+    if (YJ.stale(d)) return;
     const seq = d._seq = (d._seq || 0) + 1;
     let body; try { body = credBody(d); } catch (e) { YJ.dlgError(d, e.message); return; }
     if (!body.lines || !body.lines.length) { credTotals(d, null); return; }

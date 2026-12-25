@@ -347,8 +347,11 @@
     if (!party) return;
     if (WEAVER_KINDS.includes(k)) {
       const r = await YJ.get('grey-returns/lots', { party_id: party });
-      d.querySelector('[name=lot_id]').innerHTML = '<option value="">— choose lot —</option>' + r.rows.map(l => `<option value="${esc(l.id)}">${esc(l.lot_no)} · ${YJ.dmy(l.date)} · ${YJ.mtr(l.total_mtr)} mtr${l.bill_no ? ' · bill ' + esc(l.bill_no) : ' · no bill'}</option>`).join('');
-      if (d.querySelector('[name=lot_id]').value) { const t = await YJ.get('grey-returns/lot-tps', { lot_id: d.querySelector('[name=lot_id]').value }); paintTps(d, t); }
+      const lotSel = d.querySelector('[name=lot_id]'), keep = lotSel.value; // picking a lot comes through here too: keep the pick
+      lotSel.innerHTML = '<option value="">— choose lot —</option>' + r.rows.map(l => `<option value="${esc(l.id)}">${esc(l.lot_no)} · ${YJ.dmy(l.date)} · ${YJ.mtr(l.total_mtr)} mtr${l.bill_no ? ' · bill ' + esc(l.bill_no) : ' · no bill'}</option>`).join('');
+      if (r.rows.some(l => l.id === keep)) lotSel.value = keep;
+      if (lotSel.value) { const t = await YJ.get('grey-returns/lot-tps', { lot_id: lotSel.value }); paintTps(d, t); }
+      else { d.querySelector('[data-dntps]').innerHTML = '<tr><td colspan="4" class="c note">Party और lot चुनो</td></tr>'; d.querySelector('[data-dnn]').textContent = ''; }
     } else {
       const r = await YJ.get('grey-returns/refs', { party_id: party });
       d.querySelector('[data-dnref]').innerHTML = '<option value="">— none —</option>' + r.challans.map(c => `<option value="${c.ref_type}:${esc(c.id)}">${esc(c.no)} · ${YJ.dmy(c.date)} · ${YJ.mtr(c.mtr)} mtr</option>`).join('') + r.bills.map(b => `<option value="purchase_bill:${esc(b.id)}" data-bill="${esc(b.id)}">Bill ${esc(b.bill_no)} · ${YJ.dmy(b.bill_date)}</option>`).join('');
@@ -359,7 +362,9 @@
     d.querySelector('[data-dntps]').innerHTML = t.tps.map(p => `<tr data-tp="${esc(p.id)}" data-mtr="${p.mtr}"><td><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="pick" ${p.stage === 'grey' ? '' : 'disabled'}> TP ${esc(p.tp_no)}</label></td><td class="n">${YJ.mtr(p.mtr)}</td><td class="n"><input name="short" data-t="mtr" style="width:90px;text-align:right" disabled></td><td>${esc(p.stage === 'grey' ? 'In grey stock' : p.stage === 'mill' ? 'At mill' : p.stage)}</td></tr>`).join('') || '<tr><td colspan="4" class="c note">No TP</td></tr>';
     d.querySelector('[data-dnn]').textContent = t.lot.lot_no + (t.lot.bill_id ? ' · bill received' : ' · no bill yet');
     d.dataset.lotRate = t.lot.rate;
-    if (!d.querySelector('[name=rate]').value) d.querySelector('[name=rate]').value = YJ.inVal(t.lot.rate);
+    const rateBox = d.querySelector('[name=rate]'); // the lot's rate, until a different rate is typed
+    if (!rateBox.value || rateBox.value === d.dataset.autoRate) rateBox.value = d.dataset.autoRate = YJ.inVal(t.lot.rate);
+    dnRecalc(d);
   }
   function dnRecalc(d) {
     const k = d.querySelector('[name=kind]').value, picks = $$('[data-dntps] tr[data-tp]', d).filter(r => $('[name=pick]', r).checked);

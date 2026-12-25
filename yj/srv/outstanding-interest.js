@@ -26,7 +26,7 @@ async function onAccount(db, asOn, partyId) {
   const rows = await all(db, `SELECT v.id, v.vtype, v.voucher_no, v.date, v.party_id, v.mode, v.cheque_no, v.amount, p.name AS party_name,
       (SELECT COALESCE(SUM(a.amount),0) FROM yj_allocs a WHERE a.src_type='voucher' AND a.src_id=v.id AND a.kind='payment' AND a.date<=?) AS adj
     FROM yj_vouchers v LEFT JOIN yj_parties p ON p.id=v.party_id
-    WHERE v.vtype IN ('receipt','payment') AND v.status='posted' AND v.date<=?${w} ORDER BY v.date, v.voucher_no`, ...args);
+    WHERE v.vtype IN ('receipt','payment') AND v.status IN ('posted','pdc') AND v.date<=?${w} ORDER BY v.date, v.voucher_no`, ...args);
   // debit notes on a supplier (grey return, mill / jobber shortage) not yet adjusted against any bill also stand on account
   const dargs = [asOn, asOn]; if (partyId) dargs.push(partyId);
   const dns = await all(db, `SELECT d.id, d.dn_no, d.date, d.total, d.party_id, p.name AS party_name,
