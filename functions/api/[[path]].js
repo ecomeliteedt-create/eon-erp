@@ -1051,10 +1051,13 @@ async function chatPeople(env) {
 const CHAT_MSG = uid => 'SELECT m.id, m.chat, m.uid, m.at, m.body, m.img, m.del, m.re, m.kind, m.meta, m.cid, q.uid AS quid, substr(q.body, 1, 140) AS qbody, q.img AS qimg, q.del AS qdel, q.kind AS qkind FROM chat_msgs m LEFT JOIN chat_msgs q ON q.id = m.re AND q.chat = m.chat AND ' + chatVis('q', uid);
 const chatMeta = s => { if (!s) return null; try { return JSON.parse(s); } catch (e) { return null; } };
 const chatMsg = r => ({ id: r.id, c: r.chat, u: r.uid, at: r.at, kind: r.kind || 'text', t: r.del ? '' : r.body || '', img: r.del ? 0 : r.img ? 1 : 0, del: r.del ? 1 : 0, meta: r.del ? null : chatMeta(r.meta), ...(r.cid ? { cid: r.cid } : {}), // cid: the sending device's own id for the message, so that device knows its own message when the answer to the send was lost
-  re: r.re && r.quid != null ? { id: r.re, u: r.quid, kind: r.qkind || 'text', t: r.qdel ? '' : r.qbody || '', img: r.qdel ? 0 : r.qimg ? 1 : 0, del: r.qdel ? 1 : 0 } : null });
+  re: !r.del && r.re && r.quid != null ? { id: r.re, u: r.quid, kind: r.qkind || 'text', t: r.qdel ? '' : r.qbody || '', img: r.qdel ? 0 : r.qimg ? 1 : 0, del: r.qdel ? 1 : 0 } : null });
 const chatList = (v, max) => Array.isArray(v) && v.length <= max && v.every(x => typeof x === 'string' && ID_RE.test(x)) ? [...new Set(v)] : null;
 const chatName = v => { const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : ''; return s && s.length <= CHAT_NAME && !/[<>]/.test(s) ? s : ''; };
 // The creator has left or was removed: the member who has been in the group longest looks after it (one who can still sign in: not a deleted or paused user, if there is another).
+// Rows that belong to one person in one chat (mute, seen mark, typing). Removed when the person leaves or is removed.
+const chatEGone = (env, c, uids) => ['chat_e_mute', 'chat_e_seen', 'chat_e_typing'].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE chat = ?1 AND uid IN (SELECT value FROM json_each(?2))`).bind(c, JSON.stringify(uids)));
+const chatEGoneSafe = async (env, c, uids) => { try { await env.DB.batch(chatEGone(env, c, uids)); } catch (e) { console.error('chat gone rows', e && e.message); } };
 const chatHeir = (env, c) => env.DB.prepare('UPDATE chat_rooms SET by = COALESCE((SELECT uid FROM chat_members WHERE chat = ?1 AND gone = 0 ORDER BY (SELECT COUNT(*) FROM docs d WHERE d.col = \'ops\' AND d.id = chat_members.uid AND d.deleted = 0 AND COALESCE(json_extract(d.data, \'$.active\'), 1) != 0) DESC, at, uid LIMIT 1), by) WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM chat_members WHERE chat = ?1 AND uid = chat_rooms.by AND gone = 0)').bind(c);
 // The sender's id for a new message, or NULL (the save then fails) when the sender is over a per-minute limit: checked in the same step as the save,
 // so many messages sent at the same moment cannot all pass. ?2 = user, ?3 = now, ?5 = 1 with a photo.
@@ -1199,12 +1202,14 @@ async function chatEdit(u, env, b) {
   if (add.length) st.push(env.DB.prepare('INSERT INTO chat_members (chat, uid, at, seen, gone) SELECT ?1, value, ?2, (SELECT last FROM chat_rooms WHERE id = ?1), 0 FROM json_each(?3) WHERE true ON CONFLICT(chat, uid) DO UPDATE SET at = CASE WHEN gone > 0 THEN excluded.at ELSE at END, seen = CASE WHEN gone > 0 THEN excluded.seen ELSE seen END, gone = 0').bind(room.id, now, JSON.stringify(add)));
   if (rem.length) st.push(chatHLeft(env, room.id, JSON.stringify(rem.filter(x => !add.includes(x)))), env.DB.prepare('UPDATE chat_members SET gone = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND gone = 0 AND uid IN (SELECT value FROM json_each(?2))').bind(room.id, JSON.stringify(rem.filter(x => !add.includes(x)))), chatHeir(env, room.id));
   await env.DB.batch(st);
+  if (rem.length) await chatEGoneSafe(env, room.id, rem.filter(x => !add.includes(x)));
   return json({ ok: true });
 }
 async function chatLeave(u, env, b) {
   const room = await chatRoom(env, u, b.c); if (!room) return chatGone();
   if (room.kind !== 'g') return fail(400, 'invalid_argument', 'Only a group can be left');
   await env.DB.batch([chatBump(env, room.id), chatHLeft(env, room.id, JSON.stringify([u.op])), env.DB.prepare('UPDATE chat_members SET gone = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND uid = ?2 AND gone = 0').bind(room.id, u.op), chatHeir(env, room.id)]);
+  await chatEGoneSafe(env, room.id, [u.op]);
   return json({ ok: true });
 }
 // More routes: CHAT_GET.name = async (u, env, url, parts) => Response for GET /api/chat/name[/...]; CHAT_POST.name = async (u, env, body) => Response.
@@ -1471,8 +1476,9 @@ async function chatcTaskSet(u, env, b) {
   if (act === 'done' || act === 'open') {
     if (!mine && t.to_uid !== u.op) return fail(403, 'permission_denied', 'Only the person the task is for, or the person who gave it, can mark it');
     if (t.st === act) return json({ ok: true, msg: chatMsg(await chatcOne(env, u, t.msg)) });
+    if (act === 'open') { const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM chat_tasks t JOIN chat_msgs x ON x.id = t.msg AND x.del = 0 WHERE t.chat = ? AND t.st = 'open'").bind(t.chat).first(); if (n.n >= CHATC.OPEN) return fail(400, 'invalid_argument', 'This chat already has ' + CHATC.OPEN + ' open tasks. Finish or cancel some first.'); }
     st = act === 'done' ? env.DB.prepare(`UPDATE chat_tasks SET st = 'done', done_by = ?3, done_at = ?4, ver = ${ver} WHERE msg = ?2 AND st = 'open'`).bind(t.chat, t.msg, u.op, now)
-      : env.DB.prepare(`UPDATE chat_tasks SET st = 'open', done_by = NULL, done_at = NULL, ver = ${ver} WHERE msg = ?2 AND st = 'done'`).bind(t.chat, t.msg);
+      : env.DB.prepare(`UPDATE chat_tasks SET st = 'open', done_by = NULL, done_at = NULL, ver = ${ver} WHERE msg = ?2 AND st = 'done' AND (SELECT COUNT(*) FROM chat_tasks t2 JOIN chat_msgs x ON x.id = t2.msg AND x.del = 0 WHERE t2.chat = ?1 AND t2.st = 'open') < ${CHATC.OPEN}`).bind(t.chat, t.msg);
   } else if (act === 'cancel') {
     if (!mine) return fail(403, 'permission_denied', 'Only the person who gave the task can cancel it');
     st = env.DB.prepare(`UPDATE chat_tasks SET st = 'x', ver = ${ver} WHERE msg = ?2 AND st != 'x'`).bind(t.chat, t.msg);
@@ -1533,8 +1539,8 @@ async function chatcVote(u, env, b) {
   const busy = await chatcBusy(env, u); if (busy) return busy;
   const open = "COALESCE(json_extract((SELECT meta FROM chat_msgs WHERE id = ?1 AND del = 0), '$.closed'), 1) = 0"; // checked again inside the batch: a vote cannot slip in after the close
   await env.DB.batch([chatBump(env, p.m.chat),
-    o.length ? env.DB.prepare(`INSERT INTO chat_votes (msg, chat, uid, opts, at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE ${open} ON CONFLICT(msg, uid) DO UPDATE SET opts = excluded.opts, at = excluded.at`).bind(p.m.id, p.m.chat, u.op, JSON.stringify(o), Date.now())
-      : env.DB.prepare(`DELETE FROM chat_votes WHERE msg = ?1 AND uid = ?2 AND ${open}`).bind(p.m.id, u.op),
+    o.length ? env.DB.prepare(`INSERT INTO chat_votes (msg, chat, uid, opts, at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE ${open} AND EXISTS (SELECT 1 FROM chat_members WHERE chat = ?2 AND uid = ?3 AND gone = 0) ON CONFLICT(msg, uid) DO UPDATE SET opts = excluded.opts, at = excluded.at`).bind(p.m.id, p.m.chat, u.op, JSON.stringify(o), Date.now())
+      : env.DB.prepare(`DELETE FROM chat_votes WHERE msg = ?1 AND uid = ?2 AND ${open} AND EXISTS (SELECT 1 FROM chat_members WHERE chat = ?3 AND uid = ?2 AND gone = 0)`).bind(p.m.id, u.op, p.m.chat),
     env.DB.prepare("UPDATE chat_msgs SET meta = json_set(meta, '$.votes', json((SELECT COALESCE(json_group_object(uid, json(opts)), '{}') FROM chat_votes WHERE msg = ?1))), ver = (SELECT ver FROM chat_rooms WHERE id = ?2) WHERE id = ?1 AND del = 0").bind(p.m.id, p.m.chat)]);
   return json({ ok: true, msg: chatMsg(await chatcOne(env, u, p.m.id)) });
 }
@@ -1703,6 +1709,7 @@ CHAT_POST.emute = async (u, env, b) => {
 // POST /api/chat/etyping { c, on: false to say "stopped" }: I am typing in this chat. The device sends it every 4 s at most while keys are pressed.
 CHAT_POST.etyping = async (u, env, b) => {
   const room = await chatRoom(env, u, b.c); if (!room) return chatGone();
+  if (!(await chatbRate(env, u, 'typ', 30))) return json({ ok: true }); // at most 30 typing notes a minute, on and off alike
   const now = Date.now(), on = b.on !== false && b.on !== 0, k = room.id + '|' + u.op, last = CHAT_E.typ.get(k) || 0;
   if (on ? now - last < CHAT_E.TYPE_GAP : last === -1) return json({ ok: true }); // said a moment ago
   if (CHAT_E.typ.size > 5000) CHAT_E.typ.clear(); CHAT_E.typ.set(k, on ? now : -1);
@@ -1744,7 +1751,7 @@ const chatEEvents = async (u, env, x) => {
         q.forEach((r, i) => { const hit = rs[i].results.find(y => chatEMention(chatMeta(y.meta), me)); if (hit) at[r.id] = hit.id; }); }
       ev.push({ k: 'emute', m, at }); }
     return ev;
-  } catch (e) { return []; }
+  } catch (e) { console.error('chat poll extras', e && e.message); return []; }
 };
 chatEEvents.always = true; CHAT_EVENTS.push(chatEEvents);
 // ---- end chat e ----
@@ -1781,9 +1788,10 @@ CHAT_FWD.dlink = async (u, env, from, to) => {
 { const del = CHAT_POST.del;
   CHAT_POST.del = async (u, env, b) => {
     const res = await del(u, env, b), n = chatInt(b && b.id);
-    if (res.status === 200 && n > 0) await env.DB.batch(['chat_reacts', 'chat_pins', 'chat_tasks', 'chat_votes'].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE msg = ?1 AND EXISTS (SELECT 1 FROM chat_msgs WHERE id = ?1 AND del = 1)`).bind(n)));
+    if (res.status === 200 && n > 0) await env.DB.batch([env.DB.prepare('DELETE FROM chat_pins WHERE chat IN (SELECT chat FROM chat_msgs WHERE id = ?1 AND del = 1) AND msg = ?1').bind(n), ...['chat_reacts', 'chat_tasks', 'chat_votes'].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE msg = ?1 AND EXISTS (SELECT 1 FROM chat_msgs WHERE id = ?1 AND del = 1)`).bind(n))]);
     return res; }; }
 // ---- end chat all ----
+const chatGetRoute = b => b === 'poll' || b === 'msgs' || b === 'img' || b === 'people' || Object.prototype.hasOwnProperty.call(CHAT_GET, b);
 async function chat(u, env, request, url, parts) {
   if (!has(u, 'chat', 'v')) return fail(403, 'permission_denied', 'Chat is not switched on for your role');
   const b = parts[1] || '', get = request.method === 'GET' || request.method === 'HEAD';
@@ -1795,7 +1803,7 @@ async function chat(u, env, request, url, parts) {
     if (b === 'people') { const p = await chatPeople(env); return json({ people: Object.keys(p).filter(id => id !== u.op).map(id => ({ id, name: p[id] })) }); }
     return fail(404, 'not_found', 'Unknown');
   }
-  if (request.method !== 'POST') return fail(405, 'method_not_allowed', 'Use POST', { allow: 'POST' });
+  if (request.method !== 'POST') return chatGetRoute(b) ? fail(405, 'method_not_allowed', 'Use GET', { allow: 'GET, HEAD' }) : fail(405, 'method_not_allowed', 'Use POST', { allow: 'POST' });
   const F = Object.prototype.hasOwnProperty.call(CHAT_POST, b) ? CHAT_POST[b] : null; // only the routes in the table ('constructor', 'toString' are not routes)
   if (!F) return fail(404, 'not_found', 'Unknown');
   let j; try { j = await request.json(); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
@@ -1865,7 +1873,7 @@ async function ai(u, env, request, context) {
    Every change writes its task_activity rows in the same database batch as the change. */
 const TASK_STATUS = new Set(['todo', 'doing', 'waiting', 'done']), TASK_PRI = new Set(['low', 'normal', 'high', 'urgent']);
 const TASK_REP = new Set(['never', 'daily', 'weekly']), TASK_SRC = new Set(['manual', 'chat', 'voice']), TASK_VIEW = new Set(['mine', 'given', 'overdue', 'done', 'all']);
-const TASK_LBL = { todo: 'To do', doing: 'Doing', waiting: 'Waiting', done: 'Done' };
+const TASK_LBL = { todo: 'To do', doing: 'In progress', waiting: 'Waiting', done: 'Done' };
 const TASK_MAX = { title: 200, desc: 5000, items: 50, itemText: 200, assignees: 20, comments: 500, commentText: 2000, projects: 200, projectName: 60, page: 200, activity: 300 };
 const TASK_ID = /^[A-Za-z0-9_-]{20}$/, TASK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/, TASK_CTRL = /[\u0000-\u001f\u007f]/, TASK_CTRL_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const taskNew = () => b64u(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(15)))); // 120 random bits
@@ -1910,7 +1918,9 @@ async function taskLoad(env, id, full) {
 async function taskVals(env, b, was) {
   const o = {}, given = k => b[k] !== undefined;
   if (!was || given('title')) { const t = typeof b.title === 'string' ? b.title.trim() : ''; if (!t || t.length > TASK_MAX.title || TASK_CTRL.test(t)) return { err: 'A task title is 1 to 200 letters' }; o.title = t; }
-  if (!was || given('description')) { const d = b.description == null ? '' : b.description; if (typeof d !== 'string' || d.length > TASK_MAX.desc || TASK_CTRL_TEXT.test(d)) return { err: 'The description is too long (5,000 letters at most)' }; o.description = d.trim(); }
+  if (!was || given('description')) { const d0 = b.description == null ? '' : b.description; if (typeof d0 !== 'string') return { err: 'The description must be text' };
+    const d = d0.replace(/\r\n?/g, '\n').trim(); if (TASK_CTRL_TEXT.test(d)) return { err: 'The description has a hidden control character. Remove it and try again.' };
+    if (d.length > TASK_MAX.desc) return { err: 'The description is too long (5,000 letters at most)' }; o.description = d; }
   if (!was) {
     o.status = b.status == null ? 'todo' : b.status; if (!TASK_STATUS.has(o.status)) return { err: 'Unknown status' };
     o.source = b.source == null ? 'manual' : b.source; if (!TASK_SRC.has(o.source)) return { err: 'Unknown source' };
@@ -2111,6 +2121,7 @@ const TASK_POST = { create: taskCreate, update: taskUpdate, status: taskStatus, 
 async function tasksRoute(u, env, request, url, parts) {
   if (edpOnly(u)) return fail(403, 'permission_denied', 'Tasks are not on for your role');
   const b = parts[1] || '';
+  if (request.method === 'HEAD' && ['list', 'get', 'projects'].includes(b)) return new Response(null, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } }); // a HEAD costs no query
   if (request.method === 'GET' || request.method === 'HEAD') {
     if (b === 'list') return await taskList(u, env, url);
     if (b === 'get') return await taskGet(u, env, url);
@@ -2136,7 +2147,7 @@ export async function onRequest(context) {
     // Wrong method: say which one is right.
     if (POST_ONLY.has(parts[0]) && request.method !== 'POST') return fail(405, 'method_not_allowed', 'Use POST', { allow: 'POST' });
     const rm = request.method === 'HEAD' ? 'GET' : request.method;
-    if (GET_ONLY.has(parts[0]) && rm !== 'GET') return fail(405, 'method_not_allowed', 'Use GET', { allow: 'GET' });
+    if (GET_ONLY.has(parts[0]) && rm !== 'GET') return fail(405, 'method_not_allowed', 'Use GET', { allow: 'GET, HEAD' });
     // Same-site only: blocks other websites from posting with someone's sign-in.
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       const o = request.headers.get('origin');

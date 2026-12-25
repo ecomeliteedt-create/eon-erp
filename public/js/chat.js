@@ -17,6 +17,7 @@ const TC = { on: false, v: 0, me: '', chats: {}, M: {}, open: '', sel: 0, re: nu
    Helpers for them: tcApi(path, body) (GET without body, POST with), tcPush(chatId, { text, kind, meta, img, re }) sends a message,
    tcDraw() draws the screen again, tcNow() asks the server at once, TC.chats[id] / TC.M[id].list / TC.me / TC.open hold the state. */
 const TC_KIND = {}, TC_ACT = [], TC_BTN = [], TC_HEAD = [], TC_EV = {};
+const CHAT_GROUP_MAX = 100; // people in a group, the creator included (the server's limit)
 const TC_FAST = 4000, TC_SLOW = 30000, TC_MAX = 4000, TC_IMG = 700000;
 const tcApi = async (p, body) => (await window.cfApi('chat/' + p, body ? { method: 'POST', body: JSON.stringify(body) } : undefined)).json();
 /* the Chat box is on screen: the Chat tab, or the launcher's Chat panel (launcher.js moves the box there) */
@@ -62,7 +63,7 @@ function tcPoll() { // one request at a time; whoever asks while one is running 
     e => { TC.fails++; if (e && (e.code === 'permission_denied' || e.code === 'unauthenticated')) { TC.on = false; tcBadge(); } }).finally(() => { TC.p = null; tcLoop(); });
 }
 const tcNow = async () => { if (TC.p) await TC.p; await tcPoll(); }; // after a change of my own: ask again, once the running request is back
-TC_EV.gone = e => { const was = TC.chats[e.c]; delete TC.chats[e.c]; delete TC.M[e.c]; if (TC.open === e.c) { TC.open = ''; if (tcShown()) { location.hash = 'chat'; if (was) toast('You are no longer in ' + tcTitle(was) + '.'); } } };
+TC_EV.gone = e => { const was = TC.chats[e.c]; delete TC.chats[e.c]; delete TC.M[e.c]; if (TC.open === e.c) { TC.open = ''; if (tcShown()) { tcGoto(''); if (was) toast('You are no longer in ' + tcTitle(was) + '.'); } } };
 TC_EV.chat = (e, x) => { const c = e.chat, prev = TC.chats[c.id]; c.all = c.members || []; c.members = c.all.filter(m => !m.gone); TC.chats[c.id] = c;
   if (x.since > 0 && c.last && !c.last.del && c.last.u !== TC.me && c.unread > 0 && (!prev || !prev.last || c.last.id > prev.last.id)) tcNotify(c);
   // this answer has no messages for the chat: what is loaded of it is out of date
@@ -126,7 +127,7 @@ function tcDrawList() {
 const tcTick = (c, m) => { if (m.pend) return m.fail ? '<i class="tck bad" title="Not sent">⚠</i>' : '<i class="tck" title="Sending">🕓</i>'; const o = tcOthers(c).filter(x => !x.off || c.kind !== 'g'); return o.length && o.every(x => x.seen >= m.id) ? `<i class="tck rd" title="${c.kind === 'g' ? 'Read by everyone' : 'Read'}">✓✓</i>` : '<i class="tck" title="Sent">✓</i>'; };
 function tcMsgHtml(c, m, showWho, by) {
   const mine = m.u === TC.me, sel = TC.sel === m.id, re = m.re && by && by.get(m.re.id) && by.get(m.re.id).del ? { ...m.re, del: 1, t: '', img: 0 } : m.re; // a quoted message that was deleted since shows as deleted
-  const q = re ? `<button type="button" class="tcq" data-q="${re.id}" data-noi18n><b>${esc(tcWho(c, re.u))}</b><span>${esc(tcPrev(c, re))}</span></button>` : '';
+  const q = re && !m.del ? `<button type="button" class="tcq" data-q="${re.id}" data-noi18n><b>${esc(tcWho(c, re.u))}</b><span>${esc(tcPrev(c, re))}</span></button>` : '';
   const src = m.img ? (m.local || TC.imgs[m.id] || '') : '', pic = m.img ? `<button type="button" class="tcpic" data-pic="${esc(m.id)}" aria-label="Open photo"><img alt="Photo"${typeof src === 'string' && src ? ` src="${esc(src)}"` : ''}></button>` : '';
   const K = m.kind && m.kind !== 'text' ? TC_KIND[m.kind] : null;
   const body = m.del ? '<div class="tctx tcdel">🚫 Message deleted</div>' : K && K.html ? K.html(c, m) : m.kind && m.kind !== 'text' && !m.t ? '<div class="tctx tcdel">This kind of message needs the newest version of the app. Reload the page.</div>' : (m.t ? `<div class="tctx" data-noi18n>${tcText(m.t)}</div>` : '');
@@ -200,6 +201,8 @@ function tcOpen(id) {
   $('tcIn').value = (c && TC.draft[c.id]) || ''; tcGrow();
   if (c && !(TC.M[c.id] && TC.M[c.id].loaded)) tcLoad(c.id);
 }
+// Go to a chat, or back to the list (id ''). In the Quick Access drawer the chat changes in place: the hash keeps the ERP screen the user is on, so the drawer does not close.
+function tcGoto(id) { if (window.LN && LN.inChat) { tcOpen(id); tcDraw(); return; } location.hash = id ? 'chat/' + id : 'chat'; }
 function tcGrow() { const t = $('tcIn'); t.style.height = 'auto'; t.style.height = Math.min(132, Math.max(44, t.scrollHeight + 2)) + 'px'; }
 const TC_Q = {}; // per chat: the send that is on its way. The next one waits for it, so messages arrive in the order they were written
 function tcPost(c, m) {
@@ -271,7 +274,7 @@ $('tcMsgs').addEventListener('click', async e => {
     if (k === 'retry') return tcPost(c.id, m);
     if (k === 'drop') { S.list = S.list.filter(x => x !== m); return tcDraw(); }
     if (k === 'del') { if (!(await confirm2('Delete this message?', 'It is removed for everyone in the chat. They will see “Message deleted”.', 'Delete'))) return tcDraw();
-      try { await tcApi('del', { id: m.id }); m.del = 1; m.t = ''; m.img = 0; delete TC.imgs[m.id]; const s = TC.chats[c.id]; if (s && s.last && s.last.id === m.id) s.last = { ...s.last, del: 1, t: '', img: 0 }; } catch (x) { toast(failMsg(x)); } return tcDraw(); }
+      try { await tcApi('del', { id: m.id }); m.del = 1; m.t = ''; m.img = 0; m.re = null; delete TC.imgs[m.id]; const s = TC.chats[c.id]; if (s && s.last && s.last.id === m.id) s.last = { ...s.last, del: 1, t: '', img: 0 }; } catch (x) { toast(failMsg(x)); } return tcDraw(); }
   }
   if (!row || !m || m.del || !t.closest('.tcbb')) { if (TC.sel) { TC.sel = 0; tcDraw(); } return; }
   if (m.pend && !m.fail) return;
@@ -280,9 +283,9 @@ $('tcMsgs').addEventListener('click', async e => {
 });
 $('tcBigX').onclick = () => $('tcBigDlg').close();
 $('tcBigDlg').addEventListener('click', e => { if (e.target === $('tcBigDlg') || e.target === $('tcBigImg')) $('tcBigDlg').close(); });
-$('tcList').onclick = e => { const b = e.target.closest('[data-c]'); if (b) location.hash = 'chat/' + b.dataset.c; };
+$('tcList').onclick = e => { const b = e.target.closest('[data-c]'); if (b) tcGoto(b.dataset.c); };
 $('tcQ').oninput = () => { TC.q = $('tcQ').value; tcDrawList(); };
-$('tcBack').onclick = () => { location.hash = 'chat'; };
+$('tcBack').onclick = () => { tcGoto(''); };
 $('tcHeadBtns').onclick = e => { const b = e.target.closest('[data-ha]'), c = TC.chats[TC.open], a = b && TC_HEAD.find(y => y.id === b.dataset.ha); if (a && c) a.run(c); };
 $('tcBtns').onclick = e => { const b = e.target.closest('[data-ba]'), c = TC.chats[TC.open], a = b && TC_BTN.find(y => y.id === b.dataset.ba); if (a && c) a.run(c); };
 
@@ -301,10 +304,10 @@ $('tcNewQ').oninput = () => { TC.nd.q = $('tcNewQ').value; tcDrawNew(); };
 $('tcNewSeg').onclick = e => { const b = e.target.closest('[data-nm]'); if (!b) return; TC.nd.mode = b.dataset.nm; $('tcNewErr').textContent = ''; tcDrawNew(); if (TC.nd.mode === 'grp') $('tcGName').focus(); };
 $('tcNewX').onclick = () => $('tcNewDlg').close();
 async function tcGo(p, body) { // make or open a chat, then show it
-  const j = await tcApi(p, body); await tcNow(); $('tcNewDlg').close(); location.hash = 'chat/' + j.c;
+  const j = await tcApi(p, body); await tcNow(); $('tcNewDlg').close(); tcGoto(j.c);
 }
 $('tcNewList').addEventListener('click', async e => { const b = e.target.closest('[data-to]'); if (!b || b.disabled) return; b.disabled = true; try { await tcGo('open', { to: b.dataset.to }); } catch (x) { $('tcNewErr').textContent = failMsg(x); b.disabled = false; } });
-$('tcNewList').addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.pk; if (!k) return; e.target.checked ? TC.nd.pick.add(k) : TC.nd.pick.delete(k); $('tcNewGo').textContent = 'Create group' + (TC.nd.pick.size ? ' (' + TC.nd.pick.size + ')' : ''); });
+$('tcNewList').addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.pk; if (!k) return; if (e.target.checked && TC.nd.pick.size >= CHAT_GROUP_MAX - 1) { e.target.checked = false; toast('A group can have 100 people at most.'); return; } e.target.checked ? TC.nd.pick.add(k) : TC.nd.pick.delete(k); $('tcNewGo').textContent = 'Create group' + (TC.nd.pick.size ? ' (' + TC.nd.pick.size + ')' : ''); });
 $('tcNewGo').onclick = async () => {
   const name = $('tcGName').value.replace(/\s+/g, ' ').trim(), er = $('tcNewErr'); er.textContent = '';
   if (!name) { er.textContent = 'Enter a group name.'; return $('tcGName').focus(); }
@@ -327,16 +330,19 @@ function tcDrawInfo() {
 const tcEdit = async body => { const er = $('tcIErr'); er.textContent = ''; try { await tcApi('edit', { c: TC.open, ...body }); await tcNow(); tcDrawInfo(); return true; } catch (x) { er.textContent = failMsg(x); return false; } };
 $('tcInfo').onclick = () => { TC.info = { add: false, pick: new Set() }; $('tcIErr').textContent = ''; tcDrawInfo(); $('tcInfoDlg').showModal(); };
 $('tcIX').onclick = () => $('tcInfoDlg').close();
-$('tcISave').onclick = async () => { const name = $('tcIName').value.replace(/\s+/g, ' ').trim(); if (!name || /[<>]/.test(name)) return $('tcIErr').textContent = 'Enter a group name (no < or >).'; $('tcIName').blur(); if (await tcEdit({ name })) toast('Group renamed'); };
+$('tcISave').onclick = async () => { const name = $('tcIName').value.replace(/\s+/g, ' ').trim(); if (!name || /[<>]/.test(name)) return $('tcIErr').textContent = 'Enter a group name (no < or >).'; const b = $('tcISave'); if (b.disabled) return; b.disabled = true; try { $('tcIName').blur(); if (await tcEdit({ name })) toast('Group renamed'); } finally { b.disabled = false; } };
 $('tcIAdd').onclick = async () => { TC.info.add = true; TC.info.pick = new Set(); await tcPeople(); tcDrawInfo(); };
-$('tcIAddList').addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.ak; if (k) e.target.checked ? TC.info.pick.add(k) : TC.info.pick.delete(k); });
+{ const box = $('tcIAddBox'), list = $('tcIAddList'); if (box && list && !$('tcIAddQ')) { const q = document.createElement('input'); q.type = 'search'; q.id = 'tcIAddQ'; q.placeholder = 'Search people'; q.setAttribute('aria-label', 'Search people'); q.autocomplete = 'off'; list.before(q);
+    q.addEventListener('input', () => { const s = q.value.trim().toLowerCase(); [...list.children].forEach(l => { l.hidden = !!s && !(l.textContent || '').toLowerCase().includes(s); }); }); } } // the people who can be added: a search box above them
+$('tcIAddList').addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.ak; if (k) { const cc = TC.chats[TC.open]; if (e.target.checked && cc && cc.members.length + TC.info.pick.size >= CHAT_GROUP_MAX) { e.target.checked = false; toast('A group can have 100 people at most.'); return; } e.target.checked ? TC.info.pick.add(k) : TC.info.pick.delete(k); } });
 $('tcIHist').addEventListener('change', e => { TC.info.hist = e.target.checked; });
-$('tcIAddGo').onclick = async () => { if (!TC.info.pick.size) return $('tcIErr').textContent = 'Tick who to add.'; if (await tcEdit({ add: [...TC.info.pick], hist: !!TC.info.hist })) { TC.info = { add: false, pick: new Set() }; tcDrawInfo(); toast('Added to the group'); } };
+$('tcIAddGo').onclick = async () => { if (!TC.info.pick.size) return $('tcIErr').textContent = 'Tick who to add.'; const ab = $('tcIAddGo'), cc = TC.chats[TC.open]; if (ab.disabled) return; if (cc && cc.members.length + TC.info.pick.size > CHAT_GROUP_MAX) return $('tcIErr').textContent = 'A group can have 100 people at most.';
+  ab.disabled = true; try { if (await tcEdit({ add: [...TC.info.pick], hist: !!TC.info.hist })) { TC.info = { add: false, pick: new Set() }; tcDrawInfo(); toast('Added to the group'); } } finally { ab.disabled = false; } };
 $('tcIMem').addEventListener('click', async e => { const b = e.target.closest('[data-rm]'); if (!b) return; const c = TC.chats[TC.open], m = c && c.members.find(x => x.id === b.dataset.rm); if (!m) return;
-  $('tcInfoDlg').close(); const yes = await confirm2('Remove ' + m.name + ' from ' + c.name + '?', 'They will no longer see this group or its messages.', 'Remove'); $('tcInfoDlg').showModal(); if (yes && await tcEdit({ remove: [m.id] })) toast(m.name + ' removed from the group'); });
+  $('tcInfoDlg').close(); const yes = await confirm2('Remove ' + m.name + ' from ' + c.name + '?', 'They will no longer see this group or its messages.', 'Remove'); if (TC.open === c.id && TC.chats[c.id]) $('tcInfoDlg').showModal(); /* not if the chat was left meanwhile */ if (yes && TC.open === c.id && TC.chats[c.id] && await tcEdit({ remove: [m.id] })) toast(m.name + ' removed from the group'); });
 $('tcILeave').onclick = async () => { const c = TC.chats[TC.open]; if (!c) return; $('tcInfoDlg').close();
   if (!(await confirm2('Leave ' + c.name + '?', 'You will no longer see this group or its messages. Someone in the group can add you again.', 'Leave group'))) return $('tcInfoDlg').showModal();
-  try { await tcApi('leave', { c: c.id }); delete TC.chats[c.id]; delete TC.M[c.id]; TC.open = ''; location.hash = 'chat'; tcBadge(); toast('You left ' + c.name); } catch (x) { toast(failMsg(x)); } };
+  try { await tcApi('leave', { c: c.id }); delete TC.chats[c.id]; delete TC.M[c.id]; TC.open = ''; tcGoto(''); tcBadge(); toast('You left ' + c.name); } catch (x) { toast(failMsg(x)); } };
 
 /* ----- the screen, the badge, starting and stopping ----- */
 VIEWS.chat = () => {

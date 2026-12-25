@@ -144,7 +144,7 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && k === 'k') { e.preventDefault(); if (!anyOpen) openPal(); return; }
   if (!e.altKey || anyOpen) return;
   if (/^[1-9]$/.test(k)) { e.preventDefault(); location.hash = TABKEYS[+k - 1]; }
-  else if (k === 'n') { e.preventDefault(); if (!canWrite) return; if (tab === 'outward') openEntry('out'); else if (tab === 'catalog') openProduct(null); else if (tab === 'orders') openEntry(ordSeg); else if (tab === 'ops') { if (opsSeg === 'count') openCount(); else openEntry(OPS.includes(opsSeg) ? opsSeg : 'sret'); /* the kind of the open screen, not always a sales return */ } else openEntry('in'); }
+  else if (k === 'n') { e.preventDefault(); if (tab === 'chat') return $('tcNew').click(); if (!canWrite) return; if (tab === 'tasks') return tkNewOpen(); if (tab === 'outward') openEntry('out'); else if (tab === 'catalog') openProduct(null); else if (tab === 'orders') openEntry(ordSeg); else if (tab === 'ops') { if (opsSeg === 'count') openCount(); else openEntry(OPS.includes(opsSeg) ? opsSeg : 'sret'); /* the kind of the open screen, not always a sales return */ } else openEntry('in'); }
   else if (k === 'e') { e.preventDefault(); if (EXPORTS[tab] && can('export')) { const x = EXPORTS[tab](); if (x) doPdf(x); /* some screens have nothing to export */ } }
   else if (k === 'l') { e.preventDefault(); lockNow(); }
   else if (k === 'q') { e.preventDefault(); location.hash = 'scan'; setTimeout(() => $('qsIn').focus(), 50); }

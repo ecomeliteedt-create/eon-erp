@@ -57,7 +57,7 @@ const TC_FWD = { text: true };
     const alts = [...new Set(names)].sort((a, b) => b.length - a.length).map(reEsc); if (x.all === 1) alts.push('all');
     if (!alts.length) return tcText(m.t);
     const re = new RegExp('(@(?:' + alts.join('|') + '))(?![\\w])', 'gi');
-    return String(m.t || '').split(/(https?:\/\/[^\s<>"']+)/g).map((p, i) => i % 2 ? tcText(p) : p.split(re).map((s, k) => k % 2 ? `<span class="tcbat">${esc(s)}</span>` : esc(s)).join('')).join('');
+    return String(m.t || '').split(/(https?:\/\/[^\s<>"']+)/g).map((p, i) => i % 2 ? tcText(p) : p.split(re).map((s, k, a) => k % 2 && (k === 1 && a[0] === '' || /[\s(]$/.test(a[k - 1])) ? `<span class="tcbat">${esc(s)}</span>` : esc(s)).join('')).join('');
   }
   const msg0 = tcMsgHtml;
   tcMsgHtml = function (c, m, showWho, by) {
@@ -81,13 +81,14 @@ const TC_FWD = { text: true };
     if (cls.length && h.startsWith('<div class="tcb ')) h = '<div class="tcb ' + cls.join(' ') + ' ' + h.slice(16);
     return h;
   };
-  async function react(c, m, e) {
-    if (!EMO.includes(e)) return;
+  // Toggles of one message run one after the other: each starts from the state the one before it left.
+  function react(c, m, e) { if (!EMO.includes(e)) return; B.rq = B.rq || {}; const job = (B.rq[m.id] || Promise.resolve()).then(() => reactNow(c, m, e)); B.rq[m.id] = job.catch(() => {}); return job; }
+  async function reactNow(c, m, e) {
     const old = (B.R[m.id] || []).slice(), i = old.findIndex(r => r[0] === e && r[1] === TC.me), now = old.slice();
     if (i >= 0) now.splice(i, 1); else now.push([e, TC.me]);
     setRx(m.id, now); TC.sel = 0; tcDraw();
     try { const j = await tcApi('react', { id: m.id, e }); setRx(m.id, j.r || []); }
-    catch (x) { setRx(m.id, old); toast(failMsg(x)); }
+    catch (x) { const cur = (B.R[m.id] || []).filter(r => !(r[0] === e && r[1] === TC.me)); setRx(m.id, i >= 0 ? cur.concat([[e, TC.me]]) : cur); toast(failMsg(x)); } // only my own toggle is undone; the others' reactions stay
     tcDraw();
   }
   const whoDlg = dlg('tcbWhoDlg', '<h2>Reactions</h2><div class="tcpl" id="tcbWhoList"></div><div class="foot"><button type="button" id="tcbWhoX">Close</button></div>');
@@ -107,6 +108,10 @@ const TC_FWD = { text: true };
     if (rw) who(c, m, rw.dataset.brw); else react(c, m, re.dataset.bre);
   }, true);
 
+  /* a draft's @ picks: forgotten when the chat changes, and dropped when the @name is typed away */
+  { const o0 = tcOpen; tcOpen = function (id) { const prev = TC.open; if (prev && prev !== id && B.pick) delete B.pick[prev]; return o0(id); }; }
+  $('tcIn').addEventListener('input', () => { const c = TC.chats[TC.open], P = c && B.pick[c.id]; if (!P) return; const v = $('tcIn').value.toLowerCase(); for (const [k, n] of [...P]) if (!v.includes('@' + String(n).toLowerCase())) P.delete(k); });
+
   /* ----- going to a message that may not be loaded yet ----- */
   async function jump(c, id) {
     const S = TC.M[c.id]; if (!S || !S.loaded) return false;
@@ -114,7 +119,7 @@ const TC_FWD = { text: true };
     let n = 0, told = false;
     while (!has() && S.more && old() && n < 50) {
       if (!told) { told = true; toast('Looking for the message…'); }
-      if (S.busy) await new Promise(r => setTimeout(r, 120)); else { n++; await load0(c.id, true); }
+      if (S.busy) await new Promise(r => setTimeout(r, 120)); else { n++; const before = S.list.length; await load0(c.id, true); if (S.list.length === before && !has()) break; } // no progress (an error, or nothing more): stop
       if (TC.open !== c.id || TC.M[c.id] !== S || !tcShown()) return false;
     }
     if (n) rxLoad(c.id, true);
@@ -178,11 +183,11 @@ const TC_FWD = { text: true };
   $('tcbFwQ').oninput = () => { if (B.fw) { B.fw.q = $('tcbFwQ').value; drawFw(); } };
   $('tcbFwList').addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.fk, F = B.fw; if (!k || !F) return; $('tcbFwErr').textContent = '';
     if (e.target.checked && F.pick.size >= FWD_MAX) { e.target.checked = false; $('tcbFwErr').textContent = 'Choose 5 chats at most.'; return; }
-    e.target.checked ? F.pick.add(k) : F.pick.delete(k); $('tcbFwGo').disabled = !F.pick.size || F.busy; });
+    if (F.failed) { F.cid = uid('f'); F.failed = false; } /* a changed choice after a failed try is a new forward */ e.target.checked ? F.pick.add(k) : F.pick.delete(k); $('tcbFwGo').disabled = !F.pick.size || F.busy; });
   $('tcbFwGo').onclick = async () => {
     const F = B.fw; if (!F || !F.pick.size || F.busy) return; F.busy = true; $('tcbFwGo').disabled = true; $('tcbFwErr').textContent = '';
     try { await tcApi('fwd', { id: F.id, to: [...F.pick], cid: F.cid }); fwDlg.close(); B.fw = null; toast('Forwarded'); if (F.pick.has(TC.open)) TC.jump = true; tcNow(); }
-    catch (x) { F.busy = false; $('tcbFwErr').textContent = x && x.code === 'unavailable' ? 'No connection. Try again when it is back.' : failMsg(x); drawFw(); if (x && x.code === 'not_found') tcNow(); }
+    catch (x) { F.busy = false; F.failed = true; $('tcbFwErr').textContent = x && x.code === 'unavailable' ? 'No connection. Try again when it is back.' : failMsg(x); drawFw(); if (x && x.code === 'not_found') tcNow(); }
   };
 
   /* ----- mentions: the list that opens on @ in the message box ----- */

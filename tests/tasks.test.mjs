@@ -115,7 +115,7 @@ await test('status: done sets done_at, reopening clears it, every move is in the
   const o = await a.T('ub', 'status', { id: t.id, status: 'doing' });
   eq(o.body.task.status, 'doing'); eq(o.body.task.done_at, null, 'reopening clears done_at');
   await a.T('ub', 'status', { id: t.id, status: 'waiting' });
-  eq((await a.acts(t.id)).slice(2), ['moved to Done', 'reopened, moved to Doing', 'moved to Waiting']);
+  eq((await a.acts(t.id)).slice(2), ['moved to Done', 'reopened, moved to In progress', 'moved to Waiting']);
   eq((await a.T('ub', 'status', { id: t.id, status: 'finished' })).status, 400, 'unknown status');
   eq((await a.T('ub', 'status', { id: t.id })).status, 400, 'no status');
 });
@@ -296,7 +296,7 @@ await test('schema-tasks.sql: additive only, runs again without a change, touche
   ok(!/chat_/i.test(strip(SCHEMA)), 'no chat table is named');
   one.exec(SCHEMA); const list = () => one.prepare("SELECT type, name FROM sqlite_master WHERE name LIKE 'task%' OR name = 'tasks' ORDER BY name").all().map(r => r.name).join(',');
   const first = list(); one.exec(SCHEMA); eq(list(), first, 'a second run changes nothing');
-  eq(first, 'task_activity,task_activity_task,task_assignees,task_assignees_uid,task_comments,task_comments_task,task_items,task_items_task,task_projects,task_projects_name,tasks,tasks_by_uid,tasks_status_due');
+  eq(first, 'task_activity,task_activity_task,task_assignees,task_assignees_uid,task_comments,task_comments_task,task_items,task_items_task,task_projects,task_projects_name,tasks,tasks_by_uid,tasks_proj_updated,tasks_status_due,tasks_updated');
 });
 
 done();
