@@ -33,7 +33,7 @@ self.addEventListener('fetch', e => {
       const hit = await c.match('/'), oldHtml = hit ? await hit.clone().text() : '', va = verOf(oldHtml);
       let save = null;
       // with a saved page shown, the fresh one is only saved (a copy that nobody reads would hold the download up)
-      const net = fetch(r).then(res => { if (res.ok && res.type === 'basic' && !res.redirected) save = hit ? res : res.clone(); return res; });
+      const net = fetch(r, { cache: 'no-cache' }).then(res => { if (res.ok && res.type === 'basic' && !res.redirected) save = hit ? res : res.clone(); return res; });
       e.waitUntil(net.then(async () => { if (!save) return;
         const html = await keepShell(c, save, oldHtml), vb = verOf(html);
         if (hit && vb && va && vb !== va) (await self.clients.matchAll({ type: 'window' })).forEach(w => w.postMessage({ erp: 'new-version', v: vb }));
@@ -48,7 +48,9 @@ self.addEventListener('fetch', e => {
     }
     try {
       const res = await fetch(r);
-      if (res.ok && res.type === 'basic') e.waitUntil(c.put(u.origin + u.pathname, res.clone()).catch(() => {}));
+      // R199: a response that says no-store, or that varies, is not saved for the offline copy
+      const cc = (res.headers.get('cache-control') || '').toLowerCase(), vary = res.headers.get('vary');
+      if (res.ok && res.type === 'basic' && !/no-store/.test(cc) && !vary) e.waitUntil(c.put(u.origin + u.pathname, res.clone()).catch(() => {}));
       return res;
     } catch (x) {
       const hit = await caches.match(r.mode === 'navigate' ? '/' : u.origin + u.pathname, { ignoreSearch: true });

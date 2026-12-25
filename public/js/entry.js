@@ -60,10 +60,15 @@ function fillLink() {
 $('eLinkFill').onclick = () => {
   const id = $('eLink').value, kind = E.type === 'in' ? 'po' : 'so', o = D[kind][id]; if (!o) return toast('Choose an order first.');
   const st = V.orderState[id]; E.link = id; fillPick('eParty', $('eParty').dataset.pick || 'ven', o.party || '');
-  const lines = []; (o.lines || []).forEach(l => { const k = l.pid + '|' + l.size, q = st.pend[k] || 0; if (q <= 0 || lines.some(x => x.pid + '|' + x.size === k)) return; const p = D.products[l.pid]; if (!p) return;
+  const lines = [], short = []; (o.lines || []).forEach(l => { const k = l.pid + '|' + l.size, q = st.pend[k] || 0; if (q <= 0 || lines.some(x => x.pid + '|' + x.size === k)) return; const p = D.products[l.pid]; if (!p) return;
     const ln = { ...blankLine(), code: skuCode(p, l.size), pid: l.pid, size: l.size, qty: q, rate: l.rate || '' };
-    if (kind === 'so') { const av = stockFacs(k, 'out'); ln.loc = av.length ? av.sort((a, b) => b[1] - a[1])[0][0] : ''; if (av.length) ln.qty = Math.min(q, (av.find(a => a[0] === ln.loc) || [0, 0])[1]); }
+    if (kind === 'so') { // R193: the pending qty is taken from every facility that has stock (largest first), not only the largest one
+      const av = stockFacs(k, 'out').sort((a, b) => b[1] - a[1]); let left = q;
+      if (!av.length) { lines.push({ ...ln, loc: '' }); return; }
+      av.forEach(([fac, n]) => { const take = Math.min(left, n); if (take > 0) { lines.push({ ...ln, loc: fac, qty: take }); left -= take; } });
+      if (left > 0) short.push(`${p.name || l.pid} ${l.size}: ${left}`); return; }
     lines.push(ln); });
+  if (short.length) toast('Not in stock, not added to the dispatch: ' + short.join(', ')); /* R193: say what is left out */
   if (!lines.length) return toast('Nothing pending on this order.');
   E.lines = lines; drawLines(); toast(`${lines.length} pending line(s) filled from ${o.no}`);
 };
@@ -422,7 +427,7 @@ const fyOf = d => { const y = +d.slice(0, 4), m = +d.slice(5, 7); return m >= 4 
 const invBusy = {}, invSer = {};
 async function invNoOf(t) {
   const have = D.inv[t.id]; if (have && have.no) return have.no;
-  if (local || typeof window.cfSerial !== 'function') return 'INV-' + t.no;
+  if (local || typeof window.cfInvoice !== 'function') return 'INV-' + t.no; /* R210: the check is for the function that is called */
   if (!canWrite) throw Object.assign(new Error('An admin or staff member must make this invoice first.'), { code: 'permission_denied' });
   // a second click while the first is still running (or before the saved number has come back) gets the same number, not a new one
   return invBusy[t.id] || (invBusy[t.id] = invNoNew(t).finally(() => { delete invBusy[t.id]; })); // batch 2 bug 71: the entry is dropped once the number is back (or failed)

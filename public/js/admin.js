@@ -392,7 +392,7 @@ $('bkXlsx').onclick = async () => { try { await load('xlsx'); } catch (e) { retu
   add('Stock', EXPORTS.overview(true)); add('Catalog', EXPORTS.catalog());
   add('Movements', { h: ['Date', 'Type', 'No', 'Status', 'Party', 'Ref', 'SKU code', 'Facility', 'To', 'Qty', 'Rate', 'Lot', 'Entered by'], rows: V.txns.flatMap(t => { const rt = t.type === 'in' || t.type === 'pret' ? lineRates(t) : null; return (t.lines || []).map((l, i) => [fD(t.date), TYPE[t.type].n, t.no, t.status || 'ok', t.party || '', t.ref || '', skuCode(D.products[l.pid], l.size), l.loc || '', l.to || '', +l.qty || 0, r2(rt ? rt[i] : l.rate || 0), l.lot || '', whoTxt(t)]); }) });
   add('Payments', { h: ['Date', 'Vendor', 'Amount', 'Mode', 'Ref', 'Note'], rows: Object.values(D.pay).map(p => [p.date ? fD(p.date) : '', p.party, r2(p.amt), p.mode || '', p.ref || '', p.note || '']) });
-  await save('erp-full-export-' + today() + '.xlsx', XLSX.write(wb, { bookType: 'xlsx', type: 'array' })); };
+  await save('erp-full-export-' + srvToday() + '.xlsx', XLSX.write(wb, { bookType: 'xlsx', type: 'array' })); };
 $('bkRestore').onclick = () => $('bkFile').click();
 $('bkFile').onchange = async () => { const f = $('bkFile').files[0]; $('bkFile').value = ''; if (!f) return; let b;
   if (!isSuper) return toast('Only a Super Admin can restore a backup (it also writes users and roles).'); // an Admin's restore stopped half way at the first Admin / role record
