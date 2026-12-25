@@ -55,7 +55,7 @@
   const KEEP = ['reply', 'x:bfwd', 'x:cted', 'x:cpx', 'copy', 'x:einfo', 'del'];
   function fold() {
     $('tcMsgs').classList.toggle('tcxsel', !!TC.sel && narrow()); // narrow: the actions are a menu list under the message, the other messages fade
-    { const r = TC.sel && narrow() && $('tcMsgs').querySelector('.tcb.sel .tca'); if (r && X.seen !== TC.sel) { X.seen = TC.sel; r.scrollIntoView({ block: 'nearest' }); } if (!TC.sel) X.seen = 0; }
+    { const r = TC.sel && narrow() && $('tcMsgs').querySelector('.tcb.sel .tca'); if (r && X.seen !== TC.sel) { X.seen = TC.sel; r.scrollIntoView({ block: 'nearest' }); r.closest('.tcb').scrollIntoView({ block: 'nearest' }); } if (!TC.sel) X.seen = 0; }
     return; // (the two-buttons-and-More row is no longer used)
     if (X.all && X.all !== TC.sel) X.all = 0;
     const row = $('tcMsgs').querySelector('.tcb.sel .tca'); if (!row) return;

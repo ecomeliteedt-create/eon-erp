@@ -1199,4 +1199,5 @@ html{background:var(--bg);min-height:100%}
  #tcMsgs .tcb.sel .tca button{display:flex;align-items:center;justify-content:flex-start;width:100%;min-height:48px;margin:0;padding:0 16px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;font-size:16px;font-weight:500;text-align:left;color:var(--ink)}
  #tcMsgs .tcb.sel .tca button:last-child{border-bottom:0}#tcMsgs .tcb.sel .tca button[data-ma="del"]{color:var(--red)}
  #tcMsgs .tcb.sel .tca button:active{background:var(--soft)}
+ .tc.tcdro #tcMsgs .tcb.sel .tca [data-ma="reply"]{display:none}
 }
