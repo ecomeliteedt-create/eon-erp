@@ -223,7 +223,7 @@ await test('presence: a page in the background (bg=1) still gets news but does n
 
 await test('poll cost: database trips for an idle ask and for an ask with news stay small; reactions and votes do not trip "stale"', async () => {
   const a = await chatApp(), g = await a.group('ua', 'Packing', ['ub', 'uc']), d = await a.open('ua', 'ub');
-  const ids = []; for (let i = 0; i < 12; i++) ids.push((await a.say(g, i % 2 ? 'ua' : 'uc', 'message ' + i, i === 3 ? { meta: { at: ['ub'] } } : {})).id);
+  const ids = []; for (let i = 0; i < 12; i++) ids.push((await a.say(g, i % 2 ? 'ua' : 'uc', i === 3 ? '@Bala Test message 3' : 'message ' + i, i === 3 ? { meta: { at: ['ub'] } } : {})).id);
   const p = (await a.P('pollnew', { c: g, q: 'Which day?', opts: ['Fri', 'Sat'] }, 'ua')).body.msg; await a.P('task', { c: g, title: 'Count rack 4', to: 'ub' }, 'ua'); await a.P('pin', { id: ids[0] }, 'ua'); await a.P('emute', { c: g, for: 'on' }, 'ub');
   const cost = async f => { const DB = a.DB, b0 = DB.batch, p0 = DB.prepare; let trips = 0, sts = 0; const wrap = s => new Proxy(s, { get(t, k) { if (k === 'bind') return (...x) => wrap(t.bind(...x)); if (k === 'all' || k === 'first' || k === 'run') return (...x) => { trips++; sts++; return t[k](...x); }; return t[k]; } });
     DB.prepare = sql => wrap(p0(sql)); DB.batch = list => { trips++; sts += list.length; return b0(list); };

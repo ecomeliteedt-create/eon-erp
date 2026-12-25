@@ -131,7 +131,7 @@ await test('CT32: taking back a vote that is not there, or sending the same vote
 await test('CT28: a poll or task that holds a user id does not hide a mention from the muted-chat check', async () => {
   const a = await chatApp(), g = await a.group('ub', 'Desk', ['ua']);
   await a.P('emute', { c: g, for: 'on' }, 'ua');
-  const mention = await a.say(g, 'ub', 'ua, please check', { meta: { at: ['ua'] } });
+  const mention = await a.say(g, 'ub', '@Asha Test, please check', { meta: { at: ['ua'] } }); // CT62: the text calls her by name
   for (let i = 0; i < 21; i++) { // newer polls that hold my id in their votes fill the 20-row window
     const p = (await a.P('pollnew', { c: g, q: 'Q' + i, opts: ['a', 'b'] }, 'ub')).body.msg;
     eq((await a.P('vote', { id: p.id, opts: [0] }, 'ua')).status, 200);

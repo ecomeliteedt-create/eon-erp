@@ -81,7 +81,7 @@ await test('chat f: making groups is rate limited', async () => {
   eq((await a.P('group', { name: 'Mine', members: ['ua'] }, 'ub')).status, 200, 'another user is not held back');
   for (const g of (await a.poll('ua')).chats) await a.P('leave', { c: g.id }, 'ua');
   eq((await a.P('group', { name: 'Again', members: ['ub'] }, 'ua')).status, 429, 'leaving the groups does not reset the limit');
-  a.DB.raw.prepare("UPDATE chat_rooms SET at = at - 61000").run();
+  a.DB.raw.prepare("UPDATE chat_rate SET slot = slot - 2").run(); // a minute later: the per-minute counter moves on (CT74)
   eq((await a.P('group', { name: 'Later', members: ['ub'] }, 'ua')).status, 200, 'a minute later it works again');
 });
 
