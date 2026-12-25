@@ -74,7 +74,7 @@ function openMenu() {
   const eon = eonOpen(); /* same check as the desktop sub-bar: EON screens are listed only when EON is the open company */
   const H = [...document.querySelectorAll('#tabs a[data-t],#topRow a[data-t]')].filter(a => !a.classList.contains('hide') && a.dataset.t !== 'eon' /* UI 1: EON is the sub-bar, not a menu item */ && (eon || !a.closest('#tabs'))).map(a => `<button type="button" data-mt="${a.dataset.t}" class="${a.classList.contains('on') ? 'on' : ''}"><i>${MN_IC[a.dataset.t] || '•'}</i>${esc(a.querySelector('span').textContent)}</button>`);
   if (!eon && eonSubOK) H.unshift('<button type="button" data-mt="eon"><i>⌂</i>EON</button>'); /* the way back to EON from another company: the EON screens are not listed while it is closed */
-  if (!document.body.classList.contains('edponly')) H.push('<button type="button" data-ma="sjit"><i>📦</i>SJIT</button>'); /* the SJIT link of the top bar: it is not a tab, so it was missing on phones */
+  if (!document.body.classList.contains('edponly') && coOK('eon')) H.push('<button type="button" data-ma="sjit"><i>📦</i>SJIT</button>'); /* the SJIT link of the top bar: it is not a tab, so it was missing on phones */
   if (!document.body.classList.contains('edponly')) H.push('<button type="button" data-ma="search"><i>⌕</i>Search</button>');
   H.push('<button type="button" data-ma="set"><i>⚙</i>Settings</button>', '<button type="button" data-ma="out"><i>⏻</i>Sign out</button>');
   $('mnGrid').innerHTML = H.join(''); $('mnDlg').showModal();

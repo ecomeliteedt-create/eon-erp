@@ -124,12 +124,23 @@ const has = (u, k, a) => u.level === 'admin' || !!(u.R && (u.R[k] || '').include
 // so every user who exists today keeps today's access. New users are given ['chat','tasks'] by the app.
 // A company is a gate on top of the role's rights: a screen needs both.
 const COS = ['eon', 'edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'chat', 'tasks']; // the 5 new companies: placeholder screens only
+// Admin company access (owner rule): Chat and Tasks are for every user of every company. They are always in the list and no
+// user list can switch them off (the role's own Chat right in Roles & rights still decides what a role may do in chat).
+const CO_ALWAYS = ['chat', 'tasks'], CO_PICK = COS.filter(c => !CO_ALWAYS.includes(c)); // CO_PICK: the companies an admin ticks per user
+const CO_NAME = { eon: 'EON', edp: 'EDP', yamuna: 'Yamuna Ji', fabtex: 'Fabtex', teaching: 'Teaching', elite: 'Elite Edition', etnowear: 'Etnowear', chat: 'Chat', tasks: 'Tasks', admin: 'Admin' };
 function cosOf(o, R, level) {
   if (level === 'admin') return new Set([...COS, 'admin']);
-  if (Array.isArray(o.cos)) return new Set(o.cos.filter(c => COS.includes(c)));
+  if (Array.isArray(o.cos)) return new Set([...o.cos.filter(c => COS.includes(c)), ...CO_ALWAYS]);
   const R2 = R || {}, edp = !!R2.edp, eon = !(edp && Object.keys(R2).every(k => k === 'edp' || k === 'chat' || !R2[k])); // EDP-only = the old edpOnly rule
-  return new Set([...(eon ? ['eon', 'tasks'] : []), ...(edp ? ['edp'] : []), ...((R2.chat || '').includes('v') ? ['chat'] : [])]);
+  return new Set([...(eon ? ['eon'] : []), ...(edp ? ['edp'] : []), ...CO_ALWAYS]);
 }
+// A saved list in one fixed shape: known companies only, each once, in the order of COS, Chat and Tasks always in it.
+const cosNorm = list => COS.filter(c => CO_ALWAYS.includes(c) || list.includes(c));
+// What is wrong with a company list sent by the app, or null.
+const cosBad = v => !Array.isArray(v) ? 'Company access must be a list' : v.length > 40 ? 'Company access: too many entries' : (() => { const x = v.find(c => typeof c !== 'string' || !COS.includes(c)); return x === undefined ? null : 'Unknown company: ' + String(typeof x === 'string' ? x : typeof x).slice(0, 40); })();
+// API addresses that belong to one company: asked by a user who is not in it, the answer is 403 before anything else runs
+// (also for a company whose screens are not built yet, so a new module is closed to outsiders from its first day).
+const CO_API = { edp: 'edp', yj: 'yamuna', yamuna: 'yamuna', fabtex: 'fabtex', teaching: 'teaching', elite: 'elite', etnowear: 'etnowear' };
 const coOk = (u, c) => !c || u.level === 'admin' || (!!u.co && u.co.has(c));
 // Records not in any company (shared lists the app needs to start); EDP reports and their photos are EDP; the rest is EON.
 const SHARED_COLS = new Set(['settings', 'team', 'ops', 'roles', 'seen']);
@@ -830,6 +841,19 @@ async function write(u, env, request) {
     const left = results.filter(r => !ids.has(r.id)).length + ops.filter(o => o.col === 'ops' && !o.del && o.data.role === 'super' && o.data.active !== false).length;
     if (!left) return fail(403, 'permission_denied', 'Keep at least one active Super Admin');
   }
+  // Admin company access: an admin cannot shut the door behind them by mistake.
+  // 1. Nobody pauses or removes their own account. 2. At least one active Admin (or Super Admin) always stays.
+  if (!bulk && ops.some(o => o.col === 'ops')) {
+    const actAdm = o => !!o && ['admin', 'super'].includes(o.role) && o.active !== false && !o.removed;
+    const mine = ops.find(o => o.col === 'ops' && o.id === u.op);
+    if (mine && O('ops|' + u.op) && (mine.del || mine.data.active === false || mine.data.removed)) return fail(403, 'permission_denied', 'You cannot pause or remove your own account. Ask another admin.');
+    if (ops.some(o => o.col === 'ops' && actAdm(O('ops|' + o.id)) && (o.del || !actAdm(o.data)))) {
+      const ids = new Set(ops.filter(o => o.col === 'ops').map(o => o.id));
+      const { results } = await env.DB.prepare("SELECT id FROM docs WHERE col='ops' AND deleted=0 AND json_extract(data,'$.role') IN ('admin','super') AND COALESCE(json_extract(data,'$.active'),1) != 0 AND json_extract(data,'$.removed') IS NULL").all();
+      const left = results.filter(r => !ids.has(r.id)).length + ops.filter(o => o.col === 'ops' && !o.del && actAdm(o.data)).length;
+      if (!left) return fail(403, 'permission_denied', 'Keep at least one active Admin. Make someone else Admin first.');
+    }
+  }
   const approval = !!(O('settings|main') || {}).approval, lockDate = String((O('settings|main') || {}).lockDate || '');
   if (lockDate && u.level !== 'admin') for (const o of ops) {
     if (o.col === 'txnprice') { // buy prices of a locked challan are locked too
@@ -931,6 +955,18 @@ async function write(u, env, request) {
       }
     }
     if (col === 'po' && !money) (d.lines || []).forEach(l => needCost.add(String(l.pid)));
+    if (col === 'ops' && !bulk) { // company access: a known list in one fixed shape; a save that carries no list keeps the saved one
+      if (d.cos != null) { const bad = cosBad(d.cos); if (bad) return fail(400, 'invalid_argument', bad); d.cos = cosNorm(d.cos); }
+      else { delete d.cos; if (was && Array.isArray(was.cos)) d.cos = cosNorm(was.cos); }
+      if (typeof d.name !== 'string' || !d.name.trim() || d.name.length > 60 || /[<>]/.test(d.name)) { if (!was || was.name !== d.name) return fail(400, 'invalid_argument', 'Enter the user\'s name (up to 60 characters, without < or >)'); }
+      // Two users with one name could not be told apart at sign-in (name + PIN): a new name, or a changed one, must be free.
+      // (Names are compared as sign-in does: case and outer spaces ignored. A removed user's name is free again.)
+      if (!d.removed && (!was || was.removed || String(was.name).trim().toLowerCase() !== d.name.trim().toLowerCase())) {
+        const key = d.name.trim().toLowerCase();
+        const twin = await env.DB.prepare("SELECT id FROM docs WHERE col='ops' AND deleted=0 AND id != ? AND lower(trim(json_extract(data,'$.name'))) = ? AND json_extract(data,'$.removed') IS NULL LIMIT 1").bind(o.id, key).first();
+        if (twin || ops.some(x => x !== o && x.col === 'ops' && !x.del && x.data && !x.data.removed && String(x.data.name || '').trim().toLowerCase() === key)) return fail(400, 'invalid_argument', 'A user with this name already exists');
+      }
+    }
     if (col === 'ops') {
       // A new PIN may come as digits (checked and hashed here) or, from older apps, already hashed.
       // Admin / Super Admin: 6 to 8 digits, so it must come as digits. PINs already set keep working.
@@ -950,6 +986,18 @@ async function write(u, env, request) {
       if (was && was.outs) d.outs = was.outs; else delete d.outs;
       if (was && +was.sv > (+d.sv || 0)) d.sv = +was.sv;
     }
+  }
+  // Audit trail of access: every change of a user's companies (or of Admin on / off) is written to the Activity log by the
+  // server, in the same save: who changed it, for whom, the list before and the list after, and when.
+  const accLog = [];
+  if (!bulk) for (const o of ops) {
+    if (o.col !== 'ops' || o.del || o.same) continue;
+    const was = O('ops|' + o.id), d = o.data;
+    const eff = async x => { if (levelOf(x) === 'admin') return ['admin']; if (Array.isArray(x.cos)) return cosNorm(x.cos); const co = cosOf(x, rightsOf(x, await roleRow(env, x.role || 'staff')).R, 'staff'); return COS.filter(c => co.has(c)); };
+    const after = await eff(d), before = was ? await eff(was) : null;
+    if (before && before.join('|') === after.join('|')) continue;
+    const txt = l => l[0] === 'admin' ? 'Admin (every company)' : l.map(c => CO_NAME[c]).join(', ');
+    accLog.push({ id: 'lacc' + hex(crypto.getRandomValues(new Uint8Array(8))), data: { act: ('Company access of ' + String(d.name || o.id).slice(0, 60) + ': ' + (before ? txt(before) + ' → ' : 'set to ') + txt(after)).slice(0, 300), qty: 0, by: u.id, op: u.op === 'dev' ? null : u.op, at: now, kind: 'access', whom: o.id, before: before || [], after } });
   }
   if (!bulk) {
     const [dup, nd, aw] = await Promise.all([codeClash(env, ops), noClash(env, ops, old), awbClash(env, ops)]);
@@ -1018,6 +1066,7 @@ async function write(u, env, request) {
     }
     if (col === 'ops' || col === 'roles') { userCache.clear(); superAt = 0; }
   }
+  accLog.forEach(l => stmts.push(env.DB.prepare("INSERT INTO docs (col, id, data, deleted, by, at, seq) VALUES ('log', ?, ?, 0, ?, ?, (SELECT COALESCE(MAX(seq),0)+1 FROM docs))").bind(l.id, JSON.stringify(l.data), u.id, now)));
   stmts.push(...post);
   if (rid) { // T57: the request id is kept with the save (same trip); old ones are dropped after two days
     stmts.push(env.DB.prepare('DELETE FROM write_ids WHERE at < ?').bind(now - 2 * 86400000));
@@ -2357,6 +2406,7 @@ export async function onRequest(context) {
   async function route(u, url, parts) { // signed-in requests
     const [a, b, c] = parts, m = request.method === 'HEAD' ? 'GET' : request.method; // R188: a HEAD is routed as the GET it stands for (it was 404 on every signed-in route)
     if (m === 'GET' && a === 'me') return await me(u, env);
+    if (Object.prototype.hasOwnProperty.call(CO_API, a) && !coOk(u, CO_API[a])) return fail(403, 'permission_denied', 'Not in the ' + CO_NAME[CO_API[a]] + ' company');
     if (m === 'GET' && a === 'sync') return await sync(u, env, url);
     if (m === 'GET' && a === 'doc' && b && c) return await getDoc(u, env, b, c);
     if (m === 'GET' && a === 'logs') { // P51: the whole activity log, only for those who may read it, only when asked

@@ -79,7 +79,7 @@ try {
   // 2. EDP only: no EON button, no EON sub-bar, EDP and Chat only
   const pe = await openAs('edpo');
   const te = await topOf(pe);
-  check('EDP-only user sees EDP and Chat only', JSON.stringify(te) === JSON.stringify(['edp', 'chat']), te);
+  check('EDP-only user sees EDP, Chat and Tasks (Chat and Tasks are always on)', JSON.stringify(te) === JSON.stringify(['edp', 'chat', 'tasks']), te);
   check('EDP-only user: EON sub-bar hidden', (await subOf(pe)).length === 0, await subOf(pe));
   const hashE = await pe.evaluate(() => location.hash);
   await pe.goto(`http://localhost:${PORT}/#dashboard`); await pe.waitForTimeout(500);
@@ -90,7 +90,7 @@ try {
   // 3. no company: no top button, the notice is shown
   const pn = await openAs('nothing');
   const tn = await topOf(pn);
-  check('no-company user: no company button', tn.length === 0, tn);
+  check('no-company user: no company button, Chat and Tasks only', JSON.stringify(tn) === JSON.stringify(['chat', 'tasks']), tn);
   check('no-company user: notice shown', await pn.evaluate(() => !document.getElementById('noCo').hidden));
 
   // 4. the dev admin sees all five, Admin last
@@ -105,7 +105,7 @@ try {
   // 5. the five new companies: a member sees only the ones they are in; each opens its "Coming soon" screen
   const pm = await openAs('newco');
   const tm = await topOf(pm);
-  check('member of Yamuna Ji and Elite Edition sees only those two company buttons', JSON.stringify(tm) === JSON.stringify(['yamuna', 'elite']), tm);
+  check('member of Yamuna Ji and Elite Edition sees only those two company buttons (plus Chat and Tasks)', JSON.stringify(tm) === JSON.stringify(['yamuna', 'elite', 'chat', 'tasks']), tm);
   for (const k of ['yamuna', 'elite']) {
     await pm.click(`#topRow a[data-t="${k}"]`); await pm.waitForTimeout(300);
     const shown = await pm.evaluate(() => { const s = document.querySelector('section[id^=v-]:not([hidden])'); return s ? [s.id, s.textContent.replace(/\s+/g, ' ').trim()] : null; });

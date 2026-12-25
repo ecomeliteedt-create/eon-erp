@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
-<link rel="stylesheet" href="css/app.css?v=1218b">
+<link rel="stylesheet" href="css/app.css?v=1218c">
 <script type="application/json" id="claude-artifacts-manifest">{"permissions": ["notifications"]}</script>
 </head>
 <body class="boot">
@@ -41,7 +41,7 @@
 </div>
 
 <div class="wrap">
-<p id="noCo" class="card note" hidden style="margin:8px 0;padding:12px">You are not in any company yet. Ask the admin to add you to a company (EON, EDP, Chat, Tasks or another company).</p>
+<p id="noCo" class="card note" role="status" hidden style="margin:8px 0;padding:12px">You are not in any company yet. Ask the admin to give you a company (Admin Panel → Company access). Chat and Tasks are open for you.</p>
 <div class="topbar">
 <nav class="toprow card" id="topRow" aria-label="Main">
 <a href="#dashboard" data-t="eon"><span>EON</span></a>
@@ -350,7 +350,14 @@
 </div>
 <div class="card pad" data-pane="ops" hidden>
 <div class="head2"><div><h3>Users &amp; PIN</h3><p class="note">Each person signs in on eon.eliteedition.in with their <b>name</b> and <b>PIN</b>. The role decides what they can see and do: set each role's rights in <b>Roles &amp; rights</b>, and see a user's exact access in <b>Check access</b>. Pause or remove a user to stop their sign-in at once.</p></div><button class="b-ind" id="opNew">+ Add user</button></div>
+<div class="tool ufilt" role="search" aria-label="Find users"><label class="auto">Search<input id="uQ" type="search" placeholder="Name, phone or role…" autocomplete="off" maxlength="60"></label><label class="auto">Company<select id="uCoF"></select></label><label class="auto">Status<select id="uStF"><option value="">All</option><option value="on">Active</option><option value="off">Paused</option></select></label><span class="note" id="uCnt" aria-live="polite"></span></div>
 <div class="scroll" tabindex="0"><table id="tOpsU"><thead></thead><tbody></tbody></table></div>
+</div>
+<div class="card pad" data-pane="co" hidden>
+<div class="head2"><div><h3>Company access</h3><p class="note">Tick the companies each user may open, then press <b>Save changes</b>. A user sees only their own companies; a user with one company opens straight in it. <b>Chat</b> and <b>Tasks</b> are always on for everyone. An <b>Admin</b> opens every company: press a user's name to switch Admin on or off.</p></div></div>
+<div class="tool ufilt" role="search" aria-label="Find users"><label class="auto">Search<input id="coQ" type="search" placeholder="Name or role…" autocomplete="off" maxlength="60"></label><label class="auto">Show<select id="coShow"><option value="">All users</option><option value="on">Active users</option><option value="off">Paused users</option><option value="none">Users with no company</option><option value="chg">Changed, not saved</option></select></label></div>
+<div class="scroll" tabindex="0"><table id="tCoM" class="com"></table></div>
+<div class="cobar" id="coBar" hidden><span id="coBarN" aria-live="polite"></span><span class="sp"><button type="button" id="coDiscard">Discard</button><button type="button" class="b-ind" id="coSaveAll">Save changes</button></span></div>
 </div>
 <div class="card pad" data-pane="roles" hidden>
 <div class="head2"><div><h3>Roles &amp; rights</h3><p class="note">Make a role for each kind of job, tick what it may do on each screen, then give users that role in <b>Users &amp; PIN</b>. The server checks the same rights, so a hidden button cannot be got around.</p></div><button class="b-ind" id="rlNew">+ New role</button></div>
@@ -504,8 +511,14 @@
 <dialog id="oDlg" class="sm" aria-label="Add user"><form class="dlg" id="oForm" autocomplete="off"><h2 id="oTitle">Add user</h2>
 <div class="g2"><label>Name<input id="oName" maxlength="40"></label><label>Phone (optional)<input id="oPhone" type="tel" inputmode="tel" maxlength="16" placeholder="98765 43210"></label></div>
 <label id="oRoleL">Role<select id="oRole"><option value="staff">Staff: entries, no buy prices</option><option value="admin">Admin: everything</option><option value="viewer">Viewer</option></select></label>
+<fieldset class="cobox" id="oCoW"><legend>Company access</legend><div id="oCoList"></div><p class="note" id="oCoNote"></p></fieldset>
 <div class="g2"><label>PIN (4–8 digits)<input id="oPin" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label><label>Repeat PIN<input id="oPin2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label></div>
 <p class="err" id="oErr"></p><div class="foot"><button type="button" id="oCancel">Cancel</button><button class="b-ind">Save</button></div></form></dialog>
+<dialog id="coDlg" class="sm" aria-labelledby="coTitle"><form class="dlg" id="coForm" autocomplete="off"><h2 id="coTitle">Company access</h2><p class="note" id="coWho"></p>
+<fieldset class="cobox"><legend>This user may open</legend><div class="coact"><button type="button" class="xs" id="coAll">Select all</button><button type="button" class="xs" id="coNone">Clear</button></div><div id="coList"></div>
+<p class="note">Chat and Tasks are always on for every user.</p><p class="note" id="coChatNote" hidden>Note: this user's role has Chat switched off in Roles &amp; rights, so they cannot open Chat until the role allows it.</p></fieldset>
+<fieldset class="cobox coadm"><legend>Admin</legend><label class="ck"><input type="checkbox" id="coAdm" aria-describedby="coAdmNote"> Admin: every company and the Admin Panel</label><p class="note" id="coAdmNote"></p></fieldset>
+<p class="err" id="coErr" role="alert"></p><div class="foot"><button type="button" id="coCancel">Cancel</button><button class="b-ind">Save</button></div></form></dialog>
 <dialog id="payDlg" class="sm" aria-label="Record vendor payment"><form class="dlg" id="payForm" autocomplete="off"><h2>Record vendor payment</h2>
 <div class="g2"><label>Date<input type="date" id="yDate"></label><label>Vendor<select id="yParty"></select></label><label>Amount ₹<input id="yAmt" type="number" min="0.01" max="100000000" step="0.01"></label><label>Mode<select id="yMode"><option>Bank / UPI</option><option>Cash</option><option>Cheque</option><option>Credit note</option></select></label><label>Ref / UTR / cheque no.<input id="yRef" maxlength="60"></label><label>Note<input id="yNote" maxlength="200"></label></div>
 <p class="err" id="yErr"></p><div class="foot"><button type="button" id="yCancel">Cancel</button><button class="b-ind">Save payment</button></div></form></dialog>
@@ -568,29 +581,29 @@
 <div class="keys" aria-hidden="true"><span><kbd>Alt+1…7</kbd>Menu · <kbd>Alt+8/9</kbd>In / Out</span><span><kbd>Alt+N</kbd>New</span><span><kbd>Ctrl+K</kbd>Search</span><span><kbd>Alt+Q</kbd>Quick scan</span><span><kbd>Enter</kbd>Next field</span><span><kbd>Ctrl+S</kbd>Save</span><span><kbd>Alt+E</kbd>Export PDF</span><span><kbd>Alt+L</kbd>Sign out</span><span><kbd>Esc</kbd>Cancel / Back</span></div>
 <div id="toast" role="status"></div>
 <div id="tip" role="tooltip" hidden></div>
-<script src="js/cf-shim.js?v=1218b"></script>
-<script src="js/core.js?v=1218b"></script>
-<script src="js/entry.js?v=1218b"></script>
-<script src="js/views.js?v=1218b"></script>
-<script src="js/reports.js?v=1218b"></script>
-<script src="js/admin.js?v=1218b"></script>
-<script src="js/aging.js?v=1218b"></script>
-<script src="js/extras.js?v=1218b"></script>
-<script src="js/mobile.js?v=1218b"></script>
-<script src="js/autoentry.js?v=1218b"></script>
-<script src="js/store.js?v=1218b"></script>
-<script src="js/returns.js?v=1218b"></script>
-<script src="js/party-core.js?v=1218b"></script>
-<script src="js/party.js?v=1218b"></script>
-<script src="js/edp.js?v=1218b"></script>
-<script src="js/chat.js?v=1218b"></script>
-<script src="js/chat-a.js?v=1218b"></script>
-<script src="js/chat-b.js?v=1218b"></script>
-<script src="js/chat-c.js?v=1218b"></script>
-<script src="js/chat-d.js?v=1218b"></script>
-<script src="js/chat-e.js?v=1218b"></script>
-<script src="js/chat-all.js?v=1218b"></script>
-<script src="js/tasks.js?v=1218b"></script>
-<script src="js/launcher.js?v=1218b"></script>
+<script src="js/cf-shim.js?v=1218c"></script>
+<script src="js/core.js?v=1218c"></script>
+<script src="js/entry.js?v=1218c"></script>
+<script src="js/views.js?v=1218c"></script>
+<script src="js/reports.js?v=1218c"></script>
+<script src="js/admin.js?v=1218c"></script>
+<script src="js/aging.js?v=1218c"></script>
+<script src="js/extras.js?v=1218c"></script>
+<script src="js/mobile.js?v=1218c"></script>
+<script src="js/autoentry.js?v=1218c"></script>
+<script src="js/store.js?v=1218c"></script>
+<script src="js/returns.js?v=1218c"></script>
+<script src="js/party-core.js?v=1218c"></script>
+<script src="js/party.js?v=1218c"></script>
+<script src="js/edp.js?v=1218c"></script>
+<script src="js/chat.js?v=1218c"></script>
+<script src="js/chat-a.js?v=1218c"></script>
+<script src="js/chat-b.js?v=1218c"></script>
+<script src="js/chat-c.js?v=1218c"></script>
+<script src="js/chat-d.js?v=1218c"></script>
+<script src="js/chat-e.js?v=1218c"></script>
+<script src="js/chat-all.js?v=1218c"></script>
+<script src="js/tasks.js?v=1218c"></script>
+<script src="js/launcher.js?v=1218c"></script>
 </body>
 </html>

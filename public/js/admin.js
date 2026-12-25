@@ -70,7 +70,7 @@ let admSeg = 'ops';
 VIEWS.admin = () => {
   if (!admin) return;
   { const sub = location.hash.split('/')[1]; admSeg = ADM_SEGS.includes(sub) ? sub : 'ops'; } /* B36/B49: the sub-tab is in the link (#admin/set); Admin opens on Users */
-  $('admSeg').innerHTML = [['ops', 'Users & PIN'], ['roles', '🛡 Roles & rights'], ['chk', '✓ Check access'], ['set', 'Settings'], ['act', 'Activity log'], ['data', 'Backup & data']].map(([k, l]) => `<button data-seg="${k}" class="${admSeg === k ? 'on' : ''}">${l}</button>`).join('');
+  $('admSeg').innerHTML = [['ops', 'Users & PIN'], ['co', '🏢 Company access'], ['roles', '🛡 Roles & rights'], ['chk', '✓ Check access'], ['set', 'Settings'], ['act', 'Activity log'], ['data', 'Backup & data']].map(([k, l]) => `<button data-seg="${k}" class="${admSeg === k ? 'on' : ''}">${l}</button>`).join('');
   document.querySelectorAll('#v-admin [data-pane]').forEach(p => p.hidden = p.dataset.pane !== admSeg);
   const team = Object.values(D.team), pend = Object.keys(D.seen).filter(i => !D.team[i]), ops = Object.values(D.ops).filter(o => !o.removed); // removed users stay in the data (their names on old entries), not in the list
   const use = {}; V.txns.forEach(t => { const k = t.op || t.by || ''; const o = use[k] = use[k] || { n: 0, last: 0 }; o.n++; o.last = Math.max(o.last, t.editedAt || t.at || 0); });
@@ -100,15 +100,20 @@ VIEWS.admin = () => {
     $('uReq').innerHTML = pend.length ? `<div class="req"><h3>Access requests</h3><p class="note">These people opened the app but are not on your list yet.</p><table><tbody>${pend.map(id => `<tr><td>${personCell(id)}</td><td class="n">${esc(fD(ymd(new Date(D.seen[id].at || 0))))}</td><td><div class="acts"><button class="b-ind" data-appr="${esc(id)}" data-r="staff">Approve as Staff</button><button data-appr="${esc(id)}" data-r="admin">As Admin</button><button data-appr="${esc(id)}" data-r="viewer">As Viewer</button><button class="b-red" data-dis="${esc(id)}">Dismiss</button></div></td></tr>`).join('')}</tbody></table></div>` : '';
     loadRoles(rows.map(r => r.id).filter(i => i !== me).concat(pend));
   }
+  if (admSeg === 'ops') { $('uCoF').innerHTML = uCoOpts($('uCoF').value); } /* Admin company access: search and filters above the list */
+  const shown = admSeg === 'ops' ? ops.filter(uMatch) : ops;
+  if (admSeg === 'ops') $('uCnt').textContent = shown.length === ops.length ? `${num(ops.length)} ${ops.length === 1 ? 'user' : 'users'}` : `${num(shown.length)} of ${num(ops.length)} users`;
   if (admSeg === 'ops') table('tOpsU', [
     { l: 'Operator', h: r => `<div class="it"><span class="av op">${esc(String(r.name).slice(0, 1).toUpperCase())}</span><div><b>${esc(r.name)}</b><small>${r.phone ? esc(r.phone) : ''}</small></div></div>` },
     { l: 'Role', h: r => roleSel(r) },
     { l: 'Facilities · rights', h: r => ['admin', 'super'].includes(r.role) ? '<span class="note">All · everything</span>' : `<div>${facTxt({ ...r, role: 'staff' })}</div><div><button class="lnk" data-ckop="${esc(r.id)}">${esc(rightsTxt(r))}</button> <button class="xs" data-facu="ops|${esc(r.id)}">Facilities</button></div>` }, /* facilities and rights on their own lines: no dangling ' · ' */
-    { l: 'Status', h: r => admLock(r) ? `<span class="st ${r.active === false ? 'st-out' : 'st-ok'}">${r.active === false ? 'Paused' : 'Active'}</span>` : `<button data-tog="ops|${esc(r.id)}" class="st ${r.active === false ? 'st-out' : 'st-ok'}" style="border:0;min-height:30px">${r.active === false ? 'Paused' : 'Active'}</button>` }, /* c1.5: an Admin cannot change another Admin / Super Admin: no buttons the server refuses */
+    { l: 'Companies', h: r => coCell(r) },
+    { l: 'Status', h: r => admLock(r) ? `<span class="st ${r.active === false ? 'st-out' : 'st-ok'}">${r.active === false ? 'Paused' : 'Active'}</span>` : `<button data-tog="ops|${esc(r.id)}" class="st ${r.active === false ? 'st-out' : 'st-ok'}" style="border:0;min-height:30px" title="${r.active === false ? 'Press to turn this user back on' : 'Press to pause this user'}">${r.active === false ? 'Paused' : 'Active'}</button>` }, /* c1.5: an Admin cannot change another Admin / Super Admin: no buttons the server refuses */
     { l: 'Entries', n: 1, h: r => num((use[r.id] || {}).n || 0) },
     { l: 'Last sign-in', h: r => r.lastIn ? esc(fDT(r.lastIn)) : '<span class="note">Never</span>' },
     { l: '', h: r => admLock(r) ? '<span class="note">Only a Super Admin can change this user</span>' : `<div class="acts"><button class="xs" data-opin="${esc(r.id)}">Reset PIN</button>${opSelf(r) ? '<span class="note">(you)</span>' : `<button class="xs" data-sout="${esc(r.id)}" title="Ends this user's sign-in on every phone and PC">Sign out everywhere</button>`}${opSelf(r) || lastSuper(r) ? '' : `<button class="b-red xs" data-rmu="ops|${esc(r.id)}">Remove</button>`}</div>` } /* N54: no Remove on your own row or the only Super Admin */
-  ], ops.sort((a, b) => cmp(a.name, b.name)), { empty: 'No operators yet. Add one for each person who shares a counter or warehouse device.' });
+  ], shown.sort((a, b) => cmp(a.name, b.name)), { empty: ops.length ? 'No user matches the search or the filters.' : 'No operators yet. Add one for each person who shares a counter or warehouse device.' });
+  if (admSeg === 'co') drawCoM();
   if (admSeg === 'roles') drawRoles();
   if (admSeg === 'chk') drawCheck();
   if (admSeg === 'set') drawLogoSet();
@@ -135,7 +140,7 @@ VIEWS.admin = () => {
   }
   if (admSeg === 'data') { const n = COLS_ADMIN.reduce((a, c) => a + Object.keys(D[c] || {}).length, 0); $('dataUse').innerHTML = `<b>${num(n)}</b> records stored in the online database (bill photos not counted). There is no small record limit here; download a backup now and then.`; }
 };
-const ADM_SEGS = ['ops', 'roles', 'chk', 'set', 'act', 'data'];
+const ADM_SEGS = ['ops', 'co', 'roles', 'chk', 'set', 'act', 'data'];
 const admGo = s => { admSeg = s; history.replaceState(null, '', '#admin' + (s === 'ops' ? '' : '/' + s)); if (typeof setTitle === 'function') setTitle(); /* c3.5: replaceState fires no hashchange, the tab title stayed on the first sub-page */ };
 $('admSeg').onclick = e => { const b = e.target.closest('[data-seg]'); if (b) { admGo(b.dataset.seg); renderTab(); } };
 $('actUser').onchange = renderTab;
@@ -232,6 +237,7 @@ document.addEventListener('click', async e => {
   const fc = e.target.closest('[data-facu]'); if (fc) { facFor = fc.dataset.facu; const [c, id, t] = colOf(facFor); $('fWho').innerHTML = c === 'ops' ? esc(t.name) + ' (operator)' : `<span data-nm="${esc(id)}">…</span>`;
     $('fList').innerHTML = facChecks(t.facs || [], 'fFac'); $('fPerms').innerHTML = c === 'ops' ? `<p class="note">What they can do comes from their role: <b>${esc(roleName(t.role || 'staff'))}</b>. Change it in Admin Panel → Roles &amp; rights.</p>` : permChecks(t.perms, 'fPerm'); fillNames(); $('fDlg').showModal(); return; }
   const pin = e.target.closest('[data-opin]'); if (pin) openOp(pin.dataset.opin);
+  const cu = e.target.closest('[data-cou]'); if (cu && admin) openCo(cu.dataset.cou);
 });
 $('fCancel').onclick = () => $('fDlg').close();
 $('fForm').onsubmit = async e => { e.preventDefault(); const [c, , t] = colOf(facFor), facs = [...$('fList').querySelectorAll('input:checked')].map(i => i.value);
@@ -239,7 +245,7 @@ $('fForm').onsubmit = async e => { e.preventDefault(); const [c, , t] = colOf(fa
 
 /* operators */
 let opFor = null, opRole = null, opBusy = false; // opRole: the Admin / Super Admin role that is saved with the new PIN (b4.10)
-function openOp(id, toRole) { opFor = id || null; opRole = id && toRole || null; const o = id ? D.ops[id] : null; $('oTitle').textContent = o ? (opRole ? `New PIN for ${o.name} (${roleName(opRole)})` : 'Reset PIN for ' + o.name) : 'Add user'; $('oName').value = o ? o.name : ''; $('oName').disabled = !!o; $('oPhone').value = o ? o.phone || '' : ''; $('oRoleL').hidden = !!o; $('oRole').innerHTML = roleOpts('staff'); $('oRole').value = 'staff'; $('oPin').value = ''; $('oPin2').value = ''; $('oErr').textContent = ''; $('oDlg').showModal(); (o ? $('oPin') : $('oName')).focus(); }
+function openOp(id, toRole) { opFor = id || null; opRole = id && toRole || null; const o = id ? D.ops[id] : null; $('oTitle').textContent = o ? (opRole ? `New PIN for ${o.name} (${roleName(opRole)})` : 'Reset PIN for ' + o.name) : 'Add user'; $('oName').value = o ? o.name : ''; $('oName').disabled = !!o; $('oPhone').value = o ? o.phone || '' : ''; $('oRoleL').hidden = !!o; $('oRole').innerHTML = roleOpts('staff'); $('oRole').value = 'staff'; $('oPin').value = ''; $('oPin2').value = ''; $('oErr').textContent = ''; $('oCoW').hidden = !!o; $('oCoList').innerHTML = coChecks('oCo', [], false); oCoSync(); $('oDlg').showModal(); (o ? $('oPin') : $('oName')).focus(); }
 $('opNew').onclick = () => openOp(null); $('oCancel').onclick = () => $('oDlg').close();
 // T80: the PIN goes to its own route (admin only). The user's other fields go with it, as before.
 async function opsPinSave(id, data) {
@@ -252,16 +258,122 @@ $('oForm').onsubmit = async e => {
   e.preventDefault(); if (opBusy) return; /* b4.9: a double click made two users */ const name = $('oName').value.trim(), p = $('oPin').value.trim(), err = $('oErr');
   { const nb = nameBad(name); if (nb) return err.textContent = nb; if (name.length > 40) return err.textContent = 'Name is too long (max 40 characters).'; } if (!/^\d{4,8}$/.test(p)) return err.textContent = 'PIN must be 4 to 8 digits.'; { const lvl = opRole || (opFor && D.ops[opFor] && !D.ops[opFor].removed ? D.ops[opFor].role : $('oRole').value) || ''; if ((/^(admin|super)$/.test(lvl) || /^(admin|super)$/.test(((D.roles || {})[lvl] || {}).level || '')) && !/^\d{6,8}$/.test(p)) return err.textContent = 'Admin PIN must be 6 to 8 digits.'; } /* P8 */ if (p !== $('oPin2').value.trim()) return err.textContent = 'PINs do not match.';
   { const ph = $('oPhone').value.trim(); if (ph && !/^\+?[0-9][0-9 \-]{8,15}$/.test(ph)) return err.textContent = 'Enter a valid phone number (digits only, 10 digits for India).'; } /* B41 */
-  const twin = !opFor && Object.values(D.ops).find(o => o.name.toLowerCase() === name.toLowerCase());
+  const nmKey = x => String(x || '').trim().replace(/\s+/g, ' ').toLowerCase(); /* "Asha  Demo" and "asha demo" are one name (sign-in ignores case and outer spaces) */
+  const twin = !opFor && Object.values(D.ops).find(o => nmKey(o.name) === nmKey(name));
   if (twin && !twin.removed) return err.textContent = 'A user with this name already exists.';
   // T80: the target is a local value: opFor (the dialog's) is not changed here, so a failed save and a retry use the same user
   const tgt = twin ? twin.id : opFor; // a removed user added again: the same record, so the old entries keep the name
   const h = p /* P8: the server checks the digits and makes the hash */, old = tgt ? D.ops[tgt] : null, toRole = old && !old.removed ? opRole : null;
   const sb = $('oForm').querySelector('button:not([type=button])'); opBusy = true; if (sb) sb.disabled = true;
   /* b4.15: a removed user added again starts clean: no old facility limits or extra rights */
-  try { await opsPinSave(tgt || '', old ? { ...strip(old), pin: h, phone: $('oPhone').value.trim(), ...(toRole ? { role: toRole, facs: [] } : {}), ...(old.removed ? { active: true, removed: null, role: $('oRole').value || old.role, facs: [], perms: {}, cos: ['chat', 'tasks'] } : {}) } : { name, phone: $('oPhone').value.trim(), role: $('oRole').value, facs: [], perms: {}, active: true, pin: h, added: Date.now(), addedBy: me, cos: ['chat', 'tasks'] }); /* new users: Chat and Tasks only, by default */
-    logIt(toRole ? `Changed user ${old.name}'s role to ${roleName(toRole)} and set a new PIN` : old ? 'Reset PIN for operator ' + old.name : 'Added operator ' + name); $('oDlg').close(); toast(toRole ? 'Role updated. Tell them the new PIN.' : old ? 'PIN changed' : 'User added. They can now sign in with their name and PIN.'); } catch (x) { err.textContent = x && /Super Admin/.test(x.message || '') ? x.message : failMsg(x); } finally { opBusy = false; if (sb) sb.disabled = false; }
+  try { await opsPinSave(tgt || '', old ? { ...strip(old), pin: h, phone: $('oPhone').value.trim(), ...(toRole ? { role: toRole, facs: [] } : {}), ...(old.removed ? { active: true, removed: null, role: $('oRole').value || old.role, facs: [], perms: {}, cos: coPicked($('oDlg'), 'oCo') } : {}) } : { name, phone: $('oPhone').value.trim(), role: $('oRole').value, facs: [], perms: {}, active: true, pin: h, added: Date.now(), addedBy: me, cos: coPicked($('oDlg'), 'oCo') }); /* new users: Chat and Tasks, plus the companies ticked in the form */
+    const readd = !!(old && old.removed); /* R283: a removed user added again is a new user, not a PIN change */
+    logIt(toRole ? `Changed user ${old.name}'s role to ${roleName(toRole)} and set a new PIN` : old && !readd ? 'Reset PIN for operator ' + old.name : 'Added operator ' + name); $('oDlg').close(); toast(toRole ? 'Role updated. Tell them the new PIN.' : old && !readd ? 'PIN changed' : 'User added. They can now sign in with their name and PIN.'); if (window.cfNewLogs) window.cfNewLogs(); } catch (x) { err.textContent = x && /Super Admin/.test(x.message || '') ? x.message : failMsg(x); } finally { opBusy = false; if (sb) sb.disabled = false; }
 };
+
+/* ---------- company access: which companies each user may open (Users & PIN → Companies, and the Company access table) ----------
+   Owner rules: one tick per company (EON, EDP, Yamuna Ji, Fabtex, Teaching, Elite Edition, Etnowear); Chat and Tasks are always on
+   for everyone; Admin is its own switch (an Admin opens every company). The server checks the same list on every request. */
+const isAdmRole = r => ['admin', 'super'].includes(r);
+const coList = o => { if (!o) return []; const st = isAdmRole(o.role) ? new Set(CO_PICK) : coSet(o, (rightsFor(o) || { R: {} }).R); return CO_PICK.filter(c => st.has(c)); }; // the companies the user has now (the saved list, or what the role gave before lists came)
+const coChip = c => `<span class="chip coc coc-${c}">${esc(CO_NAME[c])}</span>`;
+function coCell(r) {
+  const btn = admLock(r) ? '' : ` <button class="xs" data-cou="${esc(r.id)}" aria-label="Change company access of ${esc(r.name)}">Change</button>`;
+  if (isAdmRole(r.role)) return `<div class="cocell"><span class="chip ch-in">★ All companies</span>${btn}</div>`;
+  const l = coList(r);
+  return `<div class="cocell">${l.length ? l.map(coChip).join('') : '<span class="chip st-low">No company</span>'}${btn}</div>`;
+}
+// tick boxes: one per company; Chat and Tasks are shown ticked and locked
+const coChecks = (name, sel, dis) => `<div class="flist cogrid">${CO_PICK.map(c => `<label><input type="checkbox" name="${name}" value="${c}"${sel.includes(c) ? ' checked' : ''}${dis ? ' disabled' : ''}> ${esc(CO_NAME[c])}</label>`).join('')}${CO_ALWAYS.map(c => `<label class="colock" title="Always on for every user"><input type="checkbox" checked disabled aria-label="${esc(CO_NAME[c])}: always on for every user"> ${esc(CO_NAME[c])} <small>always on</small></label>`).join('')}</div>`;
+const coPicked = (root, name) => [...CO_PICK.filter(c => { const i = root.querySelector(`input[name=${name}][value=${c}]`); return i && i.checked; }), ...CO_ALWAYS];
+/* the list's search and filters */
+const uCoOpts = cur => [['', 'All companies'], ...CO_PICK.map(c => [c, CO_NAME[c]]), ['_none', 'No company'], ['_adm', 'Admins']].map(([k, l]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${esc(l)}</option>`).join('');
+function uMatch(o) {
+  const q = $('uQ').value.trim().toLowerCase(), c = $('uCoF').value, st = $('uStF').value;
+  if (q && !(String(o.name || '').toLowerCase().includes(q) || String(o.phone || '').replace(/\D/g, '').includes(q.replace(/\D/g, '') || '\u0000') || roleName(o.role || 'staff').toLowerCase().includes(q))) return false;
+  if (st && (st === 'on') !== (o.active !== false)) return false;
+  if (c === '_adm') return isAdmRole(o.role);
+  if (c === '_none') return !isAdmRole(o.role) && !coList(o).length;
+  if (c) return coList(o).includes(c);
+  return true;
+}
+['uQ', 'uCoF', 'uStF'].forEach(i => $(i).addEventListener(i === 'uQ' ? 'input' : 'change', () => { if (tab === 'admin') renderTab(); }));
+function oCoSync() { const adm = isAdmRole($('oRole').value); $('oCoList').querySelectorAll('input[name=oCo]').forEach(i => { i.disabled = adm; }); $('oCoNote').textContent = adm ? 'An Admin can open every company.' : 'Tick the companies this user may open. Leave all empty for Chat and Tasks only.'; }
+$('oRole').addEventListener('change', oCoSync);
+
+/* one user's company access */
+let coFor = null, coBusy = false, coKeep = [];
+function openCo(id) {
+  const o = D.ops[id]; if (!o || o.removed) return; if (admLock(o)) return toast('Only a Super Admin can change this user.');
+  coFor = id; const adm = isAdmRole(o.role); coKeep = adm ? [] : coList(o); // Admin switched off: start from no company, the admin ticks what is wanted
+  $('coTitle').textContent = 'Company access: ' + o.name;
+  $('coWho').textContent = `${roleName(o.role || 'staff')} · ${o.active === false ? 'Paused' : 'Active'}`;
+  $('coList').innerHTML = coChecks('coC', adm ? CO_PICK : coKeep, adm);
+  $('coAll').disabled = $('coNone').disabled = adm;
+  $('coAdm').checked = adm; $('coAdm').disabled = !isSuper;
+  $('coAdmNote').textContent = !isSuper ? 'Only a Super Admin can switch Admin on or off.' : adm ? 'Switch off to choose single companies for this user. They lose the Admin Panel and become Staff.' : 'Warning: an Admin opens every company and the Admin Panel, sees buy prices and can change users. Give it only to people you fully trust.';
+  { const rf = rightsFor(o); $('coChatNote').hidden = !(rf && !(rf.R.chat || '').includes('v')); }
+  $('coErr').textContent = ''; $('coDlg').showModal();
+}
+$('coCancel').onclick = () => $('coDlg').close();
+$('coAll').onclick = () => $('coList').querySelectorAll('input[name=coC]').forEach(i => { i.checked = true; });
+$('coNone').onclick = () => $('coList').querySelectorAll('input[name=coC]').forEach(i => { i.checked = false; });
+$('coAdm').onchange = () => { const on = $('coAdm').checked; if (on) coKeep = coPicked($('coDlg'), 'coC').filter(c => CO_PICK.includes(c));
+  $('coList').innerHTML = coChecks('coC', on ? CO_PICK : coKeep, on); $('coAll').disabled = $('coNone').disabled = on; };
+$('coForm').onsubmit = async e => {
+  e.preventDefault(); if (coBusy) return; const o = D.ops[coFor], err = $('coErr'); err.textContent = ''; if (!o) return $('coDlg').close();
+  const wasAdm = isAdmRole(o.role), wantAdm = $('coAdm').checked, cos = coPicked($('coDlg'), 'coC'), picks = cos.filter(c => CO_PICK.includes(c));
+  if (wantAdm && wasAdm) return $('coDlg').close(); // nothing to save: an Admin has every company
+  if (wantAdm) { // Admin on: asked first, then the new 6 to 8 digit PIN (the role is saved with the PIN)
+    if (!isSuper) return err.textContent = 'Only a Super Admin can make someone Admin.';
+    if (!(await confirm2(`Make ${o.name} Admin?`, 'An Admin opens every company and the Admin Panel, sees buy prices and can change users. Next you set a new PIN of 6 to 8 digits for them.', 'Yes, make Admin'))) return;
+    $('coDlg').close(); return openOp(o.id, 'admin');
+  }
+  if (wasAdm) { // Admin off: never the last Admin, and your own only after a clear question
+    const others = Object.values(D.ops).filter(x => x.id !== o.id && isAdmRole(x.role) && x.active !== false && !x.removed);
+    if (o.role === 'super' && !others.some(x => x.role === 'super')) return err.textContent = 'Keep at least one Super Admin. Make someone else Super Admin first.';
+    if (!others.length) return err.textContent = (opSelf(o) ? 'You are the only Admin.' : 'This is the only Admin.') + ' Make someone else Admin first.';
+    if (!(await confirm2(opSelf(o) ? 'Switch off your own Admin access?' : `Switch off Admin for ${o.name}?`, opSelf(o) ? 'You will lose the Admin Panel and cannot change this back yourself.' : `${o.name} becomes Staff and opens only the companies you ticked.`, 'Yes, switch off'))) return;
+  }
+  if (!picks.length && !(await confirm2(`Leave ${o.name} without a company?`, 'They will see only Chat and Tasks until you tick a company.', 'Yes, save'))) return;
+  const sb = $('coForm').querySelector('button:not([type=button])'); coBusy = true; sb.disabled = true;
+  try { await put('ops', o.id, { ...strip(o), cos, ...(wasAdm ? { role: 'staff' } : {}) }); delete coDraft[o.id]; $('coDlg').close(); toast(`Company access saved for ${o.name}`); if (window.cfNewLogs) window.cfNewLogs(); }
+  catch (x) { err.textContent = failMsg(x); } finally { coBusy = false; sb.disabled = false; }
+};
+
+/* the Company access table: users down, companies across. Ticks are kept as a draft until "Save changes". */
+const coDraft = {}; // user id → the ticked companies (only users whose ticks differ from what is saved)
+const coNow = o => coDraft[o.id] || coList(o);
+function coSetDraft(o, list) { const l = CO_PICK.filter(c => list.includes(c)); if (l.join('|') === coList(o).join('|')) delete coDraft[o.id]; else coDraft[o.id] = l; }
+const coCan = o => !isAdmRole(o.role) && !admLock(o);
+function coRows() { const q = $('coQ').value.trim().toLowerCase(), sh = $('coShow').value;
+  return Object.values(D.ops).filter(o => !o.removed && (!q || String(o.name || '').toLowerCase().includes(q) || roleName(o.role || 'staff').toLowerCase().includes(q)) && (!sh || (sh === 'none' ? !isAdmRole(o.role) && !coNow(o).length : sh === 'chg' ? !!coDraft[o.id] : sh === 'off' ? o.active === false : o.active !== false))).sort((a, b) => cmp(a.name, b.name)); }
+function drawCoM() {
+  Object.keys(coDraft).forEach(id => { const o = D.ops[id]; if (!o || o.removed || !coCan(o)) delete coDraft[id]; else coSetDraft(o, coDraft[id]); }); // a draft that is now the saved state (or a user who is gone) is dropped
+  const rows = coRows(), n = Object.keys(coDraft).length;
+  $('tCoM').innerHTML = `<thead><tr><th>User</th>${CO_PICK.map(c => `<th class="c">${esc(CO_NAME[c])}<br><button class="xs" data-cocol="${c}" title="Tick or untick ${esc(CO_NAME[c])} for every user shown" aria-label="Tick or untick ${esc(CO_NAME[c])} for every user shown">all</button></th>`).join('')}${CO_ALWAYS.map(c => `<th class="c">${esc(CO_NAME[c])}</th>`).join('')}<th class="c">Admin</th><th class="c">Row</th></tr></thead><tbody>${rows.map(o => { const adm = isAdmRole(o.role), can = coCan(o), l = adm ? CO_PICK : coNow(o);
+    return `<tr class="${coDraft[o.id] ? 'chg' : ''}${o.active === false ? ' off' : ''}" data-cor="${esc(o.id)}"><th scope="row"><button class="lnk" data-cou="${esc(o.id)}" title="Open company access of ${esc(o.name)}">${esc(o.name)}</button><small>${esc(roleName(o.role || 'staff'))}${o.active === false ? ' · paused' : ''}${coDraft[o.id] ? ' · <b class="conew">not saved</b>' : ''}</small></th>${CO_PICK.map(c => `<td class="c" data-l="${esc(CO_NAME[c])}"><input type="checkbox" data-com="${esc(o.id)}|${c}"${l.includes(c) ? ' checked' : ''}${can ? '' : ' disabled'} aria-label="${esc(CO_NAME[c])} for ${esc(o.name)}"></td>`).join('')}${CO_ALWAYS.map(c => `<td class="c lk" data-l="${esc(CO_NAME[c])}"><input type="checkbox" checked disabled aria-label="${esc(CO_NAME[c])} for ${esc(o.name)}: always on"></td>`).join('')}<td class="c" data-l="Admin">${adm ? '<span class="chip ch-in">★ Admin</span>' : '<span class="na">—</span>'}</td><td class="c" data-l="Row">${can ? `<button class="xs" data-corow="${esc(o.id)}" aria-label="Tick all or none for ${esc(o.name)}">all / none</button>` : '<span class="na">—</span>'}</td></tr>`; }).join('') || `<tr><td colspan="${CO_PICK.length + CO_ALWAYS.length + 3}" class="empty">No user matches.</td></tr>`}</tbody>`;
+  $('coBar').hidden = !n; $('coBarN').textContent = n === 1 ? '1 user changed, not saved yet' : `${num(n)} users changed, not saved yet`;
+}
+['coQ', 'coShow'].forEach(i => $(i).addEventListener(i === 'coQ' ? 'input' : 'change', () => { if (tab === 'admin' && admSeg === 'co') drawCoM(); }));
+$('tCoM').addEventListener('change', e => { const i = e.target.closest('[data-com]'); if (!i) return; const [id, c] = i.dataset.com.split('|'), o = D.ops[id]; if (!o || !coCan(o)) return;
+  coSetDraft(o, i.checked ? [...coNow(o), c] : coNow(o).filter(x => x !== c)); const f = i.dataset.com; drawCoM(); const again = $('tCoM').querySelector(`[data-com="${CSS.escape(f)}"]`); if (again) again.focus(); });
+$('tCoM').addEventListener('click', e => {
+  const col = e.target.closest('[data-cocol]'), row = e.target.closest('[data-corow]'); if (!col && !row) return;
+  if (col) { const c = col.dataset.cocol, us = coRows().filter(coCan); if (!us.length) return; const all = us.every(o => coNow(o).includes(c)); us.forEach(o => coSetDraft(o, all ? coNow(o).filter(x => x !== c) : [...coNow(o), c])); }
+  if (row) { const o = D.ops[row.dataset.corow]; if (!o || !coCan(o)) return; coSetDraft(o, coNow(o).length === CO_PICK.length ? [] : CO_PICK); }
+  drawCoM();
+});
+$('coDiscard').onclick = () => { Object.keys(coDraft).forEach(k => delete coDraft[k]); drawCoM(); toast('Changes discarded'); };
+$('coSaveAll').onclick = async () => {
+  if (coBusy) return; const ids = Object.keys(coDraft); if (!ids.length) return;
+  if (!(await confirm2(ids.length === 1 ? `Save company access for ${D.ops[ids[0]].name}?` : `Save company access for ${ids.length} users?`, ids.map(id => `${D.ops[id].name}: ${coDraft[id].map(c => CO_NAME[c]).join(', ') || 'no company (Chat and Tasks only)'}`).join(' · ').slice(0, 600), 'Save'))) return;
+  coBusy = true; $('coSaveAll').disabled = true; let ok = 0, bad = '';
+  for (const id of ids) { const o = D.ops[id]; if (!o) continue; try { await put('ops', id, { ...strip(o), cos: [...coDraft[id], ...CO_ALWAYS] }); delete coDraft[id]; ok++; } catch (x) { bad = `${o.name}: ${failMsg(x)}`; break; } }
+  coBusy = false; $('coSaveAll').disabled = false; if (window.cfNewLogs) window.cfNewLogs();
+  toast(bad ? `Saved ${ok}. Stopped at ${bad}` : ok === 1 ? 'Company access saved for 1 user' : `Company access saved for ${ok} users`); if (tab === 'admin') renderTab();
+};
+addEventListener('beforeunload', e => { if (Object.keys(coDraft).length) { e.preventDefault(); e.returnValue = ''; } }); // unsaved ticks: the browser asks before the page is left
 
 /* ---------- roles and rights ---------- */
 const ROLE_ICON = { super: '👑', admin: '★', staff: '👤', viewer: '👁' };
@@ -359,7 +471,7 @@ function drawCheck() {
     const mark = (k, a, ok) => !ok ? '<td class="c na">—</td>' : yes(k, a) ? '<td class="c"><span class="ckok">✓</span></td>' : '<td class="c"><span class="ckno">✕</span></td>';
     const nOpen = SCR.filter(([k]) => yes(k, 'v')).length;
     $('ckOne').innerHTML = `<div class="ckcard"><div class="it"><span class="av op">${esc(String(o.name).slice(0, 1).toUpperCase())}</span><div><b>${esc(o.name)}</b><small>${esc(ROLE_ICON[o.role] || '◆')} ${esc(roleName(o.role || 'staff'))} · ${o.active === false ? '<span class="neg">Paused: cannot sign in</span>' : 'Active'} · Facilities: ${esc(o.facs && o.facs.length && R ? o.facs.join(', ') : 'all')}</small></div></div>
-      <div class="ckk"><span><b>${num(nOpen)}</b> of ${SCR.length} screens (plus Store, which every user can open)</span><span>${!R || rf.X.money ? '<b class="pos">Sees</b>' : '<b class="neg">Does not see</b>'} buy price &amp; profit</span><span>${!R || rf.X.export ? '<b class="pos">Can</b>' : '<b class="neg">Cannot</b>'} download Excel / PDF</span><span>${!R ? '<b class="pos">Admin Panel</b>' : '<b class="neg">No Admin Panel</b>'}</span></div>${opExtra(o) ? `<p class="note">⚠ Besides the ${esc(roleName(o.role || 'staff'))} role, this user was given extra rights of their own: <b>${esc(opExtra(o))}</b> on Inward, Outward, returns, Transfer, Damage and Adjustment. That is why this list shows more than Roles &amp; rights. <button class="xs" data-rmextra="${esc(o.id)}">Remove the extra rights</button></p>` : ''}</div> <!-- N47 -->
+      <div class="ckk"><span><b>${num(nOpen)}</b> of ${SCR.length} screens (plus Store, which every user can open)</span><span>${!R || rf.X.money ? '<b class="pos">Sees</b>' : '<b class="neg">Does not see</b>'} buy price &amp; profit</span><span>${!R || rf.X.export ? '<b class="pos">Can</b>' : '<b class="neg">Cannot</b>'} download Excel / PDF</span><span>${!R ? '<b class="pos">Admin Panel</b>' : '<b class="neg">No Admin Panel</b>'}</span><span>Companies: <b>${esc(!R ? 'all' : coList(o).map(c => CO_NAME[c]).join(', ') || 'none')}</b> · Chat and Tasks always</span></div>${opExtra(o) ? `<p class="note">⚠ Besides the ${esc(roleName(o.role || 'staff'))} role, this user was given extra rights of their own: <b>${esc(opExtra(o))}</b> on Inward, Outward, returns, Transfer, Damage and Adjustment. That is why this list shows more than Roles &amp; rights. <button class="xs" data-rmextra="${esc(o.id)}">Remove the extra rights</button></p>` : ''}</div> <!-- N47 -->
       <div class="scroll" tabindex="0"><table class="rlm"><thead><tr><th>Screen</th>${ACTS.map(([, l]) => `<th class="c">${l}</th>`).join('')}</tr></thead><tbody>${SCR.map(([k, l, , acts]) => `<tr class="${yes(k, 'v') ? '' : 'off'}"><td>${esc(l)}</td>${ACTS.map(([a]) => mark(k, a, acts.includes(a))).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   const ids = allRoleIds();

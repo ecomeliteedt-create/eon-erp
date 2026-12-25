@@ -456,7 +456,13 @@ const tabOK = t => admin || (coOK(COMPANY_OF[t] || 'eon') && ({ dashboard: canS(
    else derived from the role's rights, so today's users keep today's access. A company is a gate on top of the role's rights. Admin = the admin role. */
 const COS = ['eon', 'edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'chat', 'tasks']; // the 5 new companies: placeholder screens only, membership gate only
 let myCo = null;
-function coSet(o, R) { if (o && Array.isArray(o.cos)) return new Set(o.cos.filter(c => COS.includes(c))); const edp = !!(R && R.edp), eon = !(edp && Object.keys(R).every(k => k === 'edp' || k === 'chat' || !R[k])); return new Set([...(eon ? ['eon', 'tasks'] : []), ...(edp ? ['edp'] : []), ...((R && R.chat || '').includes('v') ? ['chat'] : [])]); }
+/* Admin company access (owner rule): Chat and Tasks are for every user of every company: always in the list, no user list switches them off.
+   CO_PICK: the companies an admin ticks per user. CO_NAME: the names shown. Same lists on the server: keep both in step. */
+const CO_ALWAYS = ['chat', 'tasks'], CO_PICK = COS.filter(c => !CO_ALWAYS.includes(c));
+const CO_NAME = { eon: 'EON', edp: 'EDP', yamuna: 'Yamuna Ji', fabtex: 'Fabtex', teaching: 'Teaching', elite: 'Elite Edition', etnowear: 'Etnowear', chat: 'Chat', tasks: 'Tasks', admin: 'Admin' };
+function coSet(o, R) { if (o && Array.isArray(o.cos)) return new Set([...o.cos.filter(c => COS.includes(c)), ...CO_ALWAYS]); const edp = !!(R && R.edp), eon = !(edp && Object.keys(R).every(k => k === 'edp' || k === 'chat' || !R[k])); return new Set([...(eon ? ['eon'] : []), ...(edp ? ['edp'] : []), ...CO_ALWAYS]); }
+/* The screen a user lands on: the first screen of a company of their own (a user with one company opens straight in it); Chat or Tasks only when there is no company. */
+const firstTab = () => TABS.filter(t => !CO_ALWAYS.includes(t)).find(tabOK) || TABS.find(tabOK);
 const coOK = c => admin || !!(myCo && myCo.has(c));
 // The EDP company without EON: sees only the EDP screen (the server sends that user no stock data)
 const edpOnly = () => !admin && !!myCo && myCo.has('edp') && !myCo.has('eon');
@@ -601,7 +607,7 @@ function route() {
   { const AL = { transfer: 'ops/tr', damage: 'ops/dmg', adjust: 'ops/adj', count: 'ops/count', products: 'catalog', dispatch: 'outward', stock: 'overview' }, h0 = location.hash.slice(1).toLowerCase(); if (AL[h0]) { location.replace('#' + AL[h0]); return; } } /* N77 */
   if (/^#(settings|setting)$/i.test(location.hash)) { location.replace('#admin/set'); return; } /* B36 */
   const h = location.hash.slice(1).split('/')[0]; tab = TABS.includes(h) && (!ADMIN_TABS.includes(h) || admin || (h === 'finance' && canS('finance'))) ? h : 'dashboard';
-  if (!tabOK(tab)) { const first = TABS.find(tabOK); if (first && first !== tab) { location.hash = first; return; } }
+  if (!tabOK(tab)) { const first = firstTab(); if (first && first !== tab) { location.hash = first; return; } }
   const sub = location.hash.slice(1).split('/')[1]; if (tab === 'ops' && sub && typeof setOpsSeg === 'function') setOpsSeg(sub);
   const stk = STOCK_TABS.includes(tab); if ($('stkNav').hidden !== !stk) $('stkNav').hidden = !stk;
   /* UI 1: the top row (EON, EDP, Chat, Tasks) and the EON sub-bar (#tabs) each mark their own current item */
@@ -631,7 +637,7 @@ function setTitle() {
   else if (tab === 'ops') t = (typeof OPS_SEGS === 'object' && OPS_SEGS[opsSeg]) || 'Stock operations';
   else if (tab === 'ledger') t = 'Stock ledger';
   else if (tab === 'reports' && sub && typeof REPORTS === 'object') { const r = REPORTS.find(x => x.id === sub); t = r ? r.n + ' · Reports' : 'Reports'; }
-  else if (tab === 'admin' && sub) t = ({ ops: 'Users & PIN', roles: 'Roles & rights', chk: 'Check access', set: 'Settings', act: 'Activity log', data: 'Backup & data' }[sub] || 'Admin') + ' · Admin';
+  else if (tab === 'admin' && sub) t = ({ ops: 'Users & PIN', co: 'Company access', roles: 'Roles & rights', chk: 'Check access', set: 'Settings', act: 'Activity log', data: 'Backup & data' }[sub] || 'Admin') + ' · Admin';
   else { const dk = STOCK_TABS.includes(tab) ? 'overview' : tab, a = document.querySelector(`#tabs a[data-t="${dk}"],#topRow a[data-t="${dk}"]`),sa = document.querySelector('#stkNav a.on'), el = sa && STOCK_TABS.includes(tab) ? sa : a; t = el ? clean((el.querySelector('[data-i18n]') || el).textContent) : tab; }
   document.title = t + ' · Elite Edition ERP';
 }
@@ -681,7 +687,9 @@ function refresh() {
   document.querySelectorAll('[data-r]').forEach(e => { const [k, a = 'v'] = e.dataset.r.split(':'); e.classList.toggle('hide', ![...a].some(x => canS(k, x))); });
   document.body.classList.toggle('edponly', edpOnly());
   /* a user in no company (not even Chat or Tasks): no screen, the notice says so (here, not in route(): the company is known only after the role is) */
-  { const noCo = !TABS.some(tabOK); if ($('noCo')) $('noCo').hidden = !noCo; if (noCo) document.querySelectorAll('section[id^=v-]').forEach(x => { x.hidden = true; }); }
+  { const noTab = !TABS.some(tabOK), noCo = !admin && ready && !!sess && !document.body.classList.contains('gated') && !CO_PICK.some(c => myCo && myCo.has(c)); /* no company of their own: the notice says so; Chat and Tasks stay open */
+    if ($('noCo')) $('noCo').hidden = !(noCo || noTab); if (noTab) document.querySelectorAll('section[id^=v-]').forEach(x => { x.hidden = true; });
+    document.querySelectorAll('.sjitlink').forEach(a => a.classList.toggle('hide', !coOK('eon'))); /* the SJIT link is for people of the EON company */ }
   /* UI 1: rights for the sub-bar items that are not in tabOK (inward, outward); EON shows when any of its screens is allowed */
   const subOK = t => t === 'overview' ? STOCK_TABS.some(tabOK) : t === 'inward' ? coOK('eon') && canS('in') : t === 'outward' ? coOK('eon') && canS('out') : tabOK(t);
   eonSubOK = EON_SCREENS.some(subOK);
@@ -691,7 +699,7 @@ function refresh() {
   document.querySelectorAll('#stkNav a[data-s]').forEach(a => { const s = a.dataset.s; a.classList.toggle('hide', !canS({ inward: 'in', outward: 'out', tr: 'tr' }[s] || s)); });
   document.querySelectorAll('.wr').forEach(e => e.disabled = !canWrite);
   document.querySelectorAll('[data-x],.dlw').forEach(e => e.classList.toggle('hide', !can('export')));
-  if (!tabOK(tab)) { const first = TABS.find(tabOK); if (first && first !== tab) { location.hash = first; return; } }
+  if (!tabOK(tab)) { const first = firstTab(); if (first && first !== tab) { location.hash = first; return; } }
   const act = V.skus.filter(o => V.active.has(o.k) && o.on);
   drawKpis();
   const cnt = (f) => num(V.txns.filter(t => live(t) && f(t)).reduce((a, t) => a + (t.lines || []).length, 0)); // cancelled / pending challans are not counted
