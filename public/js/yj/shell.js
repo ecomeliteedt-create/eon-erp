@@ -1,0 +1,162 @@
+/* YJ shell: the Yamuna Ji company page inside EON. Draws the approved menu (8 groups, second row per group, third row for
+   Inventory > Finish Goods, period dropdown, one Settings button), routes #yamuna/<route>?query to the screen an area registered,
+   and gives every screen its ctx. Ported from the approved mockup (yj-ui/js/app.js). Feature files never edit this file. */
+(function () {
+  'use strict';
+  const YJ = window.YJ, C = YJ.calc, { $, $$, esc } = YJ;
+  const ROOT = () => document.getElementById('v-yamuna');
+
+  /* ---------- the menu (owner's final order). [label, route, routes that keep it selected] ---------- */
+  const SUB = {
+    Sales: [['Sales Orders', 'sales/orders'], ['Sale Challans', 'sales/challans'], ['Sales Invoices (Tax Invoice)', 'sales/invoices'], ['Sale Returns / Credit Note', 'sales/returns']],
+    Purchase: [['Pending Weaver Bills', 'purchase/bills'], ['Grey Return / Debit Note', 'purchase/returns']],
+    'Fabric Process': [['Weaver Inward & Gray Stock', 'fabric/grey'], ['Mill Outward Challans', 'fabric/mill'], ['RFD Fabric & Processing', 'fabric/rfd'], ['Mill Bills', 'fabric/mill-bills'], ['Checking / Grading', 'fabric/checking']],
+    'Job Work': [['Job Out', 'job/out'], ['Job Receive', 'job/receive'], ['Jobber Bills', 'job/bills']],
+    Inventory: [['Raw Material', 'inventory/raw'], ['Finish Goods', 'inventory/finish', ['inventory/finish', 'inventory/samples', 'inventory/stock-check']]],
+    Finance: [['Receipts', 'finance/receipts'], ['Payments', 'finance/payments'], ['Journal / Contra / Expense', 'finance/vouchers'], ['Bank Import', 'finance/bank'], ['Outstanding (उघराणी)', 'finance/outstanding'], ['Interest', 'finance/interest'], ['Ledger', 'finance/ledger'],
+      ['PDC / Cheque Register', 'finance/cheques'], ['Fixed Assets', 'finance/assets'], ['GST', 'finance/gst'], ['TDS', 'finance/tds'], ['MSME', 'finance/msme']],
+    Settings: [['Company Profile', 'settings/company'], ['Party Master', 'settings/parties'], ['Item Masters', 'settings/items'], ['Ledger & Groups', 'settings/ledgers'], ['Other Masters', 'settings/masters'], ['Tax & Rules', 'settings/tax-rules'], ['Admin Panel', 'settings/admin']]
+  };
+  const SUB3 = { 'Finish Goods': [['Stock', 'inventory/finish'], ['Sample / Approval', 'inventory/samples'], ['Physical Stock Check', 'inventory/stock-check']] };
+  // the sub-menu row: exactly these eight. Settings is the one button at the right-hand end.
+  const GROUPS = [['Dashboard', 'dashboard'], ['Sales', 'sales/orders'], ['Purchase', 'purchase/bills'], ['Fabric Process', 'fabric/grey'], ['Job Work', 'job/out'], ['Inventory', 'inventory/finish'], ['Finance', 'finance/receipts'], ['Reports', 'reports']];
+  const PREFIX = { dashboard: 'Dashboard', sales: 'Sales', purchase: 'Purchase', fabric: 'Fabric Process', job: 'Job Work', inventory: 'Inventory', finance: 'Finance', reports: 'Reports', settings: 'Settings' };
+  // groups a role cannot open (an area can narrow one screen more with roles: [...] in YJ.screen)
+  const GROUP_OFF = { godown: ['Finance', 'Reports', 'Settings'], sales: ['Settings'], viewer: ['Settings'] };
+  YJ.MENU = { GROUPS, SUB, SUB3 };
+
+  /* ---------- screens ---------- */
+  const SCREENS = {}, STATE = {};
+  /* YJ.screen('sales/invoices', { title: 'Sales Invoices (Tax Invoice)', roles: ['owner','accountant'] (optional), render(el, ctx) })
+     render may be async. ctx: { route, rest, query, period: { name, from, to }, state, title, el, draw(fn), actions(map), reload() }
+     A longer address opens the same screen with ctx.rest: '#yamuna/reports/sales-register' -> screen 'reports', ctx.rest = 'sales-register'. */
+  YJ.screen = function (route, def) { SCREENS[route] = Object.assign({ route }, def); };
+  YJ.screens = SCREENS;
+  const hrefOf = (route, query) => { const p = new URLSearchParams(); Object.entries(query || {}).forEach(([k, v]) => { if (v != null && v !== '') p.set(k, v); }); const s = p.toString(); return '#yamuna/' + route + (s ? '?' + s : ''); };
+  YJ.href = hrefOf;
+  // YJ.go('fabric/grey', { f: 'pending' })  or  YJ.go('fabric/grey?f=pending')
+  YJ.go = function (route, query) { const h = route.includes('?') && !query ? '#yamuna/' + route : hrefOf(route, query); if (location.hash === h) route_(); else location.hash = h; };
+
+  /* ---------- period (one dropdown for the whole company) ---------- */
+  const PERIODS = ['Day', 'Week', 'Month', 'This Year', 'Last Year', 'Custom'];
+  const P = { name: 'Month', from: '', to: '', open: false, cust: false };
+  try { const s = JSON.parse(sessionStorage.getItem('yjPeriod') || 'null'); if (s && PERIODS.includes(s.name)) Object.assign(P, { name: s.name, from: s.from || '', to: s.to || '' }); } catch (e) {}
+  function perRange() { return C.periodRange(P.name, YJ.today(), P.from, P.to); }
+  // YJ.period() -> { name: 'Month', from: '2026-12-01', to: '2026-12-25', label: '01-12-2026 to 25-12-2026' }
+  YJ.period = function () { const [a, b] = perRange(); return { name: P.name, from: a, to: b, label: a === b ? YJ.dmy(a) : YJ.dmy(a) + ' to ' + YJ.dmy(b) }; };
+  function setPeriod(name, from, to) { P.name = name; if (name === 'Custom') { P.from = from; P.to = to; } P.open = false; P.cust = false; try { sessionStorage.setItem('yjPeriod', JSON.stringify({ name: P.name, from: P.from, to: P.to })); } catch (e) {} route_(); }
+  YJ.setPeriod = setPeriod;
+
+  let curGroup = 'Dashboard', cur = null, token = 0, built = false;
+  function renderTools() {
+    const t = $('#yjtools'); if (!t) return;
+    const cust = P.cust || P.name === 'Custom', pr = YJ.period(), off = (GROUP_OFF[YJ.role()] || []).includes('Settings');
+    t.innerHTML = `
+      <div class="popw">
+        <button class="setbtn yjper" id="yjPerBtn" aria-haspopup="true" aria-expanded="${P.open}" title="Period: ${esc(pr.label)}">${esc(P.name)} <i>▾</i></button>
+        <div class="pop yjpop" id="yjPerPop"${P.open ? '' : ' hidden'}>
+          ${PERIODS.map(p => `<button class="${(P.cust ? p === 'Custom' : P.name === p) ? 'on' : ''}" data-per="${p}">${p}</button>`).join('')}
+          ${cust ? `<div class="yjcust"><label>From <input type="date" id="yjPerFrom" value="${esc(P.from || pr.from)}"></label><label>To <input type="date" id="yjPerTo" value="${esc(P.to || pr.to)}"></label><button class="b-ind" data-perapply>Apply</button></div>` : ''}
+        </div>
+      </div>
+      ${off ? '' : `<button class="setbtn${curGroup === 'Settings' ? ' on' : ''}" data-go="settings/company" title="Settings">⚙ <span>Settings</span></button>`}`;
+    const lb = $('#yjPerLbl'); if (lb) lb.textContent = 'Period: ' + P.name + ' · ' + pr.label;
+  }
+  function build() {
+    const co = YJ.boot.company || {};
+    ROOT().innerHTML = `
+      <div class="who yjwho"><span class="pill" id="yjCoPill">${esc((co.name || 'YAMUNAJI CREATION') + ' · ' + (co.code || 'YJ') + (co.city ? ' · ' + co.city : ''))}</span><span class="pill" id="yjPerLbl"></span></div>
+      <div class="tabs card" id="yjbar"><nav id="yjtabs" aria-label="Yamuna Ji menu"></nav><div id="yjtools"></div></div>
+      <nav class="stknav card" id="yjSub" aria-label="Screens in this group" hidden></nav>
+      <nav class="stknav card" id="yjSub2" aria-label="Screens in this part" hidden></nav>
+      <main id="yjview"></main>`;
+    built = true;
+  }
+  const allowed = (grp, scr) => !(GROUP_OFF[YJ.role()] || []).includes(grp) && !(scr && scr.roles && !scr.roles.includes(YJ.role()));
+  function findScreen(path) { const parts = path.split('/'); for (let n = parts.length; n > 0; n--) { const k = parts.slice(0, n).join('/'); if (SCREENS[k]) return { scr: SCREENS[k], rest: parts.slice(n).join('/') }; } return null; }
+
+  /* ---------- route: called by EON's VIEWS.yamuna on every hash change while the company is open ---------- */
+  function route_() {
+    if (!YJ.boot) return;
+    if (!built) build();
+    P.open = false; P.cust = false;
+    const raw = location.hash.replace(/^#yamuna\/?/, ''), cut = raw.indexOf('?'), path = (cut < 0 ? raw : raw.slice(0, cut)).replace(/\/+$/, '') || 'dashboard';
+    const query = Object.fromEntries(new URLSearchParams(cut < 0 ? '' : raw.slice(cut + 1)));
+    const hit = findScreen(path), group = PREFIX[path.split('/')[0]] || 'Dashboard', key = hit ? hit.scr.route : path;
+    curGroup = group;
+    $('#yjtabs').innerHTML = GROUPS.map(([n, r]) => `<a href="${hrefOf(r)}" data-grp="${esc(n)}" class="${group === n ? 'on' : ''}${allowed(n) ? '' : ' hide'}"><span>${esc(n)}</span></a>`).join('');
+    renderTools();
+    const onTab = $('#yjtabs a.on'); if (onTab && onTab.scrollIntoView) onTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const row = (el, items) => { if (items) { el.hidden = false; el.innerHTML = items.map(([l, r, ks]) => `<a href="${hrefOf(r)}" class="${(ks || [r]).includes(key) ? 'on' : ''}${allowed(group, SCREENS[r]) ? '' : ' hide'}">${esc(l)}</a>`).join(''); } else { el.hidden = true; el.innerHTML = ''; } };
+    const subs = SUB[group]; row($('#yjSub'), subs);
+    const cur2 = subs && subs.find(x => (x[2] || [x[1]]).includes(key)); row($('#yjSub2'), cur2 ? SUB3[cur2[0]] : null);
+    const on2 = $('#yjSub a.on'); if (on2 && on2.scrollIntoView) on2.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
+    const view = $('#yjview'), el = document.createElement('div'); el.className = 'yjscreen';
+    const keepY = cur && cur.key === key ? window.scrollY : null;
+    view.replaceChildren(el);
+    const my = ++token, title = hit ? hit.scr.title || key : 'Yamuna Ji';
+    document.title = title + ' · Yamuna Ji · Elite Edition ERP';
+    if (!hit) { el.innerHTML = `<div class="card pad"><h3>Screen not found</h3><p class="note">${esc(path)}</p><div class="acts" style="margin-top:12px"><button class="b-ind" data-go="dashboard">Back to Dashboard</button></div></div>`; cur = null; return; }
+    if (!allowed(group, hit.scr)) { el.innerHTML = `<div class="card pad"><h3>${esc(title)}</h3><p class="note">Your role (${esc(YJ.role())}) cannot open this screen.</p></div>`; cur = null; return; }
+    const ctx = { route: key, rest: hit.rest, query, period: YJ.period(), state: STATE[key] || (STATE[key] = {}), title, el, _draw: null, _acts: {},
+      // ctx.draw(fn): fn() writes el.innerHTML from data already loaded; it runs now and again on sort / search / seg / chip clicks
+      draw(fn) { ctx._draw = fn; redraw(); },
+      // ctx.actions({ view(id, btn, ev) {...} }) : handlers for <button data-act="view" data-id="..."> inside the screen
+      actions(map) { Object.assign(ctx._acts, map); },
+      reload() { route_(); } };
+    cur = { key, ctx, token: my };
+    el.innerHTML = '<div class="card yjload note">Loading…</div>';
+    Promise.resolve().then(() => hit.scr.render(el, ctx)).then(() => { if (my === token && keepY != null) window.scrollTo(0, keepY); })
+      .catch(e => { console.error(e); if (my !== token) return; el.innerHTML = `<div class="card pad"><h3>${esc(title)}</h3><p class="yjerr">${esc((e && e.message) || 'This screen could not be shown.')}</p><div class="acts" style="margin-top:12px"><button class="b-ind" data-yjretry>Try again</button></div></div>`; });
+  }
+  // draw the current screen again from the data it already has (keeps the cursor in a search box)
+  function redraw() {
+    if (!cur || !cur.ctx._draw) return;
+    const a = document.activeElement, fid = a && cur.ctx.el.contains(a) ? a.id : '', pos = fid ? a.selectionStart : null;
+    try { cur.ctx._draw(); } catch (e) { YJ.error(e); }
+    if (fid) { const el = document.getElementById(fid); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) { /* type=search in some browsers */ } } }
+  }
+  YJ.route = route_; YJ.redraw = redraw; YJ.refresh = route_;
+  // YJ.reboot(): read the masters again (after a party / quality / ... was added or changed), then draw the screen again
+  YJ.reboot = async function (quiet) { YJ.boot = await YJ.get('boot'); if (!quiet) route_(); return YJ.boot; };
+
+  /* ---------- start ---------- */
+  YJ.start = async function () {
+    try { YJ.boot = await YJ.get('boot'); }
+    catch (e) { ROOT().innerHTML = `<div class="tool card"><h2>Yamuna Ji</h2><p class="note">${esc(e.status === 503 ? 'The Yamuna Ji books are not connected yet. ' + e.message : e.message)}</p><div class="acts"><button class="b-ind" data-yjstart>Try again</button></div></div>`; built = false; throw e; }
+    built = false; route_();
+  };
+
+  /* ---------- one set of listeners for the whole company (screens and popups) ---------- */
+  const inYj = t => t.closest && (t.closest('#v-yamuna') || t.closest('dialog.yjdlg'));
+  document.addEventListener('click', e => {
+    const t = e.target; if (!inYj(t)) { if (P.open) { P.open = false; P.cust = false; renderTools(); } return; }
+    if (t.closest('[data-yjstart]')) { YJ.start().catch(() => {}); return; }
+    if (t.closest('[data-yjretry]')) { route_(); return; }
+    if (t.closest('#yjPerBtn')) { P.open = !P.open; P.cust = false; renderTools(); return; }
+    const perEl = t.closest('[data-per]');
+    if (perEl) { const v = perEl.dataset.per; if (v === 'Custom') { P.cust = true; renderTools(); return; } setPeriod(v); return; }
+    if (t.closest('[data-perapply]')) { const a = $('#yjPerFrom').value, b = $('#yjPerTo').value; if (!a || !b || a > b) { YJ.toast('Choose From and To dates (From must not be after To).'); return; } setPeriod('Custom', a, b); return; }
+    if (t.closest('#yjPerPop')) return;
+    if (P.open) { P.open = false; P.cust = false; renderTools(); }
+    const goEl = t.closest('[data-go]');
+    if (goEl) { e.preventDefault(); const d = goEl.closest('dialog.yjdlg'); if (d) d.close(); YJ.go(goEl.dataset.go); return; }
+    if (t.closest('dialog.yjdlg')) return; // the rest is for the screen; a popup handles its own clicks (YJ.dialog)
+    const sort = t.closest('th[data-sort]');
+    if (sort) { const id = sort.dataset.tbl, k = sort.dataset.sort, c0 = YJ._sort[id]; YJ._sort[id] = { k, d: c0 && c0.k === k && c0.d === 'asc' ? 'desc' : 'asc' }; redraw(); return; }
+    const seg = t.closest('[data-seg],[data-chip]');
+    if (seg && cur) { cur.ctx.state[seg.dataset.key] = seg.dataset.seg != null ? seg.dataset.seg : seg.dataset.chip; redraw(); return; }
+    const act = t.closest('[data-act]');
+    if (act && cur) { const f = cur.ctx._acts[act.dataset.act]; if (f) { e.preventDefault(); Promise.resolve().then(() => f(act.dataset.id, act, e)).catch(YJ.error); } return; }
+    const tr = t.closest('tr[data-row]');
+    if (tr && !t.closest('button,a,input,select,label,textarea')) { const tb = YJ._tables[tr.dataset.tbl], r = tb && tb.rows[+tr.dataset.row]; if (r && tb.opts.onRow) Promise.resolve().then(() => tb.opts.onRow(r.id, r)).catch(YJ.error); }
+  });
+  document.addEventListener('input', e => { const s = e.target.closest && e.target.closest('#v-yamuna [data-search]'); if (s && cur) { cur.ctx.state[s.dataset.search] = s.value; redraw(); } });
+  document.addEventListener('keydown', e => {
+    if (!inYj(e.target)) return;
+    if (e.key === 'Enter' && e.target.matches('[data-search]')) e.preventDefault();
+    if (e.key === 'Enter' && e.target.matches('tr[data-row]')) e.target.click();
+    if (e.key === 'Escape' && P.open) { P.open = false; P.cust = false; renderTools(); const pb = $('#yjPerBtn'); if (pb) pb.focus(); }
+  });
+})();

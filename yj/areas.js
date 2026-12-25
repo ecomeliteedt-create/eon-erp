@@ -1,0 +1,20 @@
+// The 18 feature areas, wired once. Feature agents never edit this file: they fill their own yj/srv/<key>.js.
+import { routes as r0 } from './srv/masters-party.js';
+import { routes as r1 } from './srv/masters-items.js';
+import { routes as r2 } from './srv/grey-inward.js';
+import { routes as r3 } from './srv/purchase-bills.js';
+import { routes as r4 } from './srv/mill-outward.js';
+import { routes as r5 } from './srv/rfd.js';
+import { routes as r6 } from './srv/mill-bills-checking.js';
+import { routes as r7 } from './srv/jobwork.js';
+import { routes as r8 } from './srv/inventory.js';
+import { routes as r9 } from './srv/sales-orders-challans.js';
+import { routes as r10 } from './srv/sales-invoices-returns.js';
+import { routes as r11 } from './srv/receipts-payments.js';
+import { routes as r12 } from './srv/vouchers-bank-assets.js';
+import { routes as r13 } from './srv/outstanding-interest.js';
+import { routes as r14 } from './srv/ledger.js';
+import { routes as r15 } from './srv/tax.js';
+import { routes as r16 } from './srv/reports.js';
+import { routes as r17 } from './srv/dashboard-admin.js';
+export const AREAS = [['masters-party', r0], ['masters-items', r1], ['grey-inward', r2], ['purchase-bills', r3], ['mill-outward', r4], ['rfd', r5], ['mill-bills-checking', r6], ['jobwork', r7], ['inventory', r8], ['sales-orders-challans', r9], ['sales-invoices-returns', r10], ['receipts-payments', r11], ['vouchers-bank-assets', r12], ['outstanding-interest', r13], ['ledger', r14], ['tax', r15], ['reports', r16], ['dashboard-admin', r17]];

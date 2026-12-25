@@ -20,7 +20,8 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MJS || '/opt/node22/lib
 let bad = 0;
 const check = (name, cond, extra = '') => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? '  ' + JSON.stringify(extra) : '')); if (!cond) bad++; };
 
-const app = await makeApp({ DEV_USER: 'admin' });
+import { makeYjDb } from './yj-harness.mjs';
+const app = await makeApp({ DEV_USER: 'admin', YJ_DB: makeYjDb() }); // YJ_DB: the Yamuna Ji company's own (empty, in-memory) database
 app.seed('settings', 'main', { facs: ['Main'] });
 app.seed('roles', 'stock', { name: 'Stock', rights: { in: 'vaed', out: 'vaed', overview: 'v', catalog: 'vae', dashboard: 'v' }, money: false });
 app.seed('roles', 'edpr', { name: 'EDP', rights: { edp: 'vae', chat: 'v' }, money: false });
@@ -102,13 +103,16 @@ try {
   await shot(pa, 'companies-admin-all.png');
   check('admin: no page errors', pa.errs.length === 0, pa.errs);
 
-  // 5. the five new companies: a member sees only the ones they are in; each opens its "Coming soon" screen
+  // 5. the new companies: a member sees only the ones they are in; Yamuna Ji opens its module, the others their "Coming soon" screen
   const pm = await openAs('newco');
   const tm = await topOf(pm);
   check('member of Yamuna Ji and Elite Edition sees only those two company buttons', JSON.stringify(tm) === JSON.stringify(['yamuna', 'elite']), tm);
   for (const k of ['yamuna', 'elite']) {
     await pm.click(`#topRow a[data-t="${k}"]`); await pm.waitForTimeout(300);
     const shown = await pm.evaluate(() => { const s = document.querySelector('section[id^=v-]:not([hidden])'); return s ? [s.id, s.textContent.replace(/\s+/g, ' ').trim()] : null; });
+    // Yamuna Ji is a real module now (js/yj-boot.js loads it when opened): its own menu is shown; Elite Edition is still a placeholder
+    if (k === 'yamuna') { await pm.waitForFunction(() => window.YJ && window.YJ.boot && document.querySelector('#yjview .yjscreen'), null, { timeout: 30000 }).catch(() => {}); const y = await pm.evaluate(() => [document.querySelector('section[id^=v-]:not([hidden])')?.id, document.querySelector('#yjCoPill')?.textContent || '', [...document.querySelectorAll('#yjtabs a')].map(a => a.textContent).join('|')]);
+      check('yamuna opens the Yamuna Ji module with its own menu', y[0] === 'v-yamuna' && y[1].includes('YAMUNAJI CREATION') && y[2] === 'Dashboard|Sales|Purchase|Fabric Process|Job Work|Inventory|Finance|Reports', y); continue; }
     check(`${k} opens its placeholder with Coming soon`, !!shown && shown[0] === 'v-' + k && shown[1].includes('Coming soon'), shown);
   }
   check('member of new companies: no page errors', pm.errs.length === 0, pm.errs);

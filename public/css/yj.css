@@ -1,0 +1,229 @@
+/* Yamuna Ji (YJ) company: styles shared by every YJ screen. Loaded only when the company is opened (js/yj-boot.js).
+   Look = EON (css/app.css): same colours, fonts, cards, tables, chips. Nothing here adds a colour or a font to a screen.
+   Area-only rules do NOT go in this file: an area adds its own with YJ.css('<area>', '...') from its own JS file. */
+
+/* while Yamuna Ji is open the EON screens bar is not shown (its Settings button belongs to EON); the YJ bar takes its place */
+body.yjOn #tabs{display:none}
+#v-yamuna .yjwho{margin:0 0 10px}
+#v-yamuna .yjwho #yjPerLbl{margin-left:auto}
+.yjload{padding:22px}
+
+
+/* six KPI cards per row on a laptop (EON uses five; the YJ dashboard has 12 cards) */
+.kpis.six{grid-template-columns:repeat(6,minmax(0,1fr))}
+@media (max-width:1280px){.kpis.six{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:640px){.kpis.six{grid-template-columns:repeat(2,minmax(0,1fr))}.kpis.six .kpi b{font-size:18px}}
+.kpi b em{font-style:normal;font-size:14px;font-weight:600;color:var(--mute)}
+
+/* popups: EON dialog style; the big entry popup is wider (left = header, right = grid) */
+dialog.yjdlg{border:0;border-radius:16px;padding:0;width:min(980px,96vw);max-height:94vh;background:var(--solid);color:var(--ink);box-shadow:0 30px 80px rgba(15,23,42,.35)}
+dialog.yjdlg.big{width:min(1200px,96vw)}
+dialog.yjdlg::backdrop{background:rgba(15,23,42,.5)}
+dialog.yjdlg .dlg{padding:20px;display:grid;gap:14px}
+dialog.yjdlg h2{margin:0;font-size:20px}
+.yjgrid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;align-items:start}
+.yjleft,.yjright{display:grid;gap:10px;min-width:0}
+.yjright .card{overflow:hidden}
+.fgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}
+.fgrid .w2{grid-column:span 2}
+.fgrid input[readonly].auto{background:var(--soft)}
+.fgrid label.chk{align-content:end}
+.fgrid label.chk span{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px}
+.sec{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--ind);border-bottom:1px solid var(--line);padding-bottom:4px;margin-top:4px}
+.yjtotals{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--mute)}
+.yjtotals b{color:var(--ink);font-variant-numeric:tabular-nums}
+.yjtbl{overflow-x:auto}
+dialog.yjdlg .foot{align-items:center}
+@media (max-width:800px){.yjgrid{grid-template-columns:minmax(0,1fr)}.fgrid{grid-template-columns:minmax(0,1fr)}.fgrid .w2{grid-column:auto}}
+
+/* links that open a document (same blue as EON action text) */
+.lnk{color:var(--ind);font-weight:700;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+td .lnk{white-space:nowrap}
+
+/* status chips: EON chip colours plus one orange used for At Job */
+.chip.st-org{background:var(--orgbg);color:var(--org)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips .chip{cursor:pointer;border:1px solid var(--line);background:var(--solid);font:inherit;font-size:13px;min-height:30px;padding:4px 12px;border-radius:999px;color:var(--ink)}
+.chips .chip.on{background:var(--ink);color:var(--solid);border-color:transparent}
+.tool .seg{flex-wrap:wrap}
+
+/* sub-bar groups use EON .tabs; second row uses EON .stknav */
+#yjtabs a{white-space:nowrap}
+#yjtabs .setbtn{margin-left:auto}
+
+/* ageing: 90+ days in red */
+.c-red b{color:var(--red)}
+
+/* placeholders and the demo toast */
+.yjtoast{position:fixed;left:50%;bottom:74px;transform:translateX(-50%) translateY(20px);opacity:0;pointer-events:none;background:var(--ink);color:var(--solid);padding:10px 16px;border-radius:10px;font-size:14px;font-weight:600;box-shadow:0 12px 30px rgba(15,23,42,.3);transition:opacity .2s,transform .2s;z-index:60;max-width:92vw;text-align:center}
+.yjtoast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+@media (min-width:701px){.yjtoast{bottom:22px}}
+
+/* EON bottom menu is hidden on laptops by app.css; phone shows it */
+.bsteps li>div{font-size:14px}
+
+/* six-up KPI row: long rupee values must fit the card */
+.kpis.six .kpi b{font-size:clamp(17px,1.6vw,23px);overflow:hidden;text-overflow:ellipsis}
+
+/* ---- Dashboard v2 (owner changes) ---- */
+/* sub-menu row: the eight items scroll sideways when narrow; period dropdown + Settings stay fixed at the right */
+#yjbar{flex-wrap:nowrap;overflow:visible;align-items:center;position:relative;margin-bottom:12px}
+#yjtabs{display:flex;gap:4px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}
+#yjtabs::-webkit-scrollbar{display:none}
+#yjtabs a{flex:none}
+#yjtools{flex:none;display:flex;gap:6px;align-items:center;margin-left:auto;padding-left:6px}
+#yjtools .setbtn{margin-left:0}
+.yjper i{font-style:normal;font-size:12px;color:var(--mute)}
+.yjper[aria-expanded=true]{background:var(--indbg);color:var(--ind);border-color:var(--ind)}
+.pop.yjpop{min-width:190px;overflow:visible;max-height:none}
+.yjpop[hidden]{display:none}
+.yjpop button{min-height:38px;align-items:center;border-radius:8px}
+.yjpop button.on{background:var(--indbg);color:var(--ind);font-weight:700}
+.yjcust{display:grid;gap:8px;border-top:1px solid var(--line);margin-top:6px;padding:10px 6px 6px}
+.yjcust label{display:grid;gap:3px;font-size:12px;font-weight:600;color:var(--mute)}
+.yjpop .yjcust button.b-ind{background:var(--indb);color:#fff;font-weight:700;justify-content:center}
+#yjPerLbl{margin-left:auto}
+#yjSub2{position:static;margin-top:-6px}
+@media (max-width:700px){
+  /* the brief asks for the sub-menu row on the phone too (EON itself hides it there and uses the bottom bar) */
+  #yjtabs{display:flex}
+  #yjtools .popw{position:static;margin-left:0}
+  #yjbar .pop{left:auto;right:6px;width:210px;min-width:0;top:calc(100% + 6px);margin-top:0}
+  .who{flex-wrap:wrap}
+    #yjPerLbl{margin-left:0}
+}
+
+/* dashboard cards: EON five-up grid; money is never cut, it steps down in size and may wrap after "Rs" */
+.kpis.yjdash .kpi{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+.kpis.yjdash .kpi b{font-size:clamp(18px,1.65vw,24px);white-space:normal;overflow:visible}
+.kpis.yjdash .kpi b i{font-style:normal;white-space:nowrap}
+@media (max-width:1280px){.kpis.yjdash{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:700px){.kpis.yjdash{grid-template-columns:repeat(2,minmax(0,1fr))}.kpis.yjdash .kpi b{font-size:16px}.kpis.yjdash .kpi b em{font-size:12px}}
+
+/* second / third row links that are not available for the user's role */
+#yjSub a.hide,#yjSub2 a.hide,#yjtabs a.hide{display:none}
+#yjSub{position:static}
+
+/* Receipt / Payment style popup: narrower header side so the bill-wise grid fits */
+@media (min-width:801px){.yjgrid.g2{grid-template-columns:minmax(0,.55fr) minmax(0,1.45fr)}}
+/* total cards over a result table (Reports): 3 or 4 in a row; long rupee values fit, never cut */
+.kpis.yjrep.n3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.kpis.yjrep.n4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.kpis.yjrep .kpi b{font-size:clamp(17px,1.6vw,23px);white-space:normal;overflow-wrap:anywhere}
+@media (max-width:1100px){.kpis.yjrep.n3,.kpis.yjrep.n4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:420px){.kpis.yjrep .kpi b{font-size:16px}}
+.kpis.lg4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media (max-width:900px){.kpis.lg4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.yjtbl.dense table{font-size:13px}.yjtbl.dense th,.yjtbl.dense td{padding:8px}.yjtbl.dense th{white-space:normal}
+.yjtbl tr[data-row]{cursor:pointer}
+.yjtbl tfoot td{font-weight:700;background:var(--soft)}
+div.kpi.card{cursor:default}
+
+/* searchable picker (party, ledger, roll ...): EON search box + EON .pop list */
+.yjpick{position:relative;display:block}
+.yjpick>input[type=search]{width:100%;max-width:none}
+.yjpick .pop{left:0;right:auto;min-width:100%;max-height:44vh;overflow:auto;margin-top:2px;z-index:30}
+.yjpick .pop[hidden]{display:none}
+.yjpick .pop button{display:block;width:100%;text-align:left;min-height:36px}
+.yjpick .pop button small{display:block;color:var(--mute);font-weight:400}
+.yjpick .pop button.cur{background:var(--indbg);color:var(--ind)}
+.yjpick .pop .note{padding:8px 10px}
+.yjerr{color:var(--red);font-size:13px;font-weight:600}
+.yjdlg .dlg>.yjerr:empty{display:none}
+.fgrid label,.yjleft label{display:grid;gap:3px;font-size:12px;font-weight:600;color:var(--mute)}
+.fgrid label>input,.fgrid label>select,.fgrid label>textarea{width:100%}
+.yjgridtbl input,.yjgridtbl select{width:100%;min-width:70px}
+.yjgridtbl td{padding:4px 6px}
+
+/* ---- document preview popup ---- */
+dialog.yjdlg.paperdlg{width:min(1000px,96vw)}
+dialog.yjdlg.paperdlg.land{width:min(1260px,97vw)}
+.paperwrap{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:18px;overflow:auto;display:flex;justify-content:center}
+
+/* ---- A4 paper: white, black text, thin grey lines; indigo only on company name and title rule ---- */
+.paper{--pi:#4f46e5;flex:none;width:794px;min-height:1123px;background:#fff;color:#111;padding:34px 34px 22px;display:flex;flex-direction:column;
+  font:11.5px/1.45 Inter,Arial,"Noto Sans Devanagari",sans-serif;box-shadow:0 2px 14px rgba(15,23,42,.18);color-scheme:light;text-align:left}
+.paper b{font-weight:700}
+.pp-co{text-align:center;font-size:11.5px;color:#222}
+.pp-name{font-size:24px;font-weight:800;letter-spacing:.04em;color:var(--pi);line-height:1.2;margin-bottom:2px}
+.pp-title{text-align:center;font-size:15px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;margin:10px 0 10px;padding:6px 0 5px;border-top:2px solid var(--pi);border-bottom:1px solid #bbb}
+.pp-meta{display:flex;justify-content:space-between;gap:24px;margin-bottom:12px}
+.pp-lbl{color:#666;font-size:10.5px;text-transform:uppercase;letter-spacing:.04em}
+.pp-party{font-size:14px;font-weight:700}
+.pp-right{text-align:right;white-space:nowrap}
+.pp-right .pp-lbl{margin-right:6px}
+.pp-tbl{width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed}
+.pp-tbl th,.pp-tbl td{padding:3px 5px;line-height:1.3;border:0;border-bottom:1px solid #ddd;text-align:left;vertical-align:top;background:none;color:#111;text-transform:none;letter-spacing:0;white-space:normal;font-variant-numeric:normal}
+.pp-tbl th{font-size:10px;padding-top:5px;padding-bottom:5px;font-weight:700;border-top:1px solid #777;border-bottom:1px solid #777;text-transform:uppercase}
+.pp-tbl .r{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pp-tbl td:nth-child(1),.pp-tbl td:nth-child(4){white-space:nowrap}
+.pp-tbl td:nth-child(3),.pp-tbl td:nth-child(4){font-size:10.5px}
+.pp-nar{font-size:9px;color:#555;line-height:1.3}
+.pp-tbl tbody tr:hover>td{background:none}
+.pp-tot td{border-top:1px solid #777;border-bottom:1px solid #777;font-weight:700}
+.pp-cb td{font-weight:800;font-size:11.5px;border-bottom:2px solid #111;padding-top:6px;padding-bottom:6px}
+.pp-words{margin-top:12px;padding:8px 10px;border:1px solid #bbb;font-size:11.5px}
+.pp-sum{display:flex;gap:14px;justify-content:flex-end;margin-top:6px;font-size:10.5px;color:#444;font-variant-numeric:tabular-nums}
+.pp-end{display:flex;justify-content:space-between;gap:30px;align-items:flex-end;margin-top:auto;padding-top:14px}
+.pp-terms{font-size:10.5px;color:#333;max-width:420px}
+.pp-sign{text-align:right;font-weight:700;white-space:nowrap}
+.pp-signline{margin-top:34px;border-top:1px solid #777;padding-top:4px;font-weight:400;min-width:190px;text-align:center}
+.pp-foot{display:flex;justify-content:space-between;margin-top:12px;padding-top:6px;border-top:1px solid #ccc;font-size:10px;color:#666}
+
+/* balance confirmation letter */
+.pp-letter{font-size:12.5px;line-height:1.6}
+.pp-letter p{margin:0 0 10px}
+.pp-box{width:100%;border-collapse:collapse;margin:4px 0 14px;font-size:12.5px}
+.pp-box td{border:1px solid #999;padding:7px 10px;background:none;color:#111;text-align:left}
+.pp-box td.r{text-align:right;white-space:nowrap}
+.pp-tear{margin:auto 0 14px;padding-top:26px;border-bottom:1.5px dashed #777;text-align:center;line-height:0}
+.pp-tear span{background:#fff;padding:0 10px;font-size:10.5px;color:#555;position:relative;top:1px}
+.pp-slip{border:1px solid #999;padding:12px 14px;font-size:12px}
+.pp-slip p{margin:0 0 8px}
+.pp-sliphead{display:flex;justify-content:space-between;border-bottom:1px solid #bbb;padding-bottom:5px;margin-bottom:8px}
+.pp-slipgrid{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;line-height:1.8}
+.pp-slipgrid .pp-signline{margin-top:46px}
+.pp-blank{display:inline-block;min-width:150px;border-bottom:1px solid #555;height:12px}
+.pp-blank.s{min-width:100px}
+
+.paper.land{width:1123px;min-height:794px}
+.paperwrap{flex-direction:column;align-items:center;gap:14px}
+
+/* ---- WhatsApp message preview (phone style) ---- */
+.yjwa{display:grid;grid-template-columns:auto minmax(0,1fr);gap:22px;align-items:start}
+.yjwaside{display:grid;gap:10px;align-content:start}
+@media (max-width:800px){.yjwa{grid-template-columns:minmax(0,1fr);justify-items:center}.waphone{width:min(372px,100%)}}
+.waphone{width:372px;border-radius:26px;overflow:hidden;border:8px solid #1f2937;background:#efeae2;font:14px/1.4 Inter,Arial,"Noto Sans Devanagari",sans-serif;color:#111;color-scheme:light}
+.wa-top{display:flex;gap:10px;align-items:center;background:#075e54;color:#fff;padding:12px 14px}
+.wa-top small{display:block;font-size:12px;opacity:.85}
+.wa-av{flex:none;width:36px;height:36px;border-radius:50%;background:#dfe5e7;color:#54656f;display:grid;place-items:center;font-weight:700}
+.wa-body{padding:12px 10px 16px;display:grid;gap:6px;justify-items:end;min-height:470px;align-content:start}
+.wa-day{justify-self:center;background:#fff;color:#54656f;font-size:12px;padding:3px 10px;border-radius:8px;margin-bottom:4px}
+.wa-msg{max-width:92%;background:#d9fdd3;border-radius:10px 2px 10px 10px;padding:8px 10px 18px;position:relative;box-shadow:0 1px 1px rgba(0,0,0,.12);overflow-wrap:anywhere}
+.wa-time{position:absolute;right:8px;bottom:3px;font-size:10.5px;color:#667781}
+.wa-doc{padding:6px 6px 18px}
+.wa-file{display:flex;gap:10px;align-items:center;background:#c9f2c2;border-radius:8px;padding:9px 10px}
+.wa-file b{display:block;font-size:13px;font-weight:600}
+.wa-file small{font-size:11.5px;color:#54656f}
+.wa-pdf{flex:none;background:#e11d48;color:#fff;font-size:10px;font-weight:800;border-radius:5px;padding:9px 5px}
+.wa-bar{display:flex;gap:8px;align-items:center;padding:8px 10px;background:#efeae2}
+.wa-bar span{flex:1;background:#fff;border-radius:20px;padding:9px 14px;color:#8696a0}
+.wa-bar i{font-style:normal;flex:none;width:38px;height:38px;border-radius:50%;background:#00a884;color:#fff;display:grid;place-items:center}
+
+/* ---- print: ONLY the paper(s). YJ.printPaper() copies them into #yjPrintRoot and sets body.yjprint ---- */
+#yjPrintRoot{display:none}
+@media print{
+  body.yjprint>*:not(#yjPrintRoot){display:none!important}
+  body.yjprint{background:#fff!important;margin:0!important;padding:0!important}
+  body.yjprint #yjPrintRoot{display:block!important}
+  body.yjprint #yjPrintRoot .paper{box-shadow:none;margin:0;width:auto;min-height:0;padding:0;page-break-after:always;break-after:page}
+  body.yjprint #yjPrintRoot .paper:last-child{page-break-after:auto;break-after:auto}
+  body.yjprint #yjPrintRoot .paper .pp-tbl thead{display:table-header-group}
+  body.yjprint #yjPrintRoot .paper tr{break-inside:avoid}
+}
+
+/* YJ menu row: the same light indigo box as EON's own screens bar (#tabs) */
+#yjtabs a{border:1px solid transparent}
+#yjtabs a.on{background:var(--indbg);color:var(--ind);border-color:light-dark(#c7d2fe,#3b3f80);box-shadow:none}
+dialog.yjdlg.sm{width:min(460px,94vw)}
+dialog.yjdlg .dlg>.foot{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
