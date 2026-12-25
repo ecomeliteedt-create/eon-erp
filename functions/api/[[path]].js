@@ -2104,9 +2104,8 @@ async function taskList(u, env, url) {
   const args = [], P = v => { args.push(v); return '?' + args.length; };
   const uid = P(u.op), sees = `(${P(u.level === 'admin' ? 1 : 0)} = 1 OR t.by_uid = ${uid} OR EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.uid = ${uid}))`;
   const conds = [];
-  const openOnly = status === 'done' ? [] : ["t.status != 'done'"]; // an explicit status=done filter wins over the open-only default
-  if (view === 'mine') conds.push(`EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.uid = ${uid})`, ...openOnly);
-  else if (view === 'given') conds.push(`t.by_uid = ${uid}`, ...openOnly);
+  if (view === 'mine') conds.push(`EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.uid = ${uid})`, "t.status != 'done'");
+  else if (view === 'given') conds.push(`t.by_uid = ${uid}`, "t.status != 'done'");
   else {
     conds.push(sees);
     if (view === 'overdue') { // a task due today at a time (IST HH:MM) that has passed is overdue too

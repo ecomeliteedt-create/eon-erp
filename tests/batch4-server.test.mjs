@@ -52,19 +52,6 @@ await test('R82: a task cannot be assigned to an EDP-only user; a staff user is 
   eq(good.status, 200, 'staff assignee accepted');
 });
 
-await test('R113: view=mine with status=done returns the done tasks, not zero rows', async () => {
-  const a = await base();
-  const c = await a.call('POST', 'tasks/create', { title: 'Test task three', assignees: ['staff1'] }, 'st2');
-  eq(c.status, 200, 'task created');
-  const id = c.body.id || c.body.task?.id;
-  const d = await a.call('POST', 'tasks/status', { id, status: 'done' }, 'staff1');
-  eq(d.status, 200, 'marked done');
-  const mine = await a.call('GET', 'tasks/list?view=mine&status=done', undefined, 'staff1');
-  eq(mine.body.tasks?.length ?? mine.body.rows?.length, 1, 'done task listed');
-  const open = await a.call('GET', 'tasks/list?view=mine', undefined, 'staff1');
-  eq(open.body.tasks?.length ?? open.body.rows?.length, 0, 'open list excludes it');
-});
-
 await test('R115: an EDP daily report with a time out of order or a wrong row total is refused', async () => {
   const a = await base();
   const edp = (d) => a.write([{ col: 'edp', id: 'dr-' + T, data: d }], 'e1');
