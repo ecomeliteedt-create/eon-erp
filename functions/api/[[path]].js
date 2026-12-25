@@ -487,6 +487,7 @@ function txnBad(d, bulk) {
   if (d.status != null && !TXN_ST.has(d.status)) return 'Unknown status';
   if (!dateOk(d.date)) return 'Enter a date';
   if (!String(d.no || '').trim()) return 'Enter a challan number';
+  if (String(d.no).trim() === '0') return 'Challan number 0 is not allowed'; // R327: "0" is a placeholder, not a challan number
   const lb = linesBad(d.lines, d.type === 'adj'); if (lb || bulk) return lb; // a backup being restored keeps its old lines as they were
   for (const l of d.lines) {
     if (!String(l.loc || '').trim()) return 'Choose the storage facility on every line';

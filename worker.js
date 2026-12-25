@@ -22,6 +22,8 @@ export default {
   async fetch(request, env, ctx) {
     const u = new URL(request.url), p = u.pathname;
     if (p === '/api' || p.startsWith('/api/')) return secure(await onRequest({ request, env, waitUntil: x => ctx.waitUntil(x) }));
+    // R329: browsers ask for /favicon.ico by itself; serve the 192px app icon instead of a 404 (kept a week like the other icons)
+    if (p === '/favicon.ico') return secure(await env.ASSETS.fetch(new Request(new URL('/icons/icon-192.png', u), request)), '/icons/icon-192.png');
     return secure(await env.ASSETS.fetch(request), p, /^\d{4}[a-z]$/.test(u.searchParams.get('v') || '') && /\.(js|css)$/.test(p));
   }
 };
