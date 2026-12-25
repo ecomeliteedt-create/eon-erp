@@ -319,6 +319,7 @@ async function pcAssign(type, out, old, src) {
       const keep = [];
       for (const n of sc) { const p = V.pc[n]; if (keep.length >= want) break;
         if (p && (p.st === 'in' || p.st === 'dmg') && !oldAdd.has(n)) return `Piece ${pcCode(n)} is already in stock at ${p.loc}.`;
+        if (p && type === 'in' && ['sold', 'pret', 'lost'].includes(p.st) && !oldAdd.has(n)) return `Piece ${pcCode(n)} is ${({ sold: 'sold (a piece coming back from a customer is a Sales return)', pret: 'returned to the vendor', lost: 'written off' })[p.st]}. Not an inward.`; // T113
         if (p && (p.pid !== l.pid || p.size !== l.size)) return `Piece ${pcCode(n)} is ${skuCode(D.products[p.pid], p.size)}, not ${skuCode(D.products[l.pid], l.size)}.`;
         keep.push(n); }
       for (const n of oldSer[k] || []) { if (keep.length >= want) break; if (!keep.includes(n) && oldAdd.has(n)) keep.push(n); }

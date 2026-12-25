@@ -121,7 +121,7 @@
   const getMe = () => meP || (meP = api('me').then(r => r.json()).then(j => { wasIn = true; if (j && j.ai === false) { window.cfAi = false; const b = document.getElementById('dbAiBtn'); if (b) b.hidden = true; } return j; })); /* P4 */
   // The device copy's user answers first; the server's answer is checked as soon as it comes (another user or new rights: start again without the copy).
   let meFast = null;
-  const sameMe = (a, b) => a.id === b.id && a.op === b.op && a.level === b.level && (a.lv || null) === (b.lv || null) && !!a.super === !!b.super && a.write === b.write && a.admin === b.admin;
+  const sameMe = (a, b) => a.id === b.id && a.op === b.op && a.name === b.name && a.role === b.role && a.level === b.level && (a.lv || null) === (b.lv || null) && !!a.super === !!b.super && a.write === b.write && a.admin === b.admin;
   async function meFirst() {
     if (meFast) return meFast;
     const c = await cacheP;

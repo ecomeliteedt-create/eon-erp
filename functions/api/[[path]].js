@@ -162,16 +162,18 @@ async function login(env, request, url) {
   // name locked for everyone (the "from anywhere" count kept growing on refused tries).
   { const { results: was } = await env.DB.prepare('SELECT k, n, t FROM fails WHERE k IN (?, ?, ?)').bind(...keys).all();
     for (const r of was || []) if (now - r.t <= win && r.n >= lim[r.k[0]]) return fail(429, 'rate_limited', 'Too many wrong PINs. Wait 10 minutes.'); }
-  // The try is counted before the PIN is checked, in one step: tries sent at the same moment all read "not locked yet" and were all checked.
-  { const cnt = await env.DB.batch(keys.map(k => env.DB.prepare(`INSERT INTO fails (k, n, t) VALUES (?, 1, ?)
+  // The try against one name is counted before the PIN is checked, in one step: tries sent at the same moment all read "not locked yet" and were all checked.
+  // Only the name ('n:' and 'a:') is counted this way. The office network ('i:') counts a WRONG PIN only (below): a right PIN by someone
+  // else at the same office no longer uses up the office's tries.
+  { const cnt = await env.DB.batch([keys[0], keys[2]].map(k => env.DB.prepare(`INSERT INTO fails (k, n, t) VALUES (?, 1, ?)
       ON CONFLICT(k) DO UPDATE SET n = CASE WHEN ? - t > ${win} THEN 1 ELSE n + 1 END, t = ? RETURNING n`).bind(k, now, now, now)));
-    if (cnt.some((c, i) => ((c.results && c.results[0]) || {}).n > lim[keys[i][0]])) return fail(429, 'rate_limited', 'Too many wrong PINs. Wait 10 minutes.'); }
-  const { results } = await env.DB.prepare("SELECT id, data FROM docs WHERE col='ops' AND deleted=0 AND lower(json_extract(data,'$.name'))=?").bind(name).all();
+    if (cnt.some((c, i) => ((c.results && c.results[0]) || {}).n > lim[[keys[0], keys[2]][i][0]])) return fail(429, 'rate_limited', 'Too many wrong PINs. Wait 10 minutes.'); }
+  const { results } = await env.DB.prepare("SELECT id, data FROM docs WHERE col='ops' AND deleted=0 AND lower(trim(json_extract(data,'$.name')))=?").bind(name).all();
   for (const r of results) {
     const o = JSON.parse(r.data);
     if (o.active === false || !o.pin || !o.salt) continue;
     if (await pinOk(o, pin)) {
-      const st = [env.DB.prepare('DELETE FROM fails WHERE k IN (?, ?)').bind(keys[0], keys[2]), env.DB.prepare('UPDATE fails SET n = MAX(0, n - 1) WHERE k = ?').bind(keys[1])]; // a right PIN takes its own count back (it was counted above)
+      const st = [env.DB.prepare('DELETE FROM fails WHERE k IN (?, ?)').bind(keys[0], keys[2])]; // a right PIN clears this name's count
       if (!String(o.pin).startsWith('p3$')) { // upgrade the stored hash; the session tag stays the same
         const ptag = o.ptag || String(o.pin).slice(0, 12), np = await pbk(await sha(o.salt + ':' + pin), o.salt);
         st.push(env.DB.prepare("UPDATE docs SET data=json_set(data,'$.pin',?,'$.ptag',?) WHERE col='ops' AND id=?").bind(np, ptag, r.id));
@@ -183,7 +185,10 @@ async function login(env, request, url) {
       return json({ ok: true, op: r.id, name: o.name, keep: b.keep === true }, 200, { 'set-cookie': await cookieFor(env, u, url, { k: b.keep === true }) });
     }
   }
-  await env.DB.prepare('DELETE FROM fails WHERE t < ?').bind(now - 86400000).run(); // old tries are cleared (this try was counted above)
+  // A wrong PIN (or an unknown name) is counted against the network too, after the check.
+  await env.DB.prepare(`INSERT INTO fails (k, n, t) VALUES (?, 1, ?)
+      ON CONFLICT(k) DO UPDATE SET n = CASE WHEN ? - t > ${win} THEN 1 ELSE n + 1 END, t = ?`).bind(keys[1], now, now, now).run();
+  await env.DB.prepare('DELETE FROM fails WHERE t < ?').bind(now - 86400000).run(); // old tries are cleared (prunes expired rows on each wrong PIN)
   await new Promise(ok => setTimeout(ok, 300 + Math.floor(Math.random() * 500))); // a wrong PIN waits a little: slower guessing
   return fail(401, 'wrong_pin', 'Wrong name or PIN');
 }
@@ -377,7 +382,7 @@ function rightsClash(u, ops, old, allOps) {
     if (col === 'costs') { if (o.id === '_holding') return 'Only an admin can change rent and bills'; if (!u.X.money || !['catalog', 'in'].some(k => has(u, k, 'a') || has(u, k, 'e'))) return 'Not allowed: buy prices'; continue; }
     if (col === 'tags') { if (!has(u, 'aging', 'e')) return 'Not allowed: Aging'; continue; }
     if (col === 'inv') return 'Not allowed: invoice numbers are given by the server'; // POST /api/invoice; a typed record could repeat a number
-    if (col === 'log') { if (o.del || was) return 'Not allowed: ' + col + ' can only be added'; continue; }
+    if (col === 'log') { if (o.del || was) return 'Not allowed: ' + col + ' can only be added'; continue; } // T108: added only; its time and who are set by the server
     if (col === 'store') {
       if (o.del) return 'Only an admin can delete store items';
       if (o.data && o.data.active === false && (!was || was.active !== false)) return 'Only an admin can remove store items';
@@ -459,12 +464,15 @@ function payBad(d, was) { // was: the saved record; a date that is not changed i
 }
 // A returned parcel (Returns tab): AWB, channel, RTO or customer return, condition, and its claim if any.
 const RET_CH = new Set(['Myntra', 'Shopdeck', 'Flipkart', 'Meesho', 'Other']), RET_CLAIM = new Set(['', 'raise', 'wait', 'paid', 'rej']);
-function orderFieldsBad(d, was) { // purchase and sales orders: date, due date, party, status
+function orderFieldsBad(d, was, F0) { // purchase and sales orders: date, due date, party, status, facilities
   const same = k => !!was && String(was[k] ?? '') === String(d[k] ?? '');
   if (!same('date') && !dateOk(d.date)) return 'Enter the date';
   if (d.due != null && d.due !== '' && !same('due') && !dateOk(d.due)) return 'Enter a valid due date';
+  if (d.due != null && d.due !== '' && dateOk(d.due) && dateOk(d.date) && String(d.due) < String(d.date) && (!same('due') || !same('date'))) return 'The due date cannot be before the order date';
   if (!same('party') && !String(d.party || '').trim()) return 'Choose the party';
   if (d.status != null && !['open', 'closed', 'cancelled', 'pending'].includes(d.status)) return 'Unknown status';
+  if (d.facs != null && !Array.isArray(d.facs)) return 'Bad facilities';
+  if (Array.isArray(d.facs) && Array.isArray(F0) && F0.length) { const bad = d.facs.find(f => !F0.includes(f)); if (bad != null) return 'Facility ' + bad + ' is not in your list. Choose one from the list.'; }
   return null;
 }
 function returnBad(d, was) {
@@ -677,7 +685,7 @@ async function write(u, env, request) {
   const keys = new Set(ops.map(o => o.col + '|' + o.id));
   ops.forEach(o => { if (o.col === 'att' && EDP_ATT.test(o.id)) keys.add('edp|' + edpOfAtt(o.id)); });
   ops.forEach(o => { if (o.col === 'att') keys.add('txns|' + o.id); if (o.col === 'txns') { keys.add('txnprice|' + o.id); keys.add('inv|' + o.id); /* the issued-invoice check below never saw the invoice: it was not read */ } if (o.col === 'txnprice') keys.add('txns|' + o.id); });
-  if (ops.some(o => o.col === 'txns' || o.col === 'txnprice')) keys.add('settings|main');
+  if (ops.some(o => o.col === 'txns' || o.col === 'txnprice' || o.col === 'po' || o.col === 'so')) keys.add('settings|main'); // po/so: the facility list (T31)
   ops.forEach(o => { if (o.col === 'storemv' && !o.del && typeof o.data.item === 'string' && ID_RE.test(o.data.item)) keys.add('store|' + o.data.item); }); // b1.9: the item of a store entry
   if (!money) ops.forEach(o => { if ((o.col === 'txns' || o.col === 'so') && !o.del && Array.isArray(o.data.lines)) o.data.lines.forEach(l => { if (typeof l.pid === 'string' && ID_RE.test(l.pid)) keys.add('products|' + l.pid); }); }); // sale prices for the lines below
   const old = {};
@@ -731,12 +739,30 @@ async function write(u, env, request) {
     const touches = o.del || !was || !sameLines(was, d) || was.date !== d.date || (was.status || 'ok') !== (d.status || 'ok') || head(was) !== head(d);
     if (touches && [was && was.date, d && d.date].some(x => x && x <= lockDate)) return fail(403, 'permission_denied', 'Entries up to ' + lockDate + ' are locked by the admin');
   }
+  // T112: an entry approved after its size was removed from the product would post stock to a size that is not in the catalog.
+  if (!bulk) {
+    const appr = ops.filter(o => o.col === 'txns' && !o.del && !o.same && o.data && Array.isArray(o.data.lines) && (O('txns|' + o.id) || {}).status === 'pending' && o.data.status === 'ok');
+    if (appr.length) {
+      const pids = [...new Set(appr.flatMap(o => o.data.lines).flatMap(l => [l && l.pid, l && l.tpid]).filter(x => x != null && x !== '').map(String))];
+      const { results: pr } = pids.length ? await env.DB.prepare("SELECT id, data FROM docs WHERE col='products' AND deleted=0 AND id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(pids)).all() : { results: [] };
+      const PR = {}; (pr || []).forEach(r => { PR[r.id] = JSON.parse(r.data); });
+      for (const o of appr) for (const l of o.data.lines) {
+        if (!l) continue;
+        for (const [pid, size] of [[l.pid, l.size], [l.tpid, l.tsize]]) {
+          if (pid == null || pid === '') continue;
+          const p = PR[String(pid)]; if (!p) return fail(400, 'invalid_argument', 'A product on this entry no longer exists. Reject the entry.');
+          if (size != null && !(p.sizes || []).map(String).includes(String(size))) return fail(400, 'invalid_argument', 'Size ' + size + ' is no longer on ' + (p.code || pid) + '. Reject the entry or add the size back.');
+        }
+      }
+    }
+  }
   const needCost = new Set(); // products whose buy price a staff entry without prices needs
   for (const o of ops) {
     if (o.del || o.same) continue;
     const col = o.col, d = o.data, was = O(col + '|' + o.id);
     if (col === 'settings' && o.id === 'brand' && typeof d.logo === 'string' && d.logo.startsWith('/api/logo')) d.logo = (was && was.logo) || ''; // P15: the app holds a link, not the picture
-    // Who made it comes from the sign-in, not from the device.
+    // Who made it comes from the sign-in, not from the device. The time of an activity-log line is the server's time (not the device's).
+    if (col === 'log' && !bulk) { if (typeof d.act !== 'string' || d.act.length > 300 || (d.qty != null && typeof d.qty !== 'number')) return fail(400, 'invalid_argument', 'Bad activity-log entry'); d.at = now; }
     if (['txns', 'po', 'so', 'pay', 'log', 'storemv', 'inv', 'returns', 'edp'].includes(col) && !(bulk && d.by)) {
       if (was) { d.by = was.by || d.by || u.id; d.op = was.op ?? d.op ?? null; if (col !== 'log') d.editedBy = u.id; }
       else { d.by = u.id; d.op = u.op === 'dev' ? null : u.op; }
@@ -773,7 +799,7 @@ async function write(u, env, request) {
       if (!bad && !was) bad = !(O('store|' + d.item) || ops.some(x => x.col === 'store' && !x.del && x.id === d.item)) ? 'Choose the store item' : !dateOk(d.date) ? 'Enter the date' : null; // b1.9
       if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'store' && !bulk) { const bad = storeBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
-    if (!bulk && (col === 'po' || col === 'so')) { const bad = orderFieldsBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
+    if (!bulk && (col === 'po' || col === 'so')) { const bad = orderFieldsBad(d, was, (O('settings|main') || {}).facs); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'returns') { const bad = returnBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'edp' && !bulk) { const bad = edpBad(d, o.id) || (u.level !== 'admin' && (!was || was.date !== d.date) && d.date > new Date(now + 19800000 + 86400000).toISOString().slice(0, 10) ? 'The date is in the future' : null); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'att' && EDP_ATT.test(o.id) && !bulk) { // a photo of an EDP report: a small picture, and its report is saved (or is in this save) and lists it
@@ -861,6 +887,7 @@ async function write(u, env, request) {
     if (o.del) {
       stmts.push(env.DB.prepare("UPDATE docs SET data=NULL, deleted=1, by=?, at=?, seq=(SELECT COALESCE(MAX(seq),0)+1 FROM docs) WHERE col=? AND id=? AND deleted=0").bind(u.id, now, col, id));
       if (col === 'edp') for (let n = 1; n <= EDP_PHOTOS; n++) { const pid = 'edp-' + id + '-' + n; if (!ops.some(x => x.col === 'att' && x.id === pid)) stmts.push(env.DB.prepare("UPDATE docs SET data=NULL, deleted=1, by=?, at=?, seq=(SELECT COALESCE(MAX(seq),0)+1 FROM docs) WHERE col='att' AND id=? AND deleted=0").bind(u.id, now, pid)); } // a deleted report takes its photos with it
+      if (col === 'products') stmts.push(env.DB.prepare("UPDATE docs SET data=NULL, deleted=1, by=?, at=?, seq=(SELECT COALESCE(MAX(seq),0)+1 FROM docs) WHERE col='costs' AND id=? AND deleted=0").bind(u.id, now, id)); // T73: a product's buy prices go with it
       if (col === 'txns') ['txnprice', 'att'].forEach(c => { if (!ops.some(x => x.col === c && x.id === id)) stmts.push(env.DB.prepare("UPDATE docs SET data=NULL, deleted=1, by=?, at=?, seq=(SELECT COALESCE(MAX(seq),0)+1 FROM docs) WHERE col=? AND id=? AND deleted=0").bind(u.id, now, c, id)); });
     } else {
       const s = JSON.stringify(o.data); if (s.length > MAX_DOC) return fail(413, 'too_large', 'Record too large (the photo or file is too big)');
@@ -878,7 +905,7 @@ async function write(u, env, request) {
   catch (e) {
     if (!/malformed JSON/i.test(String(e && (e.message || e)))) throw e;
     // A guard stopped the save: say why, as the first checks would have.
-    const [dup, nd] = await Promise.all([codeClash(env, ops), noClash(env, ops, {})]);
+    const [dup, nd] = await Promise.all([codeClash(env, ops), noClash(env, ops, old)]); // the saved records, as the first checks saw them
     if (dup) return fail(400, 'invalid_argument', 'duplicate_code: item code “' + dup + '” is already used by another product');
     if (nd) return fail(400, 'invalid_argument', 'duplicate_no: number ' + nd + ' is already used. Change the number and save again.');
     const sc = await stockClash(env, ops); if (sc) return fail(400, 'invalid_argument', 'no_stock: ' + sc);

@@ -248,13 +248,26 @@ function drawCount() {
 }
 $('cBody').addEventListener('click', e => { if (e.target.id === 'cMore') { cLim += 200; drawCount(); } });
 $('cFac').onchange = () => { CNT.got = {}; CNT.ids = {}; drawCount(); }; $('cQ').oninput = drawCount; $('cOnly').onchange = drawCount;
-$('cBody').addEventListener('change', e => { const k = e.target.dataset.ck; if (!k) return; if (e.target.value === '') { delete CNT.got[k]; Object.keys(CNT.ids || {}).forEach(n => { if (CNT.ids[n] === k) delete CNT.ids[n]; }); } else CNT.got[k] = Math.max(0, parseInt(e.target.value) || 0); cRowUpdate(e.target, k); cSumUpdate(); });
+$('cBody').addEventListener('change', e => { const k = e.target.dataset.ck; if (!k) return; if (e.target.value === '') { delete CNT.got[k]; Object.keys(CNT.ids || {}).forEach(n => { if (CNT.ids[n] === k) delete CNT.ids[n]; }); } else { CNT.got[k] = Math.max(0, parseInt(e.target.value) || 0); // T72: a typed count keeps only as many scanned IDs as it has pieces
+    const ids = Object.keys(CNT.ids || {}).filter(n => CNT.ids[n] === k); ids.slice(CNT.got[k]).forEach(n => delete CNT.ids[n]); } cRowUpdate(e.target, k); cSumUpdate(); });
 // A scanned SKU barcode or piece-ID label counts one piece of that SKU.
 const skuOfScan = v => { v = String(v || '').trim(); const o = V.skuBy[v.toLowerCase()]; if (o) return o; const n = pcNum(v), pc = n && V.pc[n]; return pc && D.products[pc.pid] ? V.skuBy[skuCode(D.products[pc.pid], pc.size).toLowerCase()] || null : null; };
 function countScan(v) { const o = skuOfScan(v); if (!o) { toast('SKU not found.'); return false; }
   // the same piece-ID label scanned twice is one piece (was: counted twice)
-  const pn = V.skuBy[String(v || '').trim().toLowerCase()] ? 0 : pcNum(v); if (pn) { CNT.ids = CNT.ids || {}; if (CNT.ids[pn]) { toast(`${pcCode(pn)} is already scanned.`); return true; } CNT.ids[pn] = o.k; }
+  const pn = V.skuBy[String(v || '').trim().toLowerCase()] ? 0 : pcNum(v);
+  if (pn) { CNT.ids = CNT.ids || {}; if (CNT.ids[pn]) { toast(`${pcCode(pn)} is already scanned.`); return true; }
+    // T72: a piece that is sold, returned, written off or damaged, or that is in another facility, is not counted here (the count would undo that)
+    const p = V.pc && V.pc[pn];
+    if (p && p.st !== 'in') { toast(`${pcCode(pn)} is ${({ sold: 'sold', pret: 'returned to the vendor', lost: 'written off', dmg: 'damaged', dup: 'a duplicate ID' }[p.st] || 'not in stock')}. Not counted.`); return false; }
+    if (p && p.loc !== CNT.fac) { toast(`${pcCode(pn)} is at ${p.loc}, not at ${CNT.fac}. Not counted.`); return false; }
+    CNT.ids[pn] = o.k; }
   CNT.got[o.k] = (CNT.got[o.k] || 0) + 1; beep(); drawCount(); return true; }
+// T102: the piece IDs that go with a count line. A shortage writes off the pieces that were NOT scanned (oldest first);
+// an overage sends the scanned pieces that are not in stock yet (the rest get new IDs).
+function countIds(l, f) { if (!V.pc) return {}; const kl = l.pid + '|' + l.size + '|' + f, sc = new Set(Object.entries(CNT.ids || {}).filter(([, k]) => k === l.pid + '|' + l.size).map(([n]) => +n));
+  if (l.qty < 0) return { ser: ((V.pcPool || {})[kl] || []).filter(n => !sc.has(n)) };
+  const ser = [...sc].filter(n => { const p = V.pc && V.pc[n]; return !(p && (p.st === 'in' || p.st === 'dmg') && p.loc === f); });
+  return ser.length ? { ser } : {}; }
 $('cScan').addEventListener('keydown', e => { if (e.key !== 'Enter') return; e.preventDefault(); if (countScan($('cScan').value)) $('cScan').value = ''; else $('cScan').select(); /* wrong scan: select it so the next scan replaces it */ });
 // Esc / Cancel with counted numbers: ask first (was: closed and lost every count)
 const cTryClose = async () => { if (!Object.keys(CNT.got).length || await confirm2('Close without posting?', 'The counted numbers will be lost.', 'Close')) $('cDlg').close(); };
@@ -262,7 +275,7 @@ $('cCancel').onclick = cTryClose;
 $('cDlg').addEventListener('cancel', e => { if (Object.keys(CNT.got).length) { e.preventDefault(); cTryClose(); } });
 $('cGo').onclick = async () => {
   if ($('cGo').disabled) return; // pressed twice: post only once
-  const f = $('cFac').value, lines = Object.entries(CNT.got).map(([k, g]) => { const [pid, size] = k.split('|'); return { pid, size, qty: g - (V.stock[k + '|' + f] || 0), loc: f }; }).filter(l => l.qty);
+  const f = $('cFac').value, lines = Object.entries(CNT.got).map(([k, g]) => { const [pid, size] = k.split('|'); return { pid, size, qty: g - (V.stock[k + '|' + f] || 0), loc: f }; }).filter(l => l.qty).map(l => ({ ...l, ...countIds(l, f) }));
   if (!lines.length) return $('cErr').textContent = 'No differences to post.';
   $('cGo').disabled = true;
   const r = await saveEntry({ type: 'adj', lines: lines.map(l => ({ ...l, code: skuCode(D.products[l.pid], l.size) })), no: nextNo('adj', srvToday()), date: srvToday(), reason: 'Physical count', note: `Physical count at ${f}` }).catch(x => failMsg(x));
@@ -414,6 +427,8 @@ document.addEventListener('click', async e => {
   if (e.target.id === 'catArchSel') { const pids = [...new Set([...selCat].map(k => k.split('|')[0]))]; const on = pids.some(p => D.products[p] && D.products[p].active === false);
     try { await Promise.all(pids.filter(p => D.products[p]).map(p => put('products', p, { ...strip(D.products[p]), active: on }))); logIt(`${on ? 'Unarchived' : 'Archived'} ${pids.length} product(s)`); toast(on ? 'Products active again' : 'Products archived: hidden from entry and stock lists'); selCat.clear(); } catch (x) { toast(failMsg(x)); } }
 });
+// SKUs (and conversion targets) on an entry waiting for approval
+function pendingSkuKeys() { const pk = new Set(); Object.values(D.txns).forEach(t => { if (t.status === 'pending') (t.lines || []).forEach(l => { pk.add(l.pid + '|' + l.size); if (l.tpid) pk.add(l.tpid + '|' + l.tsize); }); }); return pk; }
 async function delSkus(keys) {
   // Delete needs the Delete right; removing only some sizes of a product is saved as an edit. Checked first, so a refusal cannot leave half of the selection deleted.
   if (!canS('catalog', 'd')) return toast('You do not have permission to delete products.');
@@ -423,13 +438,16 @@ async function delSkus(keys) {
   const inOrd = keys.filter(k => (V.reserved[k] || 0) > 0 || (V.poPend[k] || 0) > 0);
   if (inOrd.length) return toast(`${inOrd.length} SKU(s) are on an open sales / purchase order. Close or change the order first, or Archive instead.`);
   // an entry waiting for approval would post stock to a product that is gone
-  { const pk = new Set(); Object.values(D.txns).forEach(t => { if (t.status === 'pending') (t.lines || []).forEach(l => { pk.add(l.pid + '|' + l.size); if (l.tpid) pk.add(l.tpid + '|' + l.tsize); }); });
+  { const pk = pendingSkuKeys();
     const wait = keys.filter(k => pk.has(k)); if (wait.length) return toast(`${wait.length} SKU(s) are on an entry waiting for approval. Approve or reject it first, or Archive instead.`); }
   if (!(await confirm2(`Delete ${keys.length} SKU(s)?`, 'They will be removed from the catalog. Past challans stay in the ledger. Tip: Archive keeps history cleaner.', 'Delete'))) return;
   const byP = {}; keys.forEach(k => { const [pid, s] = k.split('|'); (byP[pid] = byP[pid] || []).push(s); });
-  try { for (const [pid, ss] of Object.entries(byP)) { const p = D.products[pid]; if (!p) continue; const left = p.sizes.filter(s => !ss.includes(s));
-      if (!left.length) { await putMany([['products', pid, null]].concat(seeMoney ? [['costs', pid, null]] : [])); }
-      else { const np = { ...strip(p), sizes: left }; dropSizeData(np, ss); await putMany([['products', pid, np]].concat(seeMoney && D.costs[pid] ? [['costs', pid, dropSizeCost(D.costs[pid], ss)]] : [])); } }
+  // T73: all the SKU changes go in one save (one request, saved together or not at all). A deleted product's costs record is removed
+  // by the server with it (also for a user who cannot see prices), so no costs row is left behind.
+  try { const ops = []; for (const [pid, ss] of Object.entries(byP)) { const p = D.products[pid]; if (!p) continue; const left = p.sizes.filter(s => !ss.includes(s));
+      if (!left.length) ops.push(['products', pid, null]);
+      else { const np = { ...strip(p), sizes: left }; dropSizeData(np, ss); ops.push(['products', pid, np]); if (seeMoney && D.costs[pid]) ops.push(['costs', pid, dropSizeCost(D.costs[pid], ss)]); } }
+    if (ops.length) await putMany(ops);
     logIt('Deleted ' + keys.length + ' SKU(s) from catalog'); keys.forEach(k => selCat.delete(k)); toast(`Deleted ${keys.length} ${keys.length === 1 ? 'SKU' : 'SKUs'}`); /* count, same wording as the other deletes */ } catch (x) { toast(failMsg(x)); }
 }
 
@@ -535,7 +553,8 @@ $('pForm').onsubmit = async e => {
   if (!pid) { const nm = dupNorm($('pName').value), cl = dupNorm($('pColor').value), sim = nm.length > 2 && V.prods.find(p => dupNorm(p.name) === nm && dupNorm(p.color) === cl);
     if (sim && !(await confirm2('Similar product already exists', `${sim.code} · ${sim.name}${sim.color ? ' · ' + sim.color : ''} has the same name${cl ? ' and colour' : ''}. Add a new product anyway?`, 'Add anyway'))) return; }
   if (pid && !D.products[pid]) return err.textContent = 'This product was deleted or merged by another user. Close this window.'; /* was: Save did nothing, no message */
-  if (pid) { const gone = D.products[pid].sizes.filter(s => !sizes.includes(s) && ((V.vt[pid + '|' + s] || 0) !== 0 || (V.dmg[pid + '|' + s] || 0) !== 0)); if (gone.length) return err.textContent = `Size ${gone.join(', ')} still has stock.`;
+  if (pid) { const wait = pendingSkuKeys(), wt = D.products[pid].sizes.filter(s => !sizes.includes(s) && wait.has(pid + '|' + s)); if (wt.length) return err.textContent = `Size ${wt.join(', ')} is on an entry waiting for approval. Approve or reject that entry first.`; } // T112
+    if (pid) { const gone = D.products[pid].sizes.filter(s => !sizes.includes(s) && ((V.vt[pid + '|' + s] || 0) !== 0 || (V.dmg[pid + '|' + s] || 0) !== 0)); if (gone.length) return err.textContent = `Size ${gone.join(', ')} still has stock.`;
     const ord = D.products[pid].sizes.filter(s => !sizes.includes(s) && ((V.reserved[pid + '|' + s] || 0) > 0 || (V.poPend[pid + '|' + s] || 0) > 0)); if (ord.length) return err.textContent = `Size ${ord.join(', ')} is on an open sales / purchase order.`; }
   const sale = {}, buy = {}, mrp = {}, open = [], binS = {};
   $('pSizes').querySelectorAll('tr').forEach(tr => { const s = tr.dataset.s, g = f => tr.querySelector(`[data-f=${f}]`); sale[s] = +(g('sale') || {}).value || 0; mrp[s] = +(g('mrp') || {}).value || 0; const rv = ((g('rack') || {}).value || '').trim(); if (rv) binS[s] = rv; else if (pid && (D.products[pid].binS || {})[s] === '') binS[s] = ''; /* a rack cleared with "Set rack" stays cleared (was: back to the default rack) */ if (g('buy')) buy[s] = +g('buy').value || 0; const o = g('open'); if (o && parseInt(o.value) > 0) open.push({ s, q: parseInt(o.value) }); });

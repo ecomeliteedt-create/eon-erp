@@ -137,6 +137,8 @@ function addScan(code, n = 1) {
     if (k !== 'add' && pc.st === 'dmg' && E.type !== 'pret') { toast(`${pcCode(pn)} is damaged stock. It cannot go into a ${TYPE[E.type].n.toLowerCase()}.`); return false; } // only a purchase return takes pieces from Damaged
     // a piece already in stock cannot be added again (refused at once, as Quick Scan does; not at Save); this entry's own pieces are allowed
     if (k === 'add' && (pc.st === 'in' || pc.st === 'dmg') && !((E.id && D.txns[E.id] && D.txns[E.id].lines) || []).some(x => (x.ser || []).includes(pn))) { toast(`${pcCode(pn)} is already in stock at ${pc.loc}.`); return false; }
+    // T113: an inward does not take back a piece that was sold, returned to the vendor or written off (a sold piece is a Sales return)
+    if (k === 'add' && E.type === 'in' && ['sold', 'pret', 'lost'].includes(pc.st) && !((E.id && D.txns[E.id] && D.txns[E.id].lines) || []).some(x => (x.ser || []).includes(pn))) { toast(pc.st === 'sold' ? `${pcCode(pn)} was sold. A piece coming back from a customer is a Sales return, not an inward.` : `${pcCode(pn)} is ${pc.st === 'pret' ? 'returned to the vendor' : 'written off'}. Not an inward.`); return false; }
     let ex = E.lines.find(l => l.pid === o.pid && l.size === o.s && (k === 'add' || !l.loc || l.loc === pc.loc));
     if (!ex) { ex = E.lines.find(x => !x.pid && !x.code); if (!ex) { ex = blankLine(); E.lines.push(ex); } defaults(ex, o); ex.qty = 0; }
     if (k !== 'add' && !ex.loc) ex.loc = pc.loc;
@@ -221,7 +223,9 @@ async function saveEntry(src) {
   if (src.bstate && !stateOk(src.bstate)) return 'Choose the customer state from the list.';
   if (src.bgst) { src.bgst = String(src.bgst).toUpperCase().replace(/\s+/g, ''); if (!gstinOk(src.bgst)) return 'The customer GSTIN is not valid. It has 15 characters, like 24ABCDE1234F1Z5.'; } /* N93 */
   { const bd = +SET().backDays || 0; if (!ord && !admin && bd > 0 && src.date < addDays(srvToday(), -bd) && (!old || old.date !== src.date)) return `You can enter dates up to ${bd} day(s) back only. Ask an admin for older entries.`; }
-  if ([...Object.values(D.txns), ...Object.values(D.po), ...Object.values(D.so)].some(t => t.no === src.no && t.id !== src.id)) return 'This number is already used.';
+  // T69: the same number in another case or with stray spaces is the same number (the server checks the same way)
+  const noKey = x => String(x || '').trim().toLowerCase();
+  if ([...Object.values(D.txns), ...Object.values(D.po), ...Object.values(D.so)].some(t => noKey(t.no) === noKey(src.no) && t.id !== src.id)) return 'This number is already used.';
   const out = lines.map(l => { const o = { pid: l.pid, size: l.size, qty: +String(l.qty).trim() };
     if (!ord) o.loc = (type === 'sret' && l.cond === 'Damaged') ? DMG : String(l.loc || (facMode(type) === 'input' ? src.fac || (facAll().includes((D.products[l.pid] || {}).loc) ? D.products[l.pid].loc : '') : src.fac || '')).trim();
     if (type === 'tr') o.to = (l.to || src.to).trim(); if (type === 'dmg') o.to = DMG; if (type === 'conv') { o.tpid = l.tpid; o.tsize = l.tsize; }
@@ -272,7 +276,8 @@ async function saveEntry(src) {
 function buyOps(id, date, at, lines) { const byP = {};
   const newer = (pid, sz) => V.txns.some(t => t.id !== id && t.type === 'in' && live(t) && (t.date > date || (t.date === date && (t.at || 0) > at)) && (t.lines || []).some(x => x.pid === pid && x.size === sz));
   lines.forEach(l => { if (+l.rate > 0 && D.products[l.pid] && !newer(l.pid, l.size)) (byP[l.pid] = byP[l.pid] || {})[l.size] = +l.rate; });
-  return Object.entries(byP).map(([pid, m]) => { const b = {}; (D.products[pid].sizes || []).forEach(s => b[s] = buyOf(pid, s)); return ['costs', pid, { buy: { ...b, ...m } }]; }); }
+  // T69: the costs record keeps its other fields, and its _at (the save is refused if someone else saved it since)
+  return Object.entries(byP).map(([pid, m]) => { const b = {}, c = D.costs[pid] || {}; (D.products[pid].sizes || []).forEach(s => b[s] = buyOf(pid, s)); return ['costs', pid, { ...(({ id, ...r }) => r)(c), ...(c._at ? { _at: c._at } : {}), buy: { ...b, ...m } }]; }); }
 /* piece IDs shown under each line: scanned ones, or the oldest that will go (with days and interest) */
 function pcLineInfo(l, type) {
   if (!l.pid || isOrder(type) || !V.pc) return '';

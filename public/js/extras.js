@@ -112,6 +112,8 @@ function qsAdd(v) { let o = V.skuBy[String(v).trim().toLowerCase()]; { const on 
   if (pn && QS.mode === 'look') { $('qsIn').value = ''; beep(); $('qsLook').innerHTML = pc ? pcPassport(pc) : `<p class="neg">Piece ${esc(pcCode(pn))} not found.</p>`; $('qsMsg').textContent = ''; return !!pc; }
   if (pc && D.products[pc.pid]) { if (QS.lines.some(l => (l.ser || []).includes(pn))) { $('qsMsg').textContent = `${pcCode(pn)} is already scanned.`; $('qsMsg').className = 'qsmsg neg'; return false; }
     if (QS.mode === 'out' && pc.st !== 'in') { $('qsMsg').textContent = `${pcCode(pn)} is ${pc.st === 'sold' ? 'already sold' : 'not in stock'}.`; $('qsMsg').className = 'qsmsg neg'; return false; }
+    // T82: a dispatch takes the piece from the facility chosen on the screen, not from another one
+    if (QS.mode === 'out' && pc.st === 'in' && pc.loc !== $('qsFac').value) { $('qsMsg').textContent = `${pcCode(pn)} is at ${pc.loc}, not at ${$('qsFac').value}.`; $('qsMsg').className = 'qsmsg neg'; return false; }
     if (QS.mode === 'in' && (pc.st === 'in' || pc.st === 'dmg')) { $('qsMsg').textContent = `${pcCode(pn)} is already in stock at ${pc.loc}.`; $('qsMsg').className = 'qsmsg neg'; return false; }
     if (QS.mode === 'in' && pc.st === 'sold') { $('qsMsg').textContent = `${pcCode(pn)} was sold (${fD(pc.out)}). A piece coming back from a customer is a Sales return, not an inward.`; $('qsMsg').className = 'qsmsg neg'; return false; }
     o = V.skuBy[skuCode(D.products[pc.pid], pc.size).toLowerCase()]; }

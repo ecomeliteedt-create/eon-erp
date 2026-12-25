@@ -3,7 +3,7 @@
 /* ---------- camera scanner ---------- */
 const CAM = { inst: null, cb: null, cont: true, seen: {}, gen: 0 };
 const camFmts = () => { const F = window.Html5QrcodeSupportedFormats || {}; return ['QR_CODE', 'CODE_128', 'CODE_39', 'EAN_13', 'EAN_8', 'UPC_A'].map(k => F[k]).filter(v => v != null); };
-function camNorm(t) { t = String(t || '').trim(); if (V.skuBy[t.toLowerCase()] || pcNum(t)) return t; const m = t.match(/[?&](?:sku|code)=([^&#]+)/i); if (m) return decodeURIComponent(m[1]); const last = t.split(/[\/\s]/).filter(Boolean).pop(); return last && V.skuBy[last.toLowerCase()] ? last : t; }
+function camNorm(t) { t = String(t || '').trim(); if (V.skuBy[t.toLowerCase()] || pcNum(t)) return t; const m = t.match(/[?&](?:sku|code)=([^&#]+)/i); if (m) { try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; } } /* T82: a bad % in a QR code is not a crash */ const last = t.split(/[\/\s]/).filter(Boolean).pop(); return last && V.skuBy[last.toLowerCase()] ? last : t; }
 const camMsg = (m, cls = '') => { $('camMsg').textContent = m; $('camMsg').className = 'qsmsg ' + cls; };
 function camHit(txt) {
   // A label is counted once for as long as it stays in view: it counts again only after the camera has not seen it for 2 seconds.

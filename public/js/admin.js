@@ -247,11 +247,12 @@ $('oForm').onsubmit = async e => {
   { const ph = $('oPhone').value.trim(); if (ph && !/^\+?[0-9][0-9 \-]{8,15}$/.test(ph)) return err.textContent = 'Enter a valid phone number (digits only, 10 digits for India).'; } /* B41 */
   const twin = !opFor && Object.values(D.ops).find(o => o.name.toLowerCase() === name.toLowerCase());
   if (twin && !twin.removed) return err.textContent = 'A user with this name already exists.';
-  if (twin) opFor = twin.id; // a removed user added again: the same record, so the old entries keep the name
-  const salt = uid('s'), h = p /* P8: the server checks the digits and makes the hash */, old = opFor ? D.ops[opFor] : null, toRole = old && !old.removed ? opRole : null;
+  // T80: the target is a local value: opFor (the dialog's) is not changed here, so a failed save and a retry use the same user
+  const tgt = twin ? twin.id : opFor; // a removed user added again: the same record, so the old entries keep the name
+  const salt = uid('s'), h = p /* P8: the server checks the digits and makes the hash */, old = tgt ? D.ops[tgt] : null, toRole = old && !old.removed ? opRole : null;
   const sb = $('oForm').querySelector('button:not([type=button])'); opBusy = true; if (sb) sb.disabled = true;
   /* b4.15: a removed user added again starts clean: no old facility limits or extra rights */
-  try { await put('ops', opFor || uid('op'), old ? { ...strip(old), salt, pin: h, phone: $('oPhone').value.trim(), ...(toRole ? { role: toRole, facs: [] } : {}), ...(old.removed ? { active: true, removed: null, role: $('oRole').value || old.role, facs: [], perms: {} } : {}) } : { name, phone: $('oPhone').value.trim(), role: $('oRole').value, facs: [], perms: {}, active: true, salt, pin: h, added: Date.now(), addedBy: me });
+  try { await put('ops', tgt || uid('op'), old ? { ...strip(old), salt, pin: h, phone: $('oPhone').value.trim(), ...(toRole ? { role: toRole, facs: [] } : {}), ...(old.removed ? { active: true, removed: null, role: $('oRole').value || old.role, facs: [], perms: {} } : {}) } : { name, phone: $('oPhone').value.trim(), role: $('oRole').value, facs: [], perms: {}, active: true, salt, pin: h, added: Date.now(), addedBy: me });
     logIt(toRole ? `Changed user ${old.name}'s role to ${roleName(toRole)} and set a new PIN` : old ? 'Reset PIN for operator ' + old.name : 'Added operator ' + name); $('oDlg').close(); toast(toRole ? 'Role updated. Tell them the new PIN.' : old ? 'PIN changed' : 'User added. They can now sign in with their name and PIN.'); } catch (x) { err.textContent = x && /Super Admin/.test(x.message || '') ? x.message : failMsg(x); } finally { opBusy = false; if (sb) sb.disabled = false; }
 };
 
