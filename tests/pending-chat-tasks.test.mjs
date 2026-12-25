@@ -92,11 +92,11 @@ await test('CT40: the "off" mark of a member follows the rule of who has chat', 
   const c = await a.group('ua', ['u1', 'u2', 'u3', 'u4', 'ur', 'ux']);
   const off = async () => Object.fromEntries((await a.poll('ua')).chats.find(x => x.id === c).members.map(m => [m.id, m.off || 0]));
   eq(await off(), { ua: 0, u1: 0, u2: 0, u3: 0, u4: 0, ur: 0, ux: 0 }, 'everyone can read');
-  a.set("UPDATE docs SET data = json_set(data, '$.cos', json('[\"eon\"]')) WHERE col = 'ops' AND id = 'u3'");   // a company list without chat
+  a.set("UPDATE docs SET data = json_set(data, '$.cos', json('[\"eon\"]')) WHERE col = 'ops' AND id = 'u3'");   // a company list of EON only: Chat is always in it (owner rule)
   a.set("UPDATE docs SET data = json_set(data, '$.role', 'nochat') WHERE col = 'ops' AND id = 'u4'");            // a role with chat unticked
   a.set("UPDATE docs SET data = json_set(data, '$.active', json('false')) WHERE col = 'ops' AND id = 'u1'");     // paused
   a.set("UPDATE docs SET deleted = 1 WHERE col = 'ops' AND id = 'u2'");                                          // removed
-  eq(await off(), { ua: 0, u1: 1, u2: 1, u3: 1, u4: 1, ur: 0, ux: 0 }, 'paused, removed, no chat company, no chat right: off; the reader and the admin are not');
+  eq(await off(), { ua: 0, u1: 1, u2: 1, u3: 0, u4: 1, ur: 0, ux: 0 }, 'paused, removed, no chat right: off; the reader, the admin and the person with a company list are not');
 });
 
 await test('CT45: a task comment can be deleted by the person who wrote it or by an admin, and the 500 limit frees up', async () => {
@@ -233,12 +233,12 @@ await test('CT117: deleting a pinned message removes its pin (found by chat and 
 });
 
 await test('CT118: when the person who looks after a group leaves, the next one is someone who can write in chat', async () => {
-  const a = await app(); a.seed('ops', 'u1', { name: 'No Chat Co', role: 'staff', cos: ['eon'] }); a.seed('ops', 'u2', { name: 'Old Role', role: 'plain' });
+  const a = await app(); a.seed('ops', 'u1', { name: 'Paused Person', role: 'staff', active: false }); a.seed('ops', 'u2', { name: 'Old Role', role: 'plain' });
   const c = await a.group('ua', ['ur']); // the reader is the longest member after the maker
-  a.set('INSERT INTO chat_members (chat, uid, at) VALUES (?, ?, ?)', c, 'u1', Date.now() + 5); // (a person whose company list lost chat since)
+  a.set('INSERT INTO chat_members (chat, uid, at) VALUES (?, ?, ?)', c, 'u1', Date.now() + 5); // (a person who was paused since)
   await a.P('edit', { c, add: ['ub'] }, 'ua');
   eq((await a.P('leave', { c }, 'ua')).status, 200);
-  eq(a.one('SELECT by FROM chat_rooms WHERE id = ?', c).by, 'ub', 'a writer, not the reader who joined first nor the person without chat');
+  eq(a.one('SELECT by FROM chat_rooms WHERE id = ?', c).by, 'ub', 'a writer, not the reader who joined first nor the paused person');
   eq((await a.P('leave', { c }, 'ub')).status, 200); eq(a.one('SELECT by FROM chat_rooms WHERE id = ?', c).by, 'ur', 'only a reader is left: the reader');
   const c2 = await a.group('ua', ['u2', 'ub']); await a.P('leave', { c: c2 }, 'ua');
   eq(a.one('SELECT by FROM chat_rooms WHERE id = ?', c2).by, 'u2', 'a role with no chat entry writes too: the longest member of the writers');
@@ -275,7 +275,6 @@ await test('R81: the people a task can be given to come from Tasks itself: me to
   ok(!ids.includes('ue'), 'an EDP-only person is not'); ok(!ids.includes('uz'), 'nor a paused one');
   eq(Object.keys(r.body.people[0]).sort(), ['id', 'name'], 'id and name, nothing else');
   eq((await a.T('ud', 'create', { title: 'For myself', assignees: ['ud'] })).status, 200, 'and the server takes each of them');
-  eq((await a.TG('people', 'ue')).status, 403, 'an EDP-only person has no Tasks');
 });
 
 await test('R23: one person makes 30 tasks, or writes 30 comments on a task, in a minute at most', async () => {

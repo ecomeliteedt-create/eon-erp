@@ -1178,9 +1178,8 @@ const chatName = v => { const s = typeof v === 'string' ? v.replace(/\s+/g, ' ')
 const chatEGone = (env, c, uids) => ['chat_e_mute', 'chat_e_seen', 'chat_e_typing'].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE chat = ?1 AND uid IN (SELECT value FROM json_each(?2))`).bind(c, JSON.stringify(uids)));
 const chatEGoneSafe = async (env, c, uids) => { try { await env.DB.batch(chatEGone(env, c, uids)); } catch (e) { console.error('chat gone rows', e && e.message); } };
 // CT118: first someone who can write in chat (an admin, or a role whose chat right has "add"; a role with no chat entry has it), then someone who can
-// only read, last someone who cannot sign in to chat at all (deleted, paused, a company list without chat); among equals the longest member.
+// only read, last someone who cannot sign in at all (deleted, paused; Chat is in every user's company list); among equals the longest member.
 const CHAT_HEIR_RANK = `COALESCE((SELECT CASE WHEN json_extract(d.data, '$.role') IN ('admin', 'super') THEN 2
-  WHEN json_type(d.data, '$.cos') = 'array' AND NOT EXISTS (SELECT 1 FROM json_each(d.data, '$.cos') WHERE value = 'chat') THEN -1
   WHEN json_extract(d.data, '$.role') = 'viewer' THEN 0
   WHEN COALESCE((SELECT json_extract(rl.data, '$.rights.chat') FROM docs rl WHERE rl.col = 'roles' AND rl.id = COALESCE(json_extract(d.data, '$.role'), 'staff') AND rl.deleted = 0), 'vaed') LIKE '%a%' THEN 2 ELSE 0 END
   FROM docs d WHERE d.col = 'ops' AND d.id = chat_members.uid AND d.deleted = 0 AND COALESCE(json_extract(d.data, '$.active'), 1) != 0), -1)`;
