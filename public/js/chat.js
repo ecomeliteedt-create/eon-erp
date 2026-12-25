@@ -29,9 +29,9 @@ const tcWho = (c, id) => id === TC.me ? 'You' : ((c.all || c.members || []).find
 const tcIni = n => { const w = String(n || '?').trim().split(/\s+/), f = x => [...(x || '?')][0] || '?'; return (f(w[0]) + (w.length > 1 ? f(w[w.length - 1]) : '')).toUpperCase(); }; // [...x][0]: a whole sign, also an emoji (two code units)
 const tcHue = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
 const tcAv = (c, cls = '') => c.kind === 'g' ? `<span class="tcav g ${cls}" aria-hidden="true">👥</span>` : `<span class="tcav ${cls}" style="--h:${tcHue(tcTitle(c))}" aria-hidden="true" data-noi18n>${esc(tcIni(tcTitle(c)))}</span>`;
-const tcDayOf = t => ymd(new Date(t));
-const tcDayName = d => d === today() ? 'Today' : d === addDays(today(), -1) ? 'Yesterday' : fD(d);
-const tcWhen = t => { const d = tcDayOf(t); return d === today() ? fT(t) : d === addDays(today(), -1) ? 'Yesterday' : fD(d).slice(0, 6); };
+const tcDayOf = t => new Date(t - (window.cfClockOff || 0) + 19800000).toISOString().slice(0, 10); // CT38: the same day as the server (IST), whatever the device clock says
+const tcDayName = d => d === srvToday() ? 'Today' : d === addDays(srvToday(), -1) ? 'Yesterday' : fD(d);
+const tcWhen = t => { const d = tcDayOf(t); return d === srvToday() ? fT(t) : d === addDays(srvToday(), -1) ? 'Yesterday' : fD(d).slice(0, 6); };
 // Message text: everything is escaped; only http(s) links become links.
 function tcText(s) {
   return String(s || '').split(/(https?:\/\/[^\s<>"']+)/g).map((p, i) => { if (!(i % 2)) return esc(p);
@@ -70,8 +70,15 @@ TC_EV.chat = (e, x) => { const c = e.chat, prev = TC.chats[c.id]; c.all = c.memb
   if (c.id !== x.c && TC.M[c.id] && TC.M[c.id].loaded) { if (c.id === TC.open && tcShown()) tcLoad(c.id); else { const S = TC.M[c.id]; S.loaded = false; S.more = false; S.list = S.list.filter(m => m.pend); if (S.busy) S.again = true; } }
   else if (c.id !== x.c && x.since > 0 && TC.M[c.id] && TC.M[c.id].busy) TC.M[c.id].again = true; }; // its first page is on its way and may have been read before this change (a delete, a card): load once more // loaded again when it is opened; messages still to be sent (or not sent) stay
 TC_EV.msg = (e, x) => { x.msgs.push(e.m); };
+// CT1: another person is signed in on this tab (no reload): nothing of the last person stays in memory for the next one
+function tcUserChanged() {
+  TC.chats = {}; TC.M = {}; TC.open = ''; TC.v = 0; TC.first = true; TC.imgs = {}; TC.draft = {}; TC.people = []; TC.re = null; TC.ph = ''; TC_DR.re = {}; TC_DR.ph = {};
+  Object.values(TCA.urls).forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} }); TCA.urls = {}; TCA.playing = 0;
+  TCC.tasks = null; TCC.vid = 0; TCE.on = {}; TCE.typ = {}; TCE.men = {};
+}
 function tcTake(j, since) {
   if (j.reset) { TC.v = 0; TC.chats = {}; TC.M = {}; TC.first = true; TC.fails = 1; return; } // the server's numbers started again: load everything again on the next ask
+  if (j.me && TC.me && j.me !== TC.me) tcUserChanged();
   if (j.me) TC.me = j.me;
   const x = { since, c: j.c || '', msgs: [] }; let chg = false;
   for (const e of j.ev || []) { const f = TC_EV[e.k]; if (f) try { if (f(e, x) !== false) chg = true; } catch (err) { console.error(err); } }
@@ -107,10 +114,14 @@ function tcNotify(c) {
   if (!ntOn() || !document.hidden || typeof ntPop !== 'function') return;
   const who = tcWho(c, c.last.u); ntPop('💬 ' + (c.kind === 'g' ? tcTitle(c) + ' · ' + who : who) + ': ' + tcPrev(c, c.last));
 }
+const TC_READ = {}; // CT33: per chat, the read in flight and the newest message asked for while it was in flight
 async function tcRead(c, id) {
-  if (TC.reading) return; TC.reading = true;
-  try { const j = await tcApi('read', { c, id }); const s = TC.chats[c]; if (s) { s.seen = Math.max(s.seen || 0, j.seen || 0); s.unread = 0; tcBadge(); tcDrawList(); } } catch (e) {}
-  TC.reading = false;
+  const R = TC_READ[c]; if (R) { R.next = Math.max(R.next || 0, id); return; }
+  const S = TC_READ[c] = { next: 0 }; let want = id;
+  try { while (want) { S.next = 0;
+      try { const j = await tcApi('read', { c, id: want }); const s = TC.chats[c]; if (s) { s.seen = Math.max(s.seen || 0, j.seen || 0); if (!s.last || s.seen >= s.last.id) s.unread = 0; /* CT34: a message that came meanwhile stays counted */ tcBadge(); tcDrawList(); } } catch (e) {}
+      want = S.next > want ? S.next : 0; } }
+  finally { delete TC_READ[c]; }
 }
 
 /* ----- drawing ----- */
@@ -193,9 +204,10 @@ addEventListener('resize', tcSize);
 if (window.visualViewport) { visualViewport.addEventListener('resize', tcSize); visualViewport.addEventListener('scroll', tcSize); }
 
 /* ----- opening a chat, sending ----- */
+const TC_DR = { re: {}, ph: {} }; // CT35: the reply quote and the photo of each chat's draft
 function tcOpen(id) {
-  if (TC.open && $('tcIn')) TC.draft[TC.open] = $('tcIn').value;
-  TC.open = Object.prototype.hasOwnProperty.call(TC.chats, id) ? id : ''; TC.sel = 0; TC.re = null; TC.ph = ''; TC.sigM = null; $('tcDown').hidden = true;
+  if (TC.open && $('tcIn')) { TC.draft[TC.open] = $('tcIn').value; TC_DR.re[TC.open] = TC.re; TC_DR.ph[TC.open] = TC.ph; }
+  TC.open = Object.prototype.hasOwnProperty.call(TC.chats, id) ? id : ''; TC.sel = 0; TC.re = TC_DR.re[TC.open] || null; TC.ph = TC_DR.ph[TC.open] || ''; TC.sigM = null; $('tcDown').hidden = true;
   const c = TC.chats[TC.open]; TC.mark = c && c.unread ? c.seen || 0 : -1; // -1: no "New messages" line (0 = nothing of this chat was read yet: the line goes above its first message)
   $('tcIn').value = (c && TC.draft[c.id]) || ''; tcGrow();
   if (c && !(TC.M[c.id] && TC.M[c.id].loaded)) tcLoad(c.id);
@@ -262,7 +274,7 @@ $('tcMsgs').addEventListener('click', async e => {
   if (t.closest('#tcOlder')) return tcLoad(c.id, true);
   const row = t.closest('[data-m]'), m = row && S.list.find(x => String(x.id) === row.dataset.m);
   const pic = t.closest('[data-pic]'); if (pic && m) { const src = m.local || (typeof TC.imgs[m.id] === 'string' ? TC.imgs[m.id] : ''); if (src) { $('tcBigImg').src = src; $('tcBigDlg').showModal(); } return; }
-  const q = t.closest('[data-q]'); if (q) { const el = $('tcMsgs').querySelector(`[data-m="${q.dataset.q}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); } else toast('That message is further up. Show older messages to see it.'); return; }
+  const q = t.closest('[data-q]'); if (q) { const el = $('tcMsgs').querySelector(`[data-m="${q.dataset.q}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); } else return tcdJump(c.id, +q.dataset.q); return; } // CT47: older messages are loaded until it is there
   const a = t.closest('[data-ma]');
   if (a && m) { const k = a.dataset.ma; TC.sel = 0;
     if (k.startsWith('x:')) { const x = TC_ACT.find(y => y.id === k.slice(2)); tcDraw(); return x && x.run(c, m); }

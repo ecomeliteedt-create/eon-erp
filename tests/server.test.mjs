@@ -359,7 +359,7 @@ await test('edp: a user with only the EDP right gets no stock data and can save 
   ok(c5.has('products') && c5.has('txns') && c5.has('edp'), 'a user with EDP and stock rights gets both');
 });
 /* ---------- team chat ---------- */
-const PIC = 'data:image/jpeg;base64,' + 'A'.repeat(400);
+const PIC = 'data:image/jpeg;base64,/9j/4AAA' + 'A'.repeat(392); // made-up picture that starts with the JPEG signature (CT2)
 async function chatApp() {
   const a = await makeApp();
   a.seed('settings', 'main', { facs: ['Main'] });

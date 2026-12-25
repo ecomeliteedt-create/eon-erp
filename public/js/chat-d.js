@@ -133,7 +133,7 @@ function tcdMark(s, q) { // the found words in <mark>, everything escaped
 function tcdDrawRes() {
   const q = TCD.sq, R = TCD.sres.filter(h => TC.chats[h.c]), by = new Map(); R.forEach(h => { if (!by.has(h.c)) by.set(h.c, []); by.get(h.c).push(h); });
   let h = [...by].map(([cid, list]) => { const c = TC.chats[cid];
-    return `<section class="tcdgrp"><h3>${tcAv(c)}<b data-noi18n>${esc(tcTitle(c))}</b><small>${list.length}</small></h3>` + list.map(x => `<button type="button" class="tcdhit" data-hc="${esc(cid)}" data-hm="${esc(x.id)}"><span class="tcdhh"><b data-noi18n>${esc(tcWho(c, x.u))}</b><small>${esc(tcWhen(x.at))}${tcDayOf(x.at) === today() ? '' : ' · ' + esc(fT(x.at))}</small></span><span class="tcdhs" data-noi18n>${tcdMark(x.s, q)}</span></button>`).join('') + '</section>'; }).join('');
+    return `<section class="tcdgrp"><h3>${tcAv(c)}<b data-noi18n>${esc(tcTitle(c))}</b><small>${list.length}</small></h3>` + list.map(x => `<button type="button" class="tcdhit" data-hc="${esc(cid)}" data-hm="${esc(x.id)}"><span class="tcdhh"><b data-noi18n>${esc(tcWho(c, x.u))}</b><small>${esc(tcWhen(x.at))}${tcDayOf(x.at) === srvToday() ? '' : ' · ' + esc(fT(x.at))}</small></span><span class="tcdhs" data-noi18n>${tcdMark(x.s, q)}</span></button>`).join('') + '</section>'; }).join('');
   if (q.length < 2) h = '<p class="note">Type at least 2 letters. The search looks in the messages of your chats.</p>';
   else if (TCD.sbusy && !R.length) h = '<p class="note">Searching…</p>';
   else if (TCD.serr) h += `<p class="err">${esc(TCD.serr)}</p>`;

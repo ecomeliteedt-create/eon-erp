@@ -1053,7 +1053,7 @@ async function chatPeople(env) {
   const RD = {}, out = {};
   for (const r of roles) try { RD[r.id] = JSON.parse(r.data); } catch (e) {}
   for (const r of ops) { let o; try { o = JSON.parse(r.data); } catch (e) { continue; }
-    if (!o || o.active === false) continue;
+    if (!o || o.active === false || o.active === 0) continue; // CT5: active 0 (numeric, as the ops rows often hold it) is deactivated too
     if (levelOf(o) === 'admin' || (rightsOf(o, RD[o.role || 'staff'] || null).R.chat || '').includes('v')) out[r.id] = String(o.name || ''); }
   return out;
 }
@@ -1114,6 +1114,14 @@ async function chatImg(u, env, id) {
   const x = await chatOfMsg(env, u, id), r = x && !x.m.del ? await env.DB.prepare('SELECT data FROM chat_imgs WHERE msg = ?').bind(x.m.id).first() : null;
   return r ? json({ img: r.data }) : fail(404, 'not_found', 'Photo not found');
 }
+// CT2: a chat photo must hold real image bytes: the base64 is well formed and the first bytes are the image's own signature (JPEG FF D8 FF, PNG 89 'PNG', WebP RIFF....WEBP).
+const chatImgOk = s => { const i = s.indexOf(','), mime = s.slice(5, i).split(';')[0], b = s.slice(i + 1);
+  if (i < 0 || b.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b)) return false;
+  let h; try { h = atob(b.slice(0, 24)); } catch (e) { return false; }
+  if (mime === 'image/jpeg') return h.startsWith('\xff\xd8\xff');
+  if (mime === 'image/png') return h.startsWith('\x89PNG\r\n\x1a\n');
+  if (mime === 'image/webp') return h.startsWith('RIFF') && h.slice(8, 12) === 'WEBP';
+  return false; };
 async function chatSend(u, env, b) {
   const room = await chatRoom(env, u, b.c); if (!room) return chatGone();
   let text = typeof b.text === 'string' ? b.text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim() : '';
@@ -1122,7 +1130,7 @@ async function chatSend(u, env, b) {
   const kind = b.kind == null ? 'text' : String(b.kind); let meta = null;
   if (!Object.prototype.hasOwnProperty.call(CHAT_KINDS, kind)) return fail(400, 'invalid_argument', 'Unknown kind of message');
   const img = kind !== 'text' || b.img == null || b.img === '' ? null : b.img;
-  if (img != null && (typeof img !== 'string' || img.length > CHAT_IMG || !EDP_IMG.test(img))) return fail(400, 'invalid_argument', 'The photo was not accepted. Use a smaller photo.');
+  if (img != null && (typeof img !== 'string' || img.length > CHAT_IMG || !EDP_IMG.test(img) || !chatImgOk(img))) return fail(400, 'invalid_argument', 'The photo was not accepted. Use a smaller photo.');
   // the device's own id for this message: a retry of the same message answers with the saved one, before any file chunks are written (R59)
   const cid = typeof b.cid === 'string' && /^[\w-]{8,40}$/.test(b.cid) ? b.cid : null; // the device's own id for this message: sending it again (weak signal) does not post it twice
   const one = id => env.DB.prepare(CHAT_MSG('?2') + ' WHERE m.id = ?1').bind(id, u.op).first();
@@ -1132,7 +1140,7 @@ async function chatSend(u, env, b) {
   else if (!text && !img) return fail(400, 'invalid_argument', 'Write a message');
   if (kind === 'text') for (const f of CHAT_TEXT_META) { const r = await f(u, env, room, b, text); if (r && r.err) return fail(400, 'invalid_argument', r.err); if (r && r.meta) meta = JSON.stringify({ ...(chatMeta(meta) || {}), ...r.meta }); } // chat b (base change): a text message may carry checked extras (mentions)
   let re = null;
-  if (b.re != null) { re = await chatReOk(env, u, room.id, b.re); if (!re) return fail(400, 'invalid_argument', 'The message you reply to is not in this chat'); }
+  if (b.re != null) { re = await chatReOk(env, u, room.id, b.re, true); if (!re) return fail(400, 'invalid_argument', 'The message you reply to is not in this chat'); } // CT30: not a deleted one
   const now = Date.now(), slow = () => fail(429, 'rate_limited', 'Too many messages in a short time. Wait a minute and try again.');
   const over = async () => { const c = await env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(img), 0) AS p FROM chat_msgs WHERE uid = ? AND at > ?').bind(u.op, now - 60000).first(); return c.n >= CHAT_PER_MIN || (!!img && c.p >= CHAT_IMG_PER_MIN); };
   if (await over()) return slow();
@@ -1163,7 +1171,11 @@ async function chatDel(u, env, b) {
   if (!m) return fail(404, 'not_found', 'Message not found');
   // an admin who is a member of a group may remove any message in it (moderation); the chat is kept as the group it is
   if (m.uid !== u.op && !(u.level === 'admin' && x.room && x.room.kind === 'g')) return fail(403, 'permission_denied', 'You can delete only your own messages');
-  if (!m.del) await env.DB.batch([chatBump(env, m.chat), env.DB.prepare('UPDATE chat_msgs SET del = 1, body = NULL, meta = NULL, img = 0, ver = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE id = ?2').bind(m.chat, n), env.DB.prepare('DELETE FROM chat_imgs WHERE msg = ?').bind(n)]);
+  if (!m.del) await env.DB.batch([chatBump(env, m.chat), env.DB.prepare('UPDATE chat_msgs SET del = 1, body = NULL, meta = NULL, img = 0, ver = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE id = ?2').bind(m.chat, n), env.DB.prepare('DELETE FROM chat_imgs WHERE msg = ?').bind(n),
+    // CT11: the chat's newest pointer must not stay on the deleted message (the list would show "message deleted" for ever)
+    env.DB.prepare('UPDATE chat_rooms SET last = COALESCE((SELECT MAX(id) FROM chat_msgs WHERE chat = ?1 AND del = 0), 0) WHERE id = ?1 AND last = ?2').bind(m.chat, n),
+    // CT10: what the message kept (reactions, pin, task, poll votes) goes in the same batch as the delete, not after it
+    ...['chat_reacts', 'chat_pins', 'chat_tasks', 'chat_votes'].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE msg = ?1`).bind(n))]);
   return json({ ok: true });
 }
 // A direct chat with one user: there is one per pair, whoever opens it first.
@@ -1231,6 +1243,8 @@ const CHATA_MAX = 3_000_000, CHATA_VOICE_MAX = 1_000_000, CHATA_VOICE_S = 120, C
 // file endings that are accepted, and how such a file must begin where that is known (P = zip, O = old Office, else the letters)
 const CHATA_EXT = { pdf: '%PDF', xlsx: 'P', docx: 'P', pptx: 'P', odt: 'P', ods: 'P', odp: 'P', zip: 'P', xls: 'O', doc: 'O', ppt: 'O', csv: '', txt: '', rtf: '{\\rt', jpg: '\xff\xd8', jpeg: '\xff\xd8', png: '\x89PNG', webp: 'RIFF' };
 const CHATA_AUDIO = { 'audio/webm': '\x1a\x45\xdf\xa3', 'audio/ogg': 'OggS', 'audio/mp4': 'ftyp' };
+// CT6: the major brands an MP4 voice note may have (audio, or the generic ones). Not QuickTime (qt  ), HEIF (heic, mif1) or AVIF: those are not voice notes.
+const CHATA_MP4_AUDIO = ['M4A ', 'M4B ', 'mp41', 'mp42', 'isom', 'iso2'];
 const chataName = v => { let s = typeof v === 'string' ? v.normalize('NFC').replace(/[\u0000-\u001f\u007f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').replace(/^[.\s]+/, '').trim() : ''; const ext = (s.match(/\.([A-Za-z0-9]{1,5})$/) || [])[1] || '';
   if (s.length > 120) s = s.slice(0, 120 - ext.length - 1).trim() + '.' + ext; return { name: s, ext: ext.toLowerCase() }; };
 const chataHead = b64 => { try { return atob(b64.slice(0, 24)); } catch (e) { return ''; } };
@@ -1243,13 +1257,14 @@ async function chataStore(u, env, room, b, kind) {
   const head = chataHead(data); let meta, text;
   if (kind === 'voice') {
     const mime = String(f.mime || '').split(';')[0].trim().toLowerCase(), sig = CHATA_AUDIO[Object.prototype.hasOwnProperty.call(CHATA_AUDIO, mime) ? mime : ''], dur = Math.round(+f.dur);
-    if (!sig || !(mime === 'audio/mp4' ? head.slice(4, 8) === sig : head.startsWith(sig))) return { err: 'This recording cannot be used' };
+    if (!sig || !(mime === 'audio/mp4' ? head.slice(4, 8) === sig && CHATA_MP4_AUDIO.includes(head.slice(8, 12)) : head.startsWith(sig))) return { err: 'This recording cannot be used' };
     if (!(dur >= 1 && dur <= CHATA_VOICE_S + 2)) return { err: 'A voice note can be ' + CHATA_VOICE_S / 60 + ' minutes at most' };
     meta = { size, dur: Math.min(dur, CHATA_VOICE_S), mime }; text = '';
   } else {
     const { name, ext } = chataName(f.name), sig = Object.prototype.hasOwnProperty.call(CHATA_EXT, ext) ? CHATA_EXT[ext] : null;
     if (!name || sig == null) return { err: 'This kind of file cannot be sent. Allowed: PDF, Excel, CSV, Word, PowerPoint, text, ZIP and photos.' };
     if (sig && !head.startsWith(sig === 'P' ? 'PK' : sig === 'O' ? '\xd0\xcf\x11\xe0' : sig)) return { err: 'The file is not a real .' + ext + ' file' };
+    if (ext === 'webp' && head.slice(8, 12) !== 'WEBP') return { err: 'The file is not a real .webp file' }; // CT6: RIFF alone is also WAV or AVI
     meta = { name, ext, size }; text = typeof b.text === 'string' ? b.text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim() : '';
     if (text.length > CHAT_TEXT) return { err: 'The message is too long' };
     text = text || name; // without a caption the name is the message's text (the chat list shows it)
@@ -1343,7 +1358,8 @@ CHAT_GET.rx = async (u, env, url) => {
   const from = chatInt(url.searchParams.get('from') || '0'), to = chatInt(url.searchParams.get('to') || '0');
   if (from < 0 || to < from) return fail(400, 'invalid_argument', 'Bad range');
   const { results } = await env.DB.prepare('SELECT msg AS id, e, uid FROM chat_reacts WHERE chat = ?1 AND msg >= ?2 AND msg <= ?3 AND msg IN (SELECT x.id FROM chat_msgs x WHERE x.chat = ?1 AND x.id >= ?2 AND x.id <= ?3 AND x.del = 0 AND ' + chatVis('x', '?5') + ' ORDER BY x.id DESC LIMIT ?4) ORDER BY msg, at, uid').bind(room.id, from, to, CHATB_RX_SPAN, u.op).all();
-  return json({ c: room.id, r: chatbRx(results) });
+  const cnt = await env.DB.prepare('SELECT COUNT(*) AS n FROM chat_msgs x WHERE x.chat = ?1 AND x.id >= ?2 AND x.id <= ?3 AND x.del = 0 AND ' + chatVis('x', '?4')).bind(room.id, from, to, u.op).first(); // CT49
+  return json({ c: room.id, r: chatbRx(results), more: (cnt ? cnt.n : 0) > CHATB_RX_SPAN });
 };
 // POST /api/chat/react { id, e }: put my reaction e on the message, or take it off when it is there.
 CHAT_POST.react = async (u, env, b) => {
@@ -1365,10 +1381,13 @@ CHAT_POST.pin = async (u, env, b) => {
   if (!chatbBoss(u, room)) return fail(403, 'permission_denied', 'Only the person who looks after the group, or an admin in it, can pin messages');
   if (on && m.del) return fail(404, 'not_found', 'Message not found');
   if (!(await chatbRate(env, u, 'pin', CHATB_PIN_PER_MIN))) return chatbBusy();
-  if (!on) { await env.DB.batch([chatBump(env, room.id), env.DB.prepare('DELETE FROM chat_pins WHERE chat = ? AND msg = ?').bind(room.id, m.id)]); return json({ ok: true, on: false }); }
-  const res = await env.DB.batch([chatBump(env, room.id),
+  const had = await env.DB.prepare('SELECT 1 AS y FROM chat_pins WHERE chat = ? AND msg = ?').bind(room.id, m.id).first(); // CT26: a change that changes nothing bumps nothing
+  if (!on) { if (had) await env.DB.batch([chatBump(env, room.id), env.DB.prepare('DELETE FROM chat_pins WHERE chat = ? AND msg = ?').bind(room.id, m.id)]); return json({ ok: true, on: false }); }
+  if (had) return json({ ok: true, on: true });
+  const res = await env.DB.batch([
     env.DB.prepare('DELETE FROM chat_pins WHERE chat = ?1 AND msg IN (SELECT id FROM chat_msgs WHERE chat = ?1 AND del = 1)').bind(room.id), // pins of messages deleted since
     env.DB.prepare('INSERT OR IGNORE INTO chat_pins (chat, msg, by, at) SELECT ?1, ?2, ?3, ?4 WHERE (SELECT COUNT(*) FROM chat_pins WHERE chat = ?1) < ?5').bind(room.id, m.id, u.op, Date.now(), CHATB_PINS),
+    env.DB.prepare(`UPDATE chat_rooms SET ver = ${CHAT_NEXT} WHERE id = ?1 AND EXISTS (SELECT 1 FROM chat_pins WHERE chat = ?1 AND msg = ?2)`).bind(room.id, m.id), // the bump only when the pin is there (the cap may have refused it)
     env.DB.prepare('SELECT 1 AS y FROM chat_pins WHERE chat = ? AND msg = ?').bind(room.id, m.id)]);
   if (!res[3].results.length) return fail(400, 'invalid_argument', 'A chat can have ' + CHATB_PINS + ' pinned messages at most. Unpin one first.');
   return json({ ok: true, on: true });
@@ -1439,8 +1458,10 @@ async function chatcBusy(env, u) {
   const r = await env.DB.prepare('INSERT INTO chat_c_rate (uid, win, n) VALUES (?1, ?2, 1) ON CONFLICT(uid) DO UPDATE SET n = CASE WHEN win = excluded.win THEN n + 1 ELSE 1 END, win = excluded.win RETURNING n').bind(u.op, Math.floor(Date.now() / 60000)).first();
   return r && r.n > CHATC.ACTS ? fail(429, 'rate_limited', 'Too many changes in a short time. Wait a minute and try again.') : null;
 }
+const chatcCardOver = async (env, u, now) => ((await env.DB.prepare('SELECT COUNT(*) AS n FROM chat_msgs WHERE uid = ? AND at > ?').bind(u.op, now - 60000).first()).n >= CHAT_PER_MIN);
 const chatcOne = (env, u, id) => env.DB.prepare(CHAT_MSG('?2') + ' WHERE m.id = ?1').bind(id, u.op).first();
-const chatcMember = (env, c, uid) => typeof uid === 'string' && ID_RE.test(uid) ? env.DB.prepare('SELECT 1 AS y FROM chat_members WHERE chat = ? AND uid = ? AND gone = 0').bind(c, uid).first() : null;
+// CT8: the person must also be a user who can sign in now (not deleted, not deactivated): the same test as the rest of the app (active != 0)
+const chatcMember = (env, c, uid) => typeof uid === 'string' && ID_RE.test(uid) ? env.DB.prepare("SELECT 1 AS y FROM chat_members m JOIN docs d ON d.col = 'ops' AND d.id = m.uid AND d.deleted = 0 AND COALESCE(json_extract(d.data, '$.active'), 1) != 0 WHERE m.chat = ? AND m.uid = ? AND m.gone = 0").bind(c, uid).first() : null;
 // Post a card as a message of the chat (the same steps and the same per-minute limit as a normal message). more(now) = the statements that save
 // the card's own row; in them the new message's id is (SELECT last FROM chat_rooms WHERE id = <chat>).
 async function chatcCard(u, env, room, b, kind, text, meta, more) {
@@ -1451,14 +1472,21 @@ async function chatcCard(u, env, room, b, kind, text, meta, more) {
   const now = Date.now(), c = await env.DB.prepare('SELECT COUNT(*) AS n FROM chat_msgs WHERE uid = ? AND at > ?').bind(u.op, now - 60000).first();
   if (c.n >= CHAT_PER_MIN) return fail(429, 'rate_limited', 'Too many messages in a short time. Wait a minute and try again.');
   let res; try { res = await env.DB.batch([chatBump(env, room.id),
-    env.DB.prepare('INSERT INTO chat_msgs (chat, uid, at, body, img, re, ver, cid, kind, meta) VALUES (?1, ?2, ?3, ?4, 0, ?5, (SELECT ver FROM chat_rooms WHERE id = ?1), ?6, ?7, ?8)').bind(room.id, u.op, now, text, re, cid, kind, JSON.stringify(meta)),
+    env.DB.prepare('INSERT INTO chat_msgs (chat, uid, at, body, img, re, ver, cid, kind, meta) SELECT ?1, ?2, ?3, ?4, 0, ?5, (SELECT ver FROM chat_rooms WHERE id = ?1), ?6, ?7, ?8 WHERE EXISTS (SELECT 1 FROM chat_members WHERE chat = ?1 AND uid = ?2 AND gone = 0) AND (SELECT COUNT(*) FROM chat_msgs WHERE uid = ?2 AND at > ?9 - 60000) < ' + CHAT_PER_MIN).bind(room.id, u.op, now, text, re, cid, kind, JSON.stringify(meta), now), // CT9: membership and the per-minute limit are checked in the save itself
     env.DB.prepare('UPDATE chat_rooms SET last = (SELECT MAX(id) FROM chat_msgs WHERE chat = ?1) WHERE id = ?1').bind(room.id),
     env.DB.prepare('UPDATE chat_members SET seen = (SELECT last FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND uid = ?2').bind(room.id, u.op),
     ...more(now), env.DB.prepare('SELECT last FROM chat_rooms WHERE id = ?').bind(room.id)]); }
   catch (e) { // the same card arrived twice at the same moment (index chat_msgs_cid): nothing of this batch was saved; answer with the one that was
     const had = cid ? await env.DB.prepare('SELECT id FROM chat_msgs WHERE chat = ? AND uid = ? AND cid = ?').bind(room.id, u.op, cid).first() : null;
-    if (had) return json({ ok: true, msg: chatMsg(await chatcOne(env, u, had.id)) }); throw e; }
-  return json({ ok: true, msg: chatMsg(await chatcOne(env, u, res[res.length - 1].results[0].last)) });
+    if (had) return json({ ok: true, msg: chatMsg(await chatcOne(env, u, had.id)) });
+    if (!(await chatRoom(env, u, room.id))) return chatGone(); // removed from the chat while the card was on its way
+    if (await chatcCardOver(env, u, now)) return fail(429, 'rate_limited', 'Too many messages in a short time. Wait a minute and try again.');
+    throw e; }
+  const got = await chatcOne(env, u, res[res.length - 1].results[0].last);
+  if (!got || got.uid !== u.op || got.at !== now) { // the card was not saved (membership or limit changed at that moment): say so, do not answer with another message
+    if (!(await chatRoom(env, u, room.id))) return chatGone();
+    return fail(429, 'rate_limited', 'Too many messages in a short time. Wait a minute and try again.'); }
+  return json({ ok: true, msg: chatMsg(got) });
 }
 // The card's message takes the task's present state (and the chat's new change number), in the same batch as the change.
 const chatcTaskSync = (env, c, id) => env.DB.prepare("UPDATE chat_msgs SET body = (SELECT title FROM chat_tasks WHERE msg = ?1), meta = (SELECT json_object('title', title, 'to', to_uid, 'due', due, 'st', st, 'db', done_by, 'da', done_at) FROM chat_tasks WHERE msg = ?1), ver = (SELECT ver FROM chat_rooms WHERE id = ?2) WHERE id = ?1 AND del = 0").bind(id, c);
@@ -1532,7 +1560,7 @@ async function chatcPollNew(u, env, b) {
   const q = chatcText(b.q, CHATC.Q), opts = Array.isArray(b.opts) && b.opts.length <= CHATC.OPTS ? b.opts.map(o => chatcText(o, CHATC.OPT)) : null;
   if (!q) return fail(400, 'invalid_argument', 'Write the question (' + CHATC.Q + ' letters at most)');
   if (!opts || opts.length < 2 || opts.some(o => !o) || new Set(opts.map(o => o.toLowerCase())).size !== opts.length) return fail(400, 'invalid_argument', 'Give 2 to ' + CHATC.OPTS + ' different options (' + CHATC.OPT + ' letters each at most)');
-  return await chatcCard(u, env, room, { cid: b.cid }, 'poll', q, { q, opts, multi: b.multi ? 1 : 0, closed: 0, votes: {} }, () => []);
+  return await chatcCard(u, env, room, { cid: b.cid, re: b.re }, 'poll', q, { q, opts, multi: b.multi ? 1 : 0, closed: 0, votes: {} }, () => []);
 }
 const chatcPoll = async (env, u, id) => { const x = await chatOfMsg(env, u, id); if (!x || x.m.kind !== 'poll' || x.m.del) return null;
   const r = await env.DB.prepare('SELECT meta FROM chat_msgs WHERE id = ?').bind(x.m.id).first(), meta = chatMeta(r && r.meta); return meta && Array.isArray(meta.opts) ? { m: x.m, meta } : null; };
@@ -1542,6 +1570,8 @@ async function chatcVote(u, env, b) {
   if (p.meta.closed) return fail(400, 'invalid_argument', 'This poll is closed');
   const o = Array.isArray(b.opts) && b.opts.length <= CHATC.OPTS && b.opts.every(i => Number.isInteger(i) && i >= 0 && i < p.meta.opts.length) ? [...new Set(b.opts)].sort((a, c) => a - c) : null;
   if (!o || (!p.meta.multi && o.length > 1)) return fail(400, 'invalid_argument', p.meta.multi ? 'Choose from the options of this poll' : 'Choose one option');
+  const prev = await env.DB.prepare('SELECT opts FROM chat_votes WHERE msg = ? AND uid = ?').bind(p.m.id, u.op).first();
+  if ((!o.length && !prev) || (o.length && prev && prev.opts === JSON.stringify(o))) return json({ ok: true, msg: chatMsg(await chatcOne(env, u, p.m.id)) }); // CT32: nothing changes, nothing is written, nobody is told
   const busy = await chatcBusy(env, u); if (busy) return busy;
   const open = "COALESCE(json_extract((SELECT meta FROM chat_msgs WHERE id = ?1 AND del = 0), '$.closed'), 1) = 0"; // checked again inside the batch: a vote cannot slip in after the close
   await env.DB.batch([chatBump(env, p.m.chat),
@@ -1597,6 +1627,7 @@ CHAT_KINDS.dlink = async (u, env, room, b) => {
   }
   if (t === 'so' || t === 'po') {
     if (!has(u, t, 'v')) return no;
+    const ofs = Array.isArray(o.facs) ? o.facs.map(String) : []; if (u.facs && ofs.length && !ofs.some(f => u.facs.includes(f))) return no; // CT3: an order in none of my facilities is not linked
     const n = chatdCode(o.no); if (!n) return no;
     return { text: (t === 'so' ? 'Sales order ' : 'Purchase order ') + n, meta: { t, id, n } };
   }
@@ -1716,7 +1747,7 @@ CHAT_POST.emute = async (u, env, b) => {
 CHAT_POST.etyping = async (u, env, b) => {
   const room = await chatRoom(env, u, b.c); if (!room) return chatGone();
   const now = Date.now(), on = b.on !== false && b.on !== 0, k = room.id + '|' + u.op, last = CHAT_E.typ.get(k) || 0;
-  if (on ? now - last < CHAT_E.TYPE_GAP : last === -1) return json({ ok: true }); // said a moment ago
+  if (on && now - last < CHAT_E.TYPE_GAP) return json({ ok: true }); // said a moment ago. CT22: "stopped" is always written: another instance may have started typing since this one last saw it
   if (CHAT_E.typ.size > 5000) CHAT_E.typ.clear(); CHAT_E.typ.set(k, on ? now : -1);
   await env.DB.prepare(`INSERT INTO chat_e_typing (chat, uid, at) VALUES (?1, ?2, ?3) ON CONFLICT(chat, uid) DO UPDATE SET at = excluded.at
     WHERE (excluded.at = 0 AND chat_e_typing.at > 0) OR excluded.at - chat_e_typing.at >= ?4`).bind(room.id, u.op, on ? now : 0, CHAT_E.TYPE_GAP).run();
@@ -1752,7 +1783,7 @@ const chatEEvents = async (u, env, x) => {
     const m = {}; if (live.length) for (const r of res[i0 + 3].results) if (r.until === 0 || r.until > now) m[r.chat] = r.until;
     if (Object.keys(m).length) { const at = {}, q = live.filter(r => Object.prototype.hasOwnProperty.call(m, r.id) && r.unread > 0).slice(0, 10);
       if (q.length) { const like = '%"' + me.replace(/[\\%_]/g, '\\$&') + '"%'; // a muted chat with unread messages: is one of them a mention of me?
-        const rs = await env.DB.batch(q.map(r => env.DB.prepare("SELECT m.id, m.meta FROM chat_msgs m WHERE m.chat = ?1 AND m.id > ?2 AND m.uid != ?3 AND m.del = 0 AND " + chatVis('m', '?3') + " AND (m.meta LIKE ?4 ESCAPE '\\' OR m.meta LIKE '%\"all\":1%') ORDER BY m.id DESC LIMIT 20").bind(r.id, r.seen, me, like)));
+        const rs = await env.DB.batch(q.map(r => env.DB.prepare("SELECT m.id, m.meta FROM chat_msgs m WHERE m.chat = ?1 AND m.id > ?2 AND m.uid != ?3 AND m.del = 0 AND m.kind = 'text' AND " + chatVis('m', '?3') + " AND (m.meta LIKE ?4 ESCAPE '\\' OR m.meta LIKE '%\"all\":1%') ORDER BY m.id DESC LIMIT 20").bind(r.id, r.seen, me, like)));
         q.forEach((r, i) => { const hit = rs[i].results.find(y => chatEMention(chatMeta(y.meta), me)); if (hit) at[r.id] = hit.id; }); }
       ev.push({ k: 'emute', m, at }); }
     return ev;
@@ -1800,7 +1831,7 @@ async function chat(u, env, request, url, parts) {
   if (!has(u, 'chat', 'v')) return fail(403, 'permission_denied', 'Chat is not switched on for your role');
   const b = parts[1] || '', get = request.method === 'GET' || request.method === 'HEAD';
   if (get) {
-    if (b === 'poll') return await chatPoll(u, env, url);
+    if (b === 'poll') return request.method === 'GET' ? await chatPoll(u, env, url) : fail(405, 'method_not_allowed', 'Use GET', { allow: 'GET' }); // CT27: the poll writes (presence, announcement joins): HEAD must not run it
     if (b === 'msgs') return await chatMsgs(u, env, url);
     if (b === 'img' && parts[2]) return await chatImg(u, env, parts[2]);
     if (Object.prototype.hasOwnProperty.call(CHAT_GET, b)) return await CHAT_GET[b](u, env, url, parts);
@@ -1926,12 +1957,14 @@ async function taskVals(env, b, was) {
   if (!was) {
     o.status = b.status == null ? 'todo' : b.status; if (!TASK_STATUS.has(o.status)) return { err: 'Unknown status' };
     o.source = b.source == null ? 'manual' : b.source; if (!TASK_SRC.has(o.source)) return { err: 'Unknown source' };
+    o.source = 'manual'; // CT16: a task made here is a manual one: "Open in chat" is only for tasks that really came from a chat (chat_tasks)
   }
   if (!was || given('priority')) { o.priority = b.priority == null ? 'normal' : b.priority; if (!TASK_PRI.has(o.priority)) return { err: 'Unknown priority' }; }
   if (!was || given('repeat')) { o.repeat = b.repeat == null ? 'never' : b.repeat; if (!TASK_REP.has(o.repeat)) return { err: 'Unknown repeat' }; }
   if (!was || given('due')) { const d = b.due == null ? '' : b.due; if (d !== '' && (typeof d !== 'string' || !dateOk(d))) return { err: 'Enter a real due date (YYYY-MM-DD)' }; o.due = d; }
   if (!was || given('due_time')) { const t = b.due_time == null ? '' : b.due_time; if (t !== '' && (typeof t !== 'string' || !TASK_TIME.test(t))) return { err: 'Enter the time as HH:MM' }; o.due_time = t; }
   if (((o.due !== undefined ? o.due : was.due) || '') === '' && (o.due_time !== undefined ? o.due_time : was.due_time)) return { err: 'Set a due date to go with the time' };
+  if ((!was || given('repeat') || given('due')) && (o.repeat !== undefined ? o.repeat : was.repeat) !== 'never' && ((o.due !== undefined ? o.due : was.due) || '') === '') return { err: 'Set a due date for repeating tasks' }; // CT15: the next one is due a day or a week after this date
   if (!was || given('project_id')) {
     const p = b.project_id == null || b.project_id === '' ? null : b.project_id;
     if (p !== null && (typeof p !== 'string' || !TASK_ID.test(p) || !(await env.DB.prepare('SELECT id FROM task_projects WHERE id = ?1').bind(p).first()))) return { err: 'Choose a project from the list' };
@@ -1952,6 +1985,7 @@ async function taskVals(env, b, was) {
     if (!Array.isArray(list) || list.length > TASK_MAX.items) return { err: 'A task can have 50 checklist items at most' };
     o.items = list.map(x => (typeof x === 'string' ? x.trim() : ''));
     if (o.items.some(t => !t || t.length > TASK_MAX.itemText || TASK_CTRL.test(t))) return { err: 'Checklist items are 1 to 200 letters' };
+    if (o.repeat !== 'never' && o.status === 'done') o.status = 'todo'; // CT16: a repeat starts open, so that finishing it makes the next one
   }
   return { v: o };
 }
@@ -2001,12 +2035,12 @@ async function taskStatus(u, env, b) {
   const was = await taskOf(env, u, b.id); if (!was) return taskGone();
   if (typeof b.status !== 'string' || !TASK_STATUS.has(b.status)) return taskErr('Unknown status');
   if (b.status === was.status) return json({ task: (await taskLoad(env, was.id, false)).task });
-  const now = Date.now(), done = b.status === 'done', st = [];
+  const now = Date.now(), done = b.status === 'done', st = []; let nid = null;
   st.push(env.DB.prepare('UPDATE tasks SET status = ?1, done_at = ?2, updated_at = ?3 WHERE id = ?4').bind(b.status, done ? now : null, now, was.id));
   st.push(taskActQ(env, was.id, u.op, done ? 'moved to Done' : was.status === 'done' ? 'reopened, moved to ' + TASK_LBL[b.status] : 'moved to ' + TASK_LBL[b.status], now));
   if (done && was.repeat && was.repeat !== 'never') { // a repeating task: the next one is made now, due after the day (or week) of this one
     const ids = JSON.stringify([was.id]), people = (await taskPeopleQ(env, ids).all()).results, items = (await taskItemsQ(env, ids).all()).results;
-    const base = was.due && dateOk(was.due) ? was.due : istToday(), due = addDays(base, was.repeat === 'weekly' ? 7 : 1), nid = taskNew();
+    const base = was.due && dateOk(was.due) ? was.due : istToday(), due = addDays(base, was.repeat === 'weekly' ? 7 : 1); nid = taskNew();
     st.push(env.DB.prepare(`INSERT INTO tasks (id, title, status, priority, due, due_time, project_id, by_uid, created_at, updated_at, done_at, repeat, description, source)
       VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?8, NULL, ?9, ?10, ?11)`).bind(nid, was.title, was.priority, due, was.due_time || '', was.project_id || null, was.by_uid, now, was.repeat, was.description || '', was.source || 'manual'));
     people.forEach(p => st.push(env.DB.prepare('INSERT OR IGNORE INTO task_assignees (task_id, uid) VALUES (?1, ?2)').bind(nid, p.uid)));
@@ -2014,7 +2048,7 @@ async function taskStatus(u, env, b) {
     st.push(taskActQ(env, nid, u.op, 'made as the next repeat, due ' + due, now), taskActQ(env, was.id, u.op, 'next repeat made, due ' + due, now));
   }
   await env.DB.batch(st);
-  return json({ task: (await taskLoad(env, was.id, false)).task });
+  return json({ task: (await taskLoad(env, was.id, false)).task, next_task: nid ? (await taskLoad(env, nid, false)).task : null });
 }
 async function taskComment(u, env, b) {
   if (typeof b.id !== 'string' || !b.id) return taskErr('Bad task id');

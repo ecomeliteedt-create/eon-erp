@@ -16,12 +16,12 @@ TC.quiet = tceMuted;
 TC.quietN = c => c.unread > 0 && (TCE.men[c.id] || 0) > (c.seen || 0) ? 1 : 0; // a muted chat that has an unread message calling me by name counts as 1 on the Chat button
 const tceOnline = id => (TCE.on[id] || 0) > tceNow() - TCE_ONLINE;
 const tceLast = id => { const t = TCE.on[id]; if (!t) return ''; if (tceOnline(id)) return 'online';
-  const at = t - TCE.off, d = tcDayOf(at); return d === today() ? 'last seen today at ' + fT(at) : d === addDays(today(), -1) ? 'last seen yesterday at ' + fT(at) : 'last seen ' + fD(d); };
+  const at = t - TCE.off, d = tcDayOf(at); return d === srvToday() ? 'last seen today at ' + fT(at) : d === addDays(srvToday(), -1) ? 'last seen yesterday at ' + fT(at) : 'last seen ' + fD(d); };
 const tceTypers = c => { const t = TCE.typ[c.id]; if (!t) return []; const now = Date.now(); return tcOthers(c).filter(m => t[m.id] && now - t[m.id] < TCE_TYP); };
 const tceFirst = n => String(n || '').split(' ')[0];
 const tceTypTx = (c, full) => { const w = tceTypers(c); return !w.length ? '' : c.kind !== 'g' && !full ? 'typing…' : w.length === 1 ? tceFirst(w[0].name) + ' is typing…' : w.length + ' people are typing…'; };
 const tceSet = (el, tx) => { if (el.dataset.t !== tx) { el.dataset.t = tx; el.textContent = tx; } }; // the page translator may change the words shown: what was set is kept beside them
-const tceWhen = t => { const d = tcDayOf(t); return d === today() ? `<span data-noi18n>${esc(fT(t))}</span>` : d === addDays(today(), -1) ? `<span>Yesterday</span> <span data-noi18n>${esc(fT(t))}</span>` : `<span>${esc(fD(d))}</span> <span data-noi18n>${esc(fT(t))}</span>`; };
+const tceWhen = t => { const d = tcDayOf(t); return d === srvToday() ? `<span data-noi18n>${esc(fT(t))}</span>` : d === addDays(srvToday(), -1) ? `<span>Yesterday</span> <span data-noi18n>${esc(fT(t))}</span>` : `<span>${esc(fD(d))}</span> <span data-noi18n>${esc(fT(t))}</span>`; };
 
 /* ----- what this file adds to the page (so the page file needs only the script tag) ----- */
 document.body.insertAdjacentHTML('beforeend', `<dialog id="tceInfoDlg" class="sm"><div class="dlg"><h2>Message info</h2><div class="tceq"><span id="tceInfoMsg" data-noi18n></span><small id="tceInfoAt"></small></div><div class="tcpl" id="tceInfoList"></div><p class="err" id="tceInfoErr"></p><div class="foot"><button type="button" id="tceInfoX">Close</button></div></div></dialog>
