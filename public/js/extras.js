@@ -288,7 +288,7 @@ function skuAcHi(i, scroll) {
   if (!skuAc.el || !skuAc.hits[i]) return; skuAc.on = i;
   skuAc.el.querySelectorAll('.skr').forEach(x => x.classList.toggle('on', +x.dataset.ski === i));
   const a = skuAc.hits[i], big = imgOf(a.p), pv = skuAc.el.querySelector('.skp');
-  if (pv) pv.innerHTML = `${big ? `<img src="${esc(big)}" alt="" referrerpolicy="no-referrer" onerror="this.outerHTML='<div class=&quot;skn&quot;>📷<small>Photo did not load</small></div>'">` : '<div class="skn">📷<small>No photo yet</small></div>'}<b>${esc(a.p.name)}</b><small>${esc([a.p.code, 'Size ' + a.s, a.p.color, a.p.brand].filter(Boolean).join(' · '))}</small><small>In stock: <b>${num(V.vt[a.k] || 0)}</b></small>`;
+  if (pv) pv.innerHTML = `${big ? `<img src="${esc(big)}" alt="" referrerpolicy="no-referrer" data-fb="skn">` : '<div class="skn">📷<small>No photo yet</small></div>'}<b>${esc(a.p.name)}</b><small>${esc([a.p.code, 'Size ' + a.s, a.p.color, a.p.brand].filter(Boolean).join(' · '))}</small><small>In stock: <b>${num(V.vt[a.k] || 0)}</b></small>`;
   if (scroll) { const row = skuAc.el.querySelector(`[data-ski="${i}"]`); row && row.scrollIntoView({ block: 'nearest' }); }
 }
 // search + build the list: only when the typed text changes

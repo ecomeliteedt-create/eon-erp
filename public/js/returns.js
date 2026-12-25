@@ -204,7 +204,13 @@ $('rtForm').onsubmit = async e => {
 };
 $('rtCancel').onclick = () => $('rtDlg').close();
 $('rtDel').onclick = async () => { const id = $('rtDlg').dataset.id, r = D.returns[id]; if (!r || !admin) return;
-  if (!(await confirm2('Delete this return?', `${r.awb} (${r.ch}, ${fD(r.date)}) is removed from the register.` + (rtTxn(r) ? ` Its stock entry ${rtTxn(r).no} stays: cancel that in Stock → Sales returns if the piece should not be in stock.` : ''), 'Delete'))) return;
+  if (!(await confirm2('Delete this return?', `${r.awb} (${r.ch}, ${fD(r.date)}) is removed from the register.` + (rtTxn(r) ? ` Its stock entry ${rtTxn(r).no} can be cancelled too: you will be asked next.` : ''), 'Delete'))) return;
+  // T83: the stock entry made from this return can be cancelled with it (its own confirmation; cancelled first, so a failure keeps the return)
+  const lt = rtTxn(r);
+  if (lt && live(lt) && (await confirm2('Also cancel the stock entry ' + lt.no + '?', 'The piece goes out of stock again, as a cancelled entry. Choose No to keep the stock entry.', 'Cancel it'))) {
+    const m = checkStock(lt, null); if (m) return toast('Cannot cancel the stock entry: ' + m);
+    try { await put('txns', lt.id, { ...strip(lt), status: 'cancelled', cancelReason: 'Return ' + r.awb + ' deleted', cancelledBy: me, cancelledAt: Date.now() }); } catch (x) { return toast(failMsg(x)); }
+  }
   try { await del('returns', id); logIt(`Deleted return ${r.awb}`); $('rtDlg').close(); toast('Return deleted: ' + r.awb); } catch (x) { toast(failMsg(x)); } refresh(); };
 
 $('rtSeg').onclick = e => { const b = e.target.closest('[data-rt]'); if (!b) return; RT.seg = b.dataset.rt; RT.lim = 200; $('rtBody').innerHTML = ''; refresh(); };

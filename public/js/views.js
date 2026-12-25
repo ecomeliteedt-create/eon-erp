@@ -335,7 +335,7 @@ function drawGallery() {
   $('galGrid').innerHTML = ps.slice(0, galLim).map(p => { const ok = hasPhoto(p), u = safeImg(p.img) || webImg(p.imgUrl), st = (p.sizes || []).reduce((a, s) => a + (V.vt[p.id + '|' + s] || 0), 0);
     const sl = pSel(p.id);
     return `<div class="gtile${sl ? ' on' : ''}${ok ? '' : ' miss'}" data-gp="${esc(p.id)}"><input type="checkbox" data-gsel="${esc(p.id)}"${sl === 'all' ? ' checked' : ''}${sl === 'some' ? ' data-part="1"' : ''} aria-label="Select ${esc(p.code)}">
-      ${ok ? `<img src="${esc(u)}" alt="${esc(p.name)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.outerHTML='<div class=&quot;gph&quot;>📷<br>Photo link broken</div>'">` : `<div class="gph">📷<br>No photo${canS('catalog', 'e') ? '<small>tap to add</small>' : ''}</div>`}
+      ${ok ? `<img src="${esc(u)}" alt="${esc(p.name)}" loading="lazy" referrerpolicy="no-referrer" data-fb="gph">` : `<div class="gph">📷<br>No photo${canS('catalog', 'e') ? '<small>tap to add</small>' : ''}</div>`}
       <b title="${esc(p.name)}">${esc(p.name)}</b><small>Code ${esc(p.code)} · ${num(st)} pcs</small>
       <div class="gacts"><button type="button" data-glbl="${esc(p.id)}" title="Labels for all sizes">🏷 Labels</button>${canS('catalog', 'e') ? `<button type="button" data-pedit="${esc(p.id)}">Edit</button>` : ''}${canS('catalog', 'a') /* copy needs the Add right */ ? `<button type="button" data-pcopy="${esc(p.id)}" title="New colour or style from this one">Copy</button>` : ''}</div></div>`; }).join('') || '<p class="note" style="padding:20px">No products match.</p>';
   $('galGrid').querySelectorAll('[data-part]').forEach(c => c.indeterminate = true);
@@ -984,7 +984,7 @@ async function lblPrint(list, fmt, t, F, extra) {
   const L = lblOf(fmt), pw = fmt === 'a4' ? 210 : L.page[0], ph = fmt === 'a4' ? 297 : L.page[1];
   const body = lblPages(list, L).map(pg => `<div class="pg">${pg.map((k, i) => { const [x, y] = cellXY(L, i); return `<div class="cell" style="left:${r2(x)}mm;top:${r2(y)}mm">${lblHtml(lblOps(k, L, F, t, extra), L)}</div>`; }).join('')}</div>`).join('');
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Labels</title><style>@page{size:${pw}mm ${ph}mm;margin:0}html,body{margin:0;padding:0}${LB_CSS}.pg{position:relative;width:${pw}mm;height:${ph}mm;overflow:hidden;page-break-after:always;break-after:page}.pg:last-child{page-break-after:auto;break-after:auto}.cell{position:absolute}</style></head><body>${body}</body></html>`;
-  if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) { const w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups to print.'); w.document.write(html.replace('</body>', '<script>window.onload=()=>setTimeout(()=>print(),300)<\/script></body>')); w.document.close(); return; }
+  if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) { const w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups to print.'); w.document.write(html); w.document.close(); setTimeout(() => { try { w.focus(); w.print(); } catch (e) {} }, 400); return; } /* T2: no script is written into the page (the CSP would block it) */
   const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(f);
   f.contentDocument.open(); f.contentDocument.write(html); f.contentDocument.close();
   await new Promise(r => { const imgs = [...f.contentDocument.images]; let n = imgs.length; if (!n) return r(); imgs.forEach(im => im.complete ? --n || r() : (im.onload = im.onerror = () => --n || r())); setTimeout(r, 3000); });
@@ -1116,10 +1116,15 @@ function drawDup() {
       ${both ? `<div class="dupw">⚠ More than one has stock: after merge it adds up to ${num(g.ps.reduce((a, p) => a + pStock(p), 0))}. If opening stock was entered twice, fix it with Physical count.</div>` : ''}</div>`; }).join('') + (gs.length > 80 ? `<p class="note">and ${gs.length - 80} more: merge these first, or search.</p>` : '')
     : `<p class="empty">${all.length ? 'Nothing matches the search.' : '✓ No duplicate products. Every item code is used once.'}</p>`;
 }
+// T16: a SKU change (conv line) from one style to another that is merged into it would become a change from a style to itself. Such a merge is refused.
+function convSelfBad(txns, ids) {
+  return Object.values(txns || {}).some(t => (t.lines || []).some(l => l && l.tpid != null && ids.has(String(l.pid)) && ids.has(String(l.tpid))));
+}
 async function mergeProds(keepId, dropIds) {
   dropIds = dropIds.filter(id => id !== keepId); // never merged into itself
   const K = D.products[keepId]; if (!K) throw new Error('missing');
   const drops = dropIds.map(id => D.products[id]).filter(Boolean), dropSet = new Set(drops.map(p => p.id));
+  if (convSelfBad(D.txns, new Set([keepId, ...dropSet]))) throw new Error('This merge would make a SKU change (style to style) into the same style. Nothing was changed. Change or cancel that SKU change first, then merge.');
   const np = { ...strip(K) }, alias = { ...(K.alias || {}) }, buy = buyMap(keepId);
   np.sizes = [...(K.sizes || [])]; np.sale = { ...(K.sale || {}) }; np.mrp = { ...(K.mrp || {}) }; np.binS = { ...(K.binS || {}) }; np.skuS = { ...(K.skuS || {}) };
   const empty = v => v == null || v === '';

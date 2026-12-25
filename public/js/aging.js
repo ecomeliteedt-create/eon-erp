@@ -179,6 +179,8 @@ async function agDupFix() {
 async function agTagOld() {
   if (agBusy) return;
   let un = agUntracked(); if (!un.u) return;
+  // T88: a user who cannot see buy prices would tag every piece with a buy price of 0 (and so value stock at 0). Only a user who sees money may do this.
+  if (!seeMoney) return toast('Only a user who can see buy prices can give IDs to old stock: otherwise the buy price of each piece is saved as 0. Ask an admin.');
   if (!(await confirm2(`Give IDs to ${num(un.u)} pieces?`, 'Each piece in stock without an ID gets one. Its age and buy price are taken from the oldest purchases still in stock (FIFO). You can print the labels next.', 'Give IDs'))) return;
   if (agBusy) return;
   // One device at a time, everywhere: a lock on the server, then the newest data, then count again.

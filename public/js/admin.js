@@ -383,6 +383,9 @@ $('bkJson').onclick = async () => { try { await logsReady(); } catch (e) { retur
   if (data.data.settings && data.data.settings.brand && data.data.settings.brand.logo) try { data.data.settings.brand = { ...data.data.settings.brand, logo: await logoData(data.data.settings.brand.logo) }; } catch (e) {}
   // bill photos are kept on the server only (not on every phone): fetched here for the backup
   if (typeof window.cfAtt === 'function') { toast('Adding bill photos to the backup…'); try { data.data.att = await window.cfAtt(); } catch (e) { if (!(await confirm2('Bill photos could not be read', 'Download the backup without bill photos?', 'Download'))) return; } }
+  // T79: the number counters go into the backup too (without them, a restore onto an empty database could hand out used piece IDs and invoice numbers)
+  if (typeof window.cfCounters !== 'function') return toast('This backup cannot hold the number counters yet. Reload the app and try again.');
+  try { data.counters = await window.cfCounters(); } catch (e) { return toast('Could not read the number counters. The backup was not made. Try again.'); }
   await save('erp-backup-' + today() + '.json', new TextEncoder().encode(JSON.stringify(data))); };
 $('bkXlsx').onclick = async () => { try { await load('xlsx'); } catch (e) { return toast('Could not load the Excel tool.'); }
   const wb = XLSX.utils.book_new(), add = (n, x) => { const ws = XLSX.utils.aoa_to_sheet([x.h, ...x.rows]); XLSX.utils.book_append_sheet(wb, ws, n); };
@@ -402,6 +405,7 @@ $('bkFile').onchange = async () => { const f = $('bkFile').files[0]; $('bkFile')
   // optional: also remove records made after the backup, to get back exactly to the backup
   const cols = Object.keys(b.data).filter(c => COLS_ADMIN.includes(c)), extra = cols.flatMap(c => Object.keys(D[c] || {}).filter(id => !b.data[c][id]).map(id => [c, id, null]));
   const wipeNew = extra.length && await confirm2(`Also delete ${num(extra.length)} newer record(s)?`, 'These records are not in the backup (made after it, or deleted in it). Delete them to get back exactly to the backup, or keep them.', 'Delete them too');
+  if (b.counters && typeof window.cfRestoreCounters === 'function') { try { await window.cfRestoreCounters(b.counters); } catch (e) { return toast('Could not restore the number counters. Nothing was restored.'); } } // T79: first, so no number is handed out twice
   let done = 0; window.cfBulk = true; // rows come in any order: the stock check runs when the restore is complete
   try { for (const [c, docs] of Object.entries(b.data)) { if (!COLS_ADMIN.includes(c) && c !== 'att') continue; const ent = Object.entries(docs), step = c === 'att' ? 5 : 200; // photos are big: a few at a time
       for (let i = 0; i < ent.length; i += step) { const part = ent.slice(i, i + step); await putMany(part.map(([id, v]) => [c, id, (({ id: _i, _at, ...r }) => r)(v)])); done += part.length; toast(`Restoring… ${done} of ${n}`); } }
@@ -463,13 +467,19 @@ function ssDrawUnk() {
     const q = ssStock(u.n); return `<div class="ssfac"><b>${esc(u.n)}</b><span class="note">${num(q)} pcs · ${num(u.txns.size)} entr${u.txns.size === 1 ? 'y' : 'ies'}${u.ops ? ` · ${u.ops} user${u.ops > 1 ? 's' : ''}` : ''}</span>
       <select data-ssto="${esc(u.n)}" aria-label="Move to"><option value="">Move to…</option>${targets.map(f => `<option>${esc(f)}</option>`).join('')}</select><button type="button" class="xs b-ind" data-ssmv="${esc(u.n)}">Move</button><button type="button" class="xs" data-ssadd="${esc(u.n)}" title="Keep it as a real facility">Add to list</button></div>`; }).join('')}</div>` : '';
 }
+// T81: a transfer between the two facilities would become a transfer from a facility to itself after the merge: refused, nothing is changed.
+function ssSelfTransferBad(txns, from, to) {
+  return Object.values(txns || {}).some(t => (t.lines || []).some(l => l && l.to != null && ((l.loc === from && l.to === to) || (l.loc === to && l.to === from))));
+}
 async function ssMove(from, to) {
+  if (ssSelfTransferBad(D.txns, from, to)) throw new Error('There are transfers between “' + from + '” and “' + to + '”. After the merge they would be transfers to the same facility. Nothing was changed. Cancel or correct those transfers first.');
   const swap = f => f === from ? to : f, ops = [];
   Object.values(D.txns).forEach(t => { if (!(t.lines || []).some(l => l.loc === from || l.to === from)) return;
     ops.push(['txns', t.id, { ...strip(t), lines: t.lines.map(l => ({ ...l, loc: swap(l.loc), ...(l.to != null ? { to: swap(l.to) } : {}) })) }]); });
   Object.values(D.tags || {}).forEach(g => { if (!(g.lines || []).some(l => l.loc === from)) return; ops.push(['tags', g.id, { ...strip(g), lines: g.lines.map(l => ({ ...l, loc: swap(l.loc) })) }]); });
   Object.values(D.ops).forEach(o => { if (!(o.facs || []).includes(from)) return; ops.push(['ops', o.id, { ...strip(o), facs: [...new Set(o.facs.map(swap))] }]); });
   Object.values(D.products).forEach(p => { if (p.loc === from) ops.push(['products', p.id, { ...strip(p), loc: to }]); });
+  Object.values(D.store || {}).forEach(i => { if (i.loc === from) ops.push(['store', i.id, { ...strip(i), loc: to }]); }); // T81: store items kept at the facility
   window.cfBulk = true; // admin fix: entries keep their numbers, dates and makers
   try { for (let i = 0; i < ops.length; i += 100) await putMany(ops.slice(i, i + 100)); } finally { window.cfBulk = false; }
   logIt(`Moved facility “${from}” into “${to}” (${ops.length} records)`); return ops.length;

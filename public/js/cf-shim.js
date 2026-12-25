@@ -10,7 +10,7 @@
     let el = document.getElementById('cfWall');
     if (!el) { el = document.createElement('div'); el.id = 'cfWall'; document.body.appendChild(el); }
     el.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#f6f7fb;display:flex;align-items:center;justify-content:center;font:15px system-ui,sans-serif;padding:20px';
-    el.innerHTML = '<div style="max-width:420px;background:#fff;border:1px solid #dde;border-radius:12px;padding:24px;text-align:center"><h2 style="margin:0 0 8px;color:#101828">' + title + '</h2><p style="color:#556">' + text + '</p><button style="margin-top:8px;padding:9px 18px;border-radius:8px;border:0;background:#4f46e5;color:#fff;font-weight:600;cursor:pointer" onclick="location.reload()">Try again</button></div>';
+    el.innerHTML = '<div style="max-width:420px;background:#fff;border:1px solid #dde;border-radius:12px;padding:24px;text-align:center"><h2 style="margin:0 0 8px;color:#101828">' + title + '</h2><p style="color:#556">' + text + '</p><button style="margin-top:8px;padding:9px 18px;border-radius:8px;border:0;background:#4f46e5;color:#fff;font-weight:600;cursor:pointer" data-reload="">Try again</button></div>';
   }
   // Sign-in screen: user name + PIN, checked on the server.
   function loginScreen(msg) {
@@ -107,6 +107,9 @@
   // A short lock all devices see (Give IDs): true when this device got it.
   window.cfLock = async (k, free) => (await (await api('lock', { method: 'POST', body: JSON.stringify(free ? { k, free: true } : { k, ms: 300000 }) })).json()).ok;
   // Admin backup: every bill photo, 100 at a time.
+  // T79: the number counters (piece IDs, GST invoice numbers) are in the backup; a restore only raises them
+  window.cfCounters = async () => (await (await api('counters')).json()).counters;
+  window.cfRestoreCounters = async c => { await api('counters', { method: 'POST', body: JSON.stringify({ counters: c }) }); };
   window.cfAtt = async () => { const out = {}; let after = '', more = true; while (more) { const j = await (await api('att?after=' + encodeURIComponent(after))).json(); j.docs.forEach(([id, d]) => { out[id] = d; after = id; }); more = j.more && j.docs.length; } return out; };
   let outShown = false;
   function signedOut() {
@@ -428,3 +431,10 @@ window.addEventListener('beforeinstallprompt', e => {
   document.body.appendChild(b); setTimeout(() => b.remove(), 20000);
 });
 window.addEventListener('appinstalled', () => { const b = document.getElementById('cfInst'); if (b) b.remove(); });
+
+/* T2: no inline event handlers (the Content-Security-Policy blocks them). Photos that do not load, and the "Try again" button. */
+document.addEventListener('error', e => { const t = e.target; if (!t || t.tagName !== 'IMG' || !t.dataset || !t.dataset.fb) return;
+  if (t.dataset.fb === 'thumb') { if (t.dataset.full) { t.src = t.dataset.full; t.removeAttribute('data-full'); } else t.outerHTML = '<span class="th ' + (t.dataset.cls || '') + '">📷</span>'; }
+  else if (t.dataset.fb === 'skn') t.outerHTML = '<div class="skn">📷<small>Photo did not load</small></div>';
+  else if (t.dataset.fb === 'gph') t.outerHTML = '<div class="gph">📷<br>Photo link broken</div>'; }, true);
+document.addEventListener('click', e => { if (e.target && e.target.closest && e.target.closest('[data-reload]')) location.reload(); });

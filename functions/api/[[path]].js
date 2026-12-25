@@ -30,7 +30,9 @@ const limits = env => ({ idle: (+env.SESSION_IDLE_S || 600) * 1000, max: (+env.S
 const RENEW = 60000; // the cookie is given again at most once a minute (sliding sign-in)
 // Security headers on every answer (worker.js uses the same list for the app files).
 // No script-src: the app uses inline handlers (onerror=...), which it would block.
-export const SEC = { 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': "frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'",
+// T2: the app has no inline scripts or inline event handlers (they are in js/cf-shim.js). 'unsafe-eval' is kept for the PDF, QR and ZIP libraries.
+export const CSP = "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
+export const SEC = { 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': CSP,
   'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'strict-transport-security': 'max-age=31536000; includeSubDomains',
   'permissions-policy': 'camera=(self), microphone=(self), geolocation=(), payment=()' }; // microphone: voice notes in team chat
 
@@ -55,6 +57,9 @@ async function pinOk(o, pin) { const h = await sha(o.salt + ':' + pin), s = Stri
   if (s.startsWith('p3$')) return same(await pbk(h, o.salt), s);
   if (s.startsWith('p2$')) return same(await pbk(h, o.salt, PBK, 'p2$'), s);
   return same(h, s); }
+// T6: a random session tag per PIN (was the first 12 characters of the stored PIN hash, which the cookie carried in clear).
+// Accounts without a stored tag keep the old tag until their PIN is next set or upgraded.
+const randTag = () => hex(crypto.getRandomValues(new Uint8Array(9)));
 const tagOf = o => (o.ptag || String(o.pin || '').slice(0, 12)) + (o.sv ? ':' + o.sv : '');
 const same = (a, b) => { if (a.length !== b.length) return false; let x = 0; for (let i = 0; i < a.length; i++) x |= a.charCodeAt(i) ^ b.charCodeAt(i); return x === 0; };
 
@@ -175,7 +180,7 @@ async function login(env, request, url) {
     if (await pinOk(o, pin)) {
       const st = [env.DB.prepare('DELETE FROM fails WHERE k IN (?, ?)').bind(keys[0], keys[2])]; // a right PIN clears this name's count
       if (!String(o.pin).startsWith('p3$')) { // upgrade the stored hash; the session tag stays the same
-        const ptag = o.ptag || String(o.pin).slice(0, 12), np = await pbk(await sha(o.salt + ':' + pin), o.salt);
+        const ptag = o.ptag || randTag(), np = await pbk(await sha(o.salt + ':' + pin), o.salt);
         st.push(env.DB.prepare("UPDATE docs SET data=json_set(data,'$.pin',?,'$.ptag',?) WHERE col='ops' AND id=?").bind(np, ptag, r.id));
       }
       st.push(env.DB.prepare("UPDATE docs SET data=json_set(data,'$.lastIn',?), seq=(SELECT COALESCE(MAX(seq),0)+1 FROM docs) WHERE col='ops' AND id=?").bind(now, r.id));
@@ -352,6 +357,29 @@ async function codeClash(env, ops) {
     if (was[id] === c) continue;
     (ops.newCodes = ops.newCodes || []).push(c);
     if (taken.some(r => r.c === c && r.id !== id && !gone.has(r.id))) return o.data.code;
+  }
+  return null;
+}
+
+// T101: a return's AWB / tracking number is unique (case and spaces ignored), also against other returns saved in the same write.
+// Returns the AWB that clashes, or null.
+async function awbClash(env, ops) {
+  const want = {}, mine = new Set(), gone = new Set();
+  for (const o of ops) {
+    if (o.col !== 'returns') continue;
+    if (o.del) { gone.add(String(o.id)); continue; }
+    if (!o.data || !o.data.awb) continue;
+    const n = String(o.data.awb).trim().toLowerCase();
+    mine.add(String(o.id));
+    if (want[n] && want[n] !== String(o.id)) return o.data.awb;
+    want[n] = String(o.id);
+  }
+  const nos = Object.keys(want); if (!nos.length) return null;
+  const inList = nos.map(() => '?').join(',');
+  const { results } = await env.DB.prepare(`SELECT id, lower(trim(json_extract(data,'$.awb'))) AS n FROM docs WHERE col='returns' AND deleted=0 AND lower(trim(json_extract(data,'$.awb'))) IN (${inList})`).bind(...nos).all();
+  for (const r of results) {
+    if (mine.has(String(r.id)) || gone.has(String(r.id))) continue; // the record itself, or deleted in this write
+    if (want[r.n]) return r.n;
   }
   return null;
 }
@@ -847,7 +875,8 @@ async function write(u, env, request) {
         if (!d.salt) d.salt = 's' + hex(crypto.getRandomValues(new Uint8Array(8)));
         d.pin = await sha(d.salt + ':' + p);
       } else if (d.pin && !/^p[23]\$/.test(String(d.pin))) return fail(400, 'invalid_argument', adm ? 'Admin PIN must be 6 to 8 digits. Reload the app and set the PIN again.' : 'PIN must be 4 to 8 digits');
-      if (d.pin) { if (!String(d.pin).startsWith('p3$')) { d.pin = await pbk(String(d.pin), String(d.salt || '')); } delete d.ptag; }
+      if (d.pin) { if (!String(d.pin).startsWith('p3$')) { d.pin = await pbk(String(d.pin), String(d.salt || '')); }
+        if (!was || was.pin !== d.pin) d.ptag = randTag(); else if (was.ptag) d.ptag = was.ptag; } // a new PIN ends the old sessions; the same PIN keeps them
       else { const w = was || {}; if (w.pin) { d.pin = w.pin; d.salt = w.salt; if (w.ptag) d.ptag = w.ptag; } }
       if (was && was.lastIn && !d.lastIn) d.lastIn = was.lastIn;
       // Kept by the server: the signed-out list, and the sign-out-everywhere number only goes up (a lower one would wake old cookies).
@@ -856,9 +885,10 @@ async function write(u, env, request) {
     }
   }
   if (!bulk) {
-    const [dup, nd] = await Promise.all([codeClash(env, ops), noClash(env, ops, old)]);
+    const [dup, nd, aw] = await Promise.all([codeClash(env, ops), noClash(env, ops, old), awbClash(env, ops)]);
     if (dup) return fail(400, 'invalid_argument', 'duplicate_code: item code “' + dup + '” is already used by another product');
     if (nd) return fail(400, 'invalid_argument', 'duplicate_no: number ' + nd + ' is already used. Change the number and save again.');
+    if (aw) return fail(400, 'invalid_argument', 'duplicate_awb: AWB / tracking number ' + aw + ' is already used by another return.');
   }
   // Staff without prices: keep each rate with its own item (rates are stored by line), new lines take the buy price.
   if (needCost.size) {
@@ -2171,6 +2201,21 @@ export async function onRequest(context) {
       if (!(n >= 1 && n <= (k === 'piece' ? 5000 : 10))) return fail(400, 'invalid_argument', 'n is out of range');
       const r = await env.DB.prepare("INSERT INTO counters (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = v + excluded.v RETURNING v").bind(k, n).first();
       return json({ from: r.v - n + 1, to: r.v });
+    }
+    // T79: the number counters (piece IDs, GST invoice numbers) go into the backup, and a restore never sets one lower than it is.
+    const CTR_RE = /^(piece|inv-[0-9-]{1,12})$/;
+    if (m === 'GET' && a === 'counters') {
+      if (u.level !== 'admin') return fail(403, 'permission_denied', 'Only an admin can read the counters');
+      const { results } = await env.DB.prepare("SELECT k, v FROM counters WHERE k = 'piece' OR k LIKE 'inv-%'").all();
+      return json({ counters: Object.fromEntries(results.filter(r => CTR_RE.test(r.k)).map(r => [r.k, +r.v || 0])) });
+    }
+    if (m === 'POST' && a === 'counters') {
+      if (u.level !== 'admin') return fail(403, 'permission_denied', 'Only an admin can restore the counters');
+      let j = {}; try { j = (await request.json()) || {}; } catch (e) {}
+      const list = Object.entries(j.counters && typeof j.counters === 'object' ? j.counters : {}).filter(([k, v]) => CTR_RE.test(k) && Number.isSafeInteger(+v) && +v >= 0 && +v < 1e12);
+      if (list.length > 100) return fail(400, 'invalid_argument', 'Too many counters');
+      await env.DB.batch(list.map(([k, v]) => env.DB.prepare("INSERT INTO counters (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = MAX(counters.v, excluded.v)").bind(k, +v)));
+      return json({ ok: true, n: list.length });
     }
     if (m === 'POST' && a === 'lock') { // a short lock every device sees, e.g. while "Give IDs" runs
       let j = {}; try { j = (await request.json()) || {}; } catch (e) {}
