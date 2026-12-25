@@ -13,6 +13,7 @@ const TCE_ONLINE = 120000, TCE_TYP = 5500, TCE_SEND = 4000;
 const tceNow = () => Date.now() + TCE.off; // the server's clock (presence and mute times are the server's)
 const tceMuted = c => { const u = c ? TCE.mute[c.id] : null; return u != null && (u === 0 || u > tceNow()); };
 TC.quiet = tceMuted;
+TC.quietN = c => c.unread > 0 && (TCE.men[c.id] || 0) > (c.seen || 0) ? 1 : 0; // a muted chat that has an unread message calling me by name counts as 1 on the Chat button
 const tceOnline = id => (TCE.on[id] || 0) > tceNow() - TCE_ONLINE;
 const tceLast = id => { const t = TCE.on[id]; if (!t) return ''; if (tceOnline(id)) return 'online';
   const at = t - TCE.off, d = tcDayOf(at); return d === today() ? 'last seen today at ' + fT(at) : d === addDays(today(), -1) ? 'last seen yesterday at ' + fT(at) : 'last seen ' + fD(d); };

@@ -36,7 +36,7 @@ function tcText(s) {
     const m = p.match(/^(.*?)([.,;:!?)\]]*)$/), u = m[1]; return /^https?:\/\/[^.\s]+/.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow">${esc(u)}</a>${esc(m[2])}` : esc(p); }).join('');
 }
 const tcPrev = (c, m) => !m ? '' : m.del ? 'Message deleted' : m.kind && m.kind !== 'text' ? (TC_KIND[m.kind] && TC_KIND[m.kind].prev ? String(TC_KIND[m.kind].prev(m, c) || '') : String(m.t || 'Message')).slice(0, 90) : (m.img ? '📷 ' + (m.t ? '' : 'Photo') : '') + String(m.t || '').replace(/\s+/g, ' ').slice(0, 90);
-const tcUnread = () => Object.values(TC.chats).reduce((a, c) => a + (TC.quiet && TC.quiet(c) ? 0 : c.unread || 0), 0); // TC.quiet(c): a muted chat is not counted (chat-e.js)
+const tcUnread = () => Object.values(TC.chats).reduce((a, c) => a + (TC.quiet && TC.quiet(c) ? (TC.quietN ? TC.quietN(c) : 0) : c.unread || 0), 0); // TC.quiet(c): a muted chat is not counted (chat-e.js)
 function tcBadge() {
   const n = tcOn() ? tcUnread() : 0, txt = n > 99 ? '99+' : String(n);
   ['tcTabN', 'tcBnN', 'tcMoreN'].forEach(id => { const el = $(id); if (!el) return; el.textContent = txt; el.hidden = !n || (id === 'tcMoreN' && !!$('bnChat') && !$('bnChat').classList.contains('hide')); });
@@ -55,7 +55,7 @@ function tcPoll() { // one request at a time; whoever asks while one is running 
   if (!tcOn()) { TC.on = false; return Promise.resolve(); }
   if (TC.p) return TC.p;
   const open = tab === 'chat' && TC.M[TC.open] && TC.M[TC.open].loaded ? TC.open : '', since = TC.v;
-  return TC.p = tcApi('poll?since=' + since + (open ? '&c=' + encodeURIComponent(open) : '') + (document.hidden ? '&bg=1' : '')).then(j => { TC.fails = 0; tcTake(j, since); },
+  return TC.p = tcApi('poll?since=' + since + (open ? '&c=' + encodeURIComponent(open) : '') + (document.hidden ? '&bg=1' : '')).then(j => { TC.fails = 0; tcTake(j, since); tcResend(); },
     e => { TC.fails++; if (e && (e.code === 'permission_denied' || e.code === 'unauthenticated')) { TC.on = false; tcBadge(); } }).finally(() => { TC.p = null; tcLoop(); });
 }
 const tcNow = async () => { if (TC.p) await TC.p; await tcPoll(); }; // after a change of my own: ask again, once the running request is back
@@ -210,9 +210,17 @@ async function tcPost1(c, m) {
     const S = TC.M[c]; if (j.msg.img && m.local) TC.imgs[j.msg.id] = m.local;
     if (S) { S.list = S.list.filter(x => x !== m && x.id !== m.id); tcMerge(S, [j.msg]); }
     const s = TC.chats[c]; if (s && (!s.last || s.last.id < j.msg.id)) s.last = { id: j.msg.id, u: j.msg.u, at: j.msg.at, kind: j.msg.kind, t: j.msg.t, img: j.msg.img, del: 0 };
-  } catch (e) { m.fail = true; if (e && e.code !== 'unavailable') { toast(failMsg(e)); if (e.code === 'not_found') tcPoll(); } }
+  } catch (e) { m.fail = true; m.net = !!(e && e.code === 'unavailable'); if (e && e.code !== 'unavailable') { toast(failMsg(e)); if (e.code === 'not_found') tcPoll(); } }
   if (tab === 'chat') tcDraw();
 }
+// Messages that could not go out because there was no connection are sent again by themselves once the connection is back
+// (the "online" event, or a refresh that got through). At most 6 own tries each; after that "tap to try again" stays. The server
+// knows each message by its device id (cid), so a message that did arrive the first time is not posted twice.
+function tcResend() {
+  if (navigator.onLine === false) return;
+  for (const c in TC.M) for (const m of TC.M[c].list) if (m.pend && m.fail && m.net && (m.tries = (m.tries || 0) + 1) <= 6) tcPost(c, m);
+}
+addEventListener('online', () => { tcResend(); tcPoll(); });
 // Send a message into a chat: it shows at once as "sending" and goes to the server. f = { text, img (data URL), re (a message), kind, meta }.
 function tcPush(cid0, f) {
   const c = TC.chats[cid0]; if (!c) return null;
