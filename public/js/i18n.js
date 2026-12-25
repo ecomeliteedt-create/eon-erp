@@ -1669,6 +1669,13 @@
     "Record a voice note|वॉइस नोट रिकॉर्ड करें|વૉઇસ નોટ રેકોર્ડ કરો",
     "Recording|रिकॉर्डिंग|રેકોર્ડિંગ",
     "(2 minutes at most)|(अधिकतम 2 मिनट)|(વધુમાં વધુ 2 મિનિટ)",
+    "Overdue|अतिदेय|મુદત વીતી ગયેલ",
+    "No project|कोई प्रोजेक्ट नहीं|કોઈ પ્રોજેક્ટ નથી",
+    "Voice note|वॉइस नोट|વૉઇસ નોટ",
+    "+ Add people|+ लोग जोड़ें|+ લોકો ઉમેરો",
+    "+ Add person|+ व्यक्ति जोड़ें|+ વ્યક્તિ ઉમેરો",
+    "For example: Count rack 4|उदाहरण: रैक 4 गिनें|ઉદાહરણ: રેક 4 ગણો",
+    "Everyone who has chat is already in this group.|चैट वाले सभी लोग पहले से इस ग्रुप में हैं।|ચેટ ધરાવતા બધા લોકો પહેલેથી આ ગ્રુપમાં છે.",
     /* team chat b: mentions, reactions, forward, pinned messages */
     "↪ Forward|↪ आगे भेजें|↪ આગળ મોકલો",
     "Forward|आगे भेजें|આગળ મોકલો",

@@ -72,11 +72,13 @@
     const box = g('lnTList');
     if (!safe(() => TK.ready, false)) { box.innerHTML = '<p class="ln-note">Loading tasks…</p>'; return; }
     if (safe(() => TK.err, '') && !safe(() => TK.all.length, 0)) { box.innerHTML = `<p class="ln-note ln-err">${esc(TK.err)}</p>`; return; }
-    const L2 = mineOpen().sort((a, b) => (a.due || '9999') < (b.due || '9999') ? -1 : (a.due || '9999') > (b.due || '9999') ? 1 : 0);
+    const PRI_W = { urgent: 0, high: 1, normal: 2, low: 3 }, cmp = (x, y) => x < y ? -1 : x > y ? 1 : 0;
+    const L2 = mineOpen().sort((a, b) => cmp(a.due || '9999', b.due || '9999') || cmp(a.due_time || '99:99', b.due_time || '99:99') || ((PRI_W[a.priority] ?? 2) - (PRI_W[b.priority] ?? 2)));
+    const more = L2.length - 60; // the list shows 60; the rest is said, not hidden silently
     box.innerHTML = L2.length ? L2.slice(0, 60).map(t => {
-      const od = !!t.due && t.due < tkToday();
+      const od = tkOver(t);
       return `<button type="button" class="ln-trow" data-tid="${esc(t.id)}"><b>${esc(t.title)}</b><small class="${od ? 'od' : ''}">${esc(tkDue(t))}</small></button>`;
-    }).join('') : '<p class="ln-note">No open tasks for you.</p>';
+    }).join('') + (more > 0 ? `<p class="ln-note">+${more} more: open Tasks for the full list</p>` : '') : '<p class="ln-note">No open tasks for you.</p>';
   }
 
   /* ---------- the Chat box: moved into the panel while the panel is open ---------- */
@@ -89,7 +91,7 @@
   }
   function leaveChat() {
     if (!L.inChat) return;
-    L.inChat = false; const tc = g('tc'), home = g('v-chat');
+    L.inChat = false; if (typeof tceStop === 'function') tceStop(); const tc = g('tc'), home = g('v-chat');
     if (tc && home) home.appendChild(tc);
     if (tc) tc.style.height = '';
     if (tab === 'chat') tcDraw();
@@ -113,6 +115,7 @@
     if (s === 'menu') { const f = g(L.canChat ? 'lnRowChat' : 'lnRowTasks'); f && f.focus(); }
     lnDraw();
   }
+  L.close = () => setState('closed'); // used by the chat before an ERP record opens over the screen
   function lnLoadTasks() {
     if (!signed() || !L.canTasks || typeof tkLoad !== 'function' || TK.busy) return;
     L.at = Date.now(); tkLoad(true);
@@ -172,6 +175,7 @@
       if (/^#tasks/.test(h) && L.st === 'tasks') setState('closed');
       lnDraw();
     });
+    document.addEventListener('click', e => { if (L.st === 'menu' && !e.target.closest('#ln')) setState('closed'); }); // a tap outside the menu closes it
     WIDE.addEventListener('change', lnSync);
     setInterval(lnSync, 2000);
     lnSync();

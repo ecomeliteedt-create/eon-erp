@@ -159,7 +159,7 @@ function tccDrawTasks() {
 }
 // Go to a task's card in its chat (older messages are loaded until it is found, a few pages at most).
 async function tccGoto(t) {
-  location.hash = 'chat/' + t.c;
+  tcGoto(t.c);
   for (let i = 0, pages = 0; i < 40; i++) {
     await new Promise(r => setTimeout(r, 150)); if (TC.open !== t.c || !tcShown()) return;
     const S = TC.M[t.c]; if (!S || !S.loaded || S.busy) continue;

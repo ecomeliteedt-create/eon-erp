@@ -26,14 +26,16 @@ TC_KIND.dlink = {
   html: (c, m) => { const x = m.meta || {}; return `<button type="button" class="tcdcard" data-dl="${esc(m.id)}" title="Open"><i aria-hidden="true">${TCD_IC[x.t] || '🔗'}</i><span><small>${esc(tcdType(x))}</small><b class="mono" data-noi18n>${esc(x.n || '')}</b></span><em aria-hidden="true">›</em></button>`; },
   prev: m => '🔗 ' + (m.meta && m.meta.n ? tcdType(m.meta) + ' ' + m.meta.n : m.t || 'Link') // the chat list and quotes have the server's text only
 };
+// Leave the Quick Access drawer before a record opens over the ERP screen (the drawer would stay on top of it).
+const tcdAway = () => { if (window.LN && LN.inChat && LN.close) LN.close(); };
 // Open the record a card points at: only what this user may see and this device holds.
 function tcdGo(x) {
   const no = () => toast('You do not have access to this.'), gone = () => toast('You do not have access to this, or it was deleted.');
   if (!x || edpOnly()) return no();
-  if (x.t === 'txn') { if (!TYPE[x.ty] || TYPE[x.ty].order || !canS(x.ty)) return no(); const t = D.txns[x.id]; if (!t) return gone(); if (!canS(t.type)) return no(); return openView(x.id); }
-  if (x.t === 'so' || x.t === 'po') { if (!canS(x.t)) return no(); if (!D[x.t][x.id]) return gone(); return openView(x.id, x.t); }
-  if (x.t === 'sku') { if (!tcdSeeSku()) return no(); const p = D.products[x.id]; if (!p || !(p.sizes || []).map(String).includes(String(x.s))) return gone(); return openHist(x.id, String(x.s), ''); }
-  if (x.t === 'pc') { if (!tcdSeeSku()) return no(); const n = +x.id; if (!n || !V.pc[n]) return gone(); return openPiece(n); }
+  if (x.t === 'txn') { if (!TYPE[x.ty] || TYPE[x.ty].order || !canS(x.ty)) return no(); const t = D.txns[x.id]; if (!t) return gone(); if (!canS(t.type)) return no(); tcdAway(); return openView(x.id); }
+  if (x.t === 'so' || x.t === 'po') { if (!canS(x.t)) return no(); if (!D[x.t][x.id]) return gone(); tcdAway(); return openView(x.id, x.t); }
+  if (x.t === 'sku') { if (!tcdSeeSku()) return no(); const p = D.products[x.id]; if (!p || !(p.sizes || []).map(String).includes(String(x.s))) return gone(); tcdAway(); return openHist(x.id, String(x.s), ''); }
+  if (x.t === 'pc') { if (!tcdSeeSku()) return no(); const n = +x.id; if (!n || !V.pc[n]) return gone(); tcdAway(); return openPiece(n); }
   no();
 }
 // the card is a button of its own: a tap on it opens the record (a tap beside it, on the bubble, shows Reply / Delete as for any message)
@@ -53,7 +55,8 @@ function tcdFind(text, exact) {
   ['so', 'po'].filter(k => canS(k)).forEach(k => Object.values(D[k]).filter(o => !q || (exact ? hit(o.no) : hit([o.no, o.party].join(' ')))).slice(0, exact ? 1 : 4).forEach(o => H.push({ meta: { t: k, id: o.id, n: String(o.no || '') }, sub: `${o.party || ''}${o.status ? ' · ' + o.status : ''}` })));
   return H.filter(h => h.meta.n);
 }
-const tcdSendLink = (c, meta) => tcPush(c.id, { kind: 'dlink', meta, text: tcdType(meta) + ' ' + meta.n });
+// The link goes with the reply it answers; a reply or photo left in the composer is cleared (it is not sent with the link).
+const tcdSendLink = (c, meta) => { const re = TC.re; TC.re = null; TC.ph = ''; $('tcRe').hidden = true; $('tcPh').hidden = true; tcPush(c.id, { kind: 'dlink', meta, re, text: tcdType(meta) + ' ' + meta.n }); };
 const tcdLDlg = tcdDlg('tcdLDlg', `<h2>Link to a record</h2><p class="note">The card shows only the type and the number. Each person opens it with their own rights.</p><input type="search" id="tcdLQ" placeholder="Challan no., order no., SKU or piece ID" aria-label="Search records" autocomplete="off"><div class="tcpl" id="tcdLList"></div><div class="foot"><button type="button" id="tcdLX">Cancel</button></div>`);
 function tcdDrawPick() {
   const q = $('tcdLQ').value; TCD.hits = tcdFind(q, false);
@@ -117,7 +120,7 @@ $('tcdAGo').onclick = async () => {
   if (/[<>]/.test(name)) return er.textContent = 'The name cannot contain < or >.';
   if (!all && !TCD.ad.pick.size) return er.textContent = 'Tick at least one person, or tick “For everyone”.';
   $('tcdAGo').disabled = true;
-  try { const j = await tcApi('dann', all ? { name, everyone: true } : { name, members: [...TCD.ad.pick] }); await tcNow(); tcdADlg.close(); location.hash = 'chat/' + j.c; } catch (x) { er.textContent = failMsg(x); }
+  try { const j = await tcApi('dann', all ? { name, everyone: true } : { name, members: [...TCD.ad.pick] }); await tcNow(); tcdADlg.close(); tcGoto(j.c); } catch (x) { er.textContent = failMsg(x); }
   $('tcdAGo').disabled = false;
 };
 
@@ -160,7 +163,7 @@ $('tcdSRes').onclick = e => { if (e.target.closest('#tcdSMore')) return tcdSearc
 // Open the chat and go to the message; older pages are loaded until it is there.
 async function tcdJump(cid, id) {
   tcdSDlg.close(); if (!TC.chats[cid]) return toast('This chat is no longer in your list.');
-  if (TC.open !== cid || !tcShown()) location.hash = 'chat/' + cid;
+  if (TC.open !== cid || !tcShown()) tcGoto(cid);
   const has = () => { const S = TC.M[cid]; return !!S && S.list.some(m => m.id === id); };
   for (let i = 0; i < 150 && !(TC.open === cid && TC.M[cid] && TC.M[cid].loaded); i++) await tcdSleep(80);
   let S = TC.M[cid]; if (TC.open !== cid || !S || !S.loaded) return toast('The chat could not be loaded. Try again.');

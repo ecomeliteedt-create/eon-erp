@@ -60,6 +60,7 @@ function tcaAudio() {
 { const inp = document.createElement('input'); inp.type = 'file'; inp.id = 'tcaFile'; inp.hidden = true; inp.setAttribute('aria-label', 'Add file'); inp.accept = TCA.ext.map(x => '.' + x).join(','); $('tcForm').appendChild(inp);
   inp.onchange = async () => {
     const f = inp.files[0], c = TC.chats[TC.open]; inp.value = ''; if (!f || !c) return;
+    if ($('tcIn').value.replace(/\r\n?/g, '\n').trim().length > 4000) return toast('The message is too long (4,000 letters at most). Shorten the caption, then add the file again.'); // the caption would be cut: say so first
     const ext = ((f.name.match(/\.([A-Za-z0-9]{1,5})$/) || [])[1] || '').toLowerCase();
     if (!TCA.ext.includes(ext)) return toast('This kind of file cannot be sent. Allowed: PDF, Excel, CSV, Word, PowerPoint, text, ZIP and photos.');
     if (f.size > TCA.max) return toast('The file is too large (3 MB at most). This one is ' + (Math.ceil(f.size / 1e4) / 100) + ' MB.'); // rounded up: a file just over the limit must not read "3 MB" or less

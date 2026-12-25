@@ -316,8 +316,8 @@
 <div class="tk-row2"><label class="tk-lb">Due date<input type="date" id="tkND"></label><label class="tk-lb">Due time<input type="time" id="tkNTm"></label></div>
 <div class="tk-lb">Priority<div class="seg tk-seg" id="tkNPri" role="group" aria-label="Priority"></div></div>
 <div class="tk-row2"><label class="tk-lb">Project<select id="tkNPj"></select></label><label class="tk-lb">Repeat<select id="tkNRep"></select></label></div>
-<label class="tk-lb">Description<textarea id="tkNDesc" rows="3"></textarea></label>
-<div class="tk-lb">Checklist<ul class="tk-items" id="tkNItems"></ul><div class="tk-fr"><input id="tkNIt" placeholder="Add an item" aria-label="New checklist item"><button type="button" class="tk-btn" id="tkNAddI">Add</button></div></div>
+<label class="tk-lb">Description<textarea id="tkNDesc" rows="3" maxlength="5000"></textarea></label>
+<div class="tk-lb">Checklist<ul class="tk-items" id="tkNItems"></ul><div class="tk-fr"><input id="tkNIt" maxlength="200" placeholder="Add an item" aria-label="New checklist item"><button type="button" class="tk-btn" id="tkNAddI">Add</button></div></div>
 <p class="err" id="tkNErr"></p>
 <div class="tk-foot"><span class="tk-sp"></span><button type="button" id="tkNCancel">Cancel</button><button type="submit" class="b-ind" id="tkNSave">Save</button></div>
 </form></dialog>

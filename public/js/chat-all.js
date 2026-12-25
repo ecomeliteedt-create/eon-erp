@@ -30,7 +30,7 @@
   plus.onclick = () => { const on = !form.classList.contains('tcxopen'); form.classList.toggle('tcxopen', on); plus.setAttribute('aria-expanded', String(on)); };
   menu.addEventListener('click', () => setTimeout(shut, 0)); // after the button did its work (the photo button opens the file window by itself)
   document.addEventListener('click', e => { if (!e.target.closest('#tcxMenu,#tcxPlus')) shut(); }, true);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && form.classList.contains('tcxopen')) { shut(); plus.focus(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && form.classList.contains('tcxopen')) { e.preventDefault(); e.stopImmediatePropagation(); shut(); plus.focus(); } }, true); // capture: the Quick Access drawer does not close with it
   $('tcIn').addEventListener('focus', shut);
 
   /* ----- the message box on a narrow screen, like a phone messenger: one round box holding "+", the text and a camera button;

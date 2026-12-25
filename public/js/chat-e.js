@@ -113,6 +113,9 @@ $('tcIn').addEventListener('input', () => {
 });
 { const b0 = tcPush; tcPush = function (c, f) { if (TCE.tChat === c) tceStop(); return b0(c, f); }; }
 { const b0 = tcOpen; tcOpen = function (id) { if (TCE.tChat && TCE.tChat !== id) tceStop(); return b0(id); }; }
+// the typing note ends when the page is left or hidden (peers would see 'typing' until the timeout)
+addEventListener('pagehide', () => tceStop());
+document.addEventListener('visibilitychange', () => { if (document.hidden) tceStop(); });
 
 /* ----- message info ----- */
 TC_ACT.push({ id: 'einfo', label: () => 'ⓘ Info', show: (c, m) => m.u === TC.me && !m.pend && !m.del, run: (c, m) => { TCE.info = { c: c.id, m, at: {}, sig: null }; $('tceInfoErr').textContent = ''; tceInfoDraw(); $('tceInfoDlg').showModal(); } });
@@ -122,7 +125,7 @@ function tceInfoDraw() {
   if (sig !== I.sig) { I.sig = sig; // someone new has read it (or the window has just opened): ask for the times
     tcApi('einfo/' + I.m.id).then(j => { if (TCE.info !== I) return; I.at = {}; (j.who || []).forEach(w => { if (w.at) I.at[w.id] = w.at; }); $('tceInfoErr').textContent = ''; tceInfoDraw(); },
       e => { if (TCE.info === I) $('tceInfoErr').textContent = e && e.code === 'unavailable' ? 'No connection: the times will show when it is back.' : failMsg(e); }); }
-  $('tceInfoMsg').textContent = (I.m.img && !I.m.t ? '📷 ' : '') + tcPrev(c, I.m);
+  $('tceInfoMsg').textContent = tcPrev(c, I.m);
   const at = `<span>Sent</span> ${tceWhen(I.m.at)}`; if ($('tceInfoAt').dataset.t !== at) { $('tceInfoAt').dataset.t = at; $('tceInfoAt').innerHTML = at; }
   const row = (x, r) => `<div class="tcp"><span class="tcav" style="--h:${tcHue(x.name)}" aria-hidden="true" data-noi18n>${esc(tcIni(x.name))}</span><b data-noi18n>${esc(x.name)}</b><small class="tcetm">${r}</small></div>`, g = c.kind === 'g';
   const h = (rd.length ? `<b class="tceh rd"><i class="tck rd" aria-hidden="true">✓✓</i> <span>${g ? 'Read by ' + rd.length : 'Read'}</span></b>` + rd.map(x => row(x, I.at[x.id] ? tceWhen(I.at[x.id]) : '')).join('') : '')
