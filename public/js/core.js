@@ -583,6 +583,12 @@ function inRange(p, d) { const v = $(p + 'Date').value; if (v === 'all') return 
 /* ---------- routing and refresh ---------- */
 const TABS = ['dashboard', 'overview', 'inward', 'outward', 'ops', 'orders', 'tasks', 'catalog', 'reports', 'ledger', 'finance', 'admin', 'scan', 'aging', 'edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'store', 'returns', 'chat']; /* edp before store: a user with only the EDP right opens on it */
 const TOP_TABS = ['edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'chat', 'tasks']; /* UI 1: these have their own top-row button; every other screen is under EON */
+/* The sub-menu (#tabs) is the EON company's screens only. Each other company (EDP, the five new companies, Chat, Tasks, Admin)
+   shows none of them: the links are hidden (class eonOff on the bar). The bar itself stays, because the Settings button is in it.
+   eonSubOK: the user may open at least one EON screen (set by refresh()). */
+const EON_SCREENS = ['dashboard', 'overview', 'inward', 'outward', 'orders', 'reports', 'store', 'returns', 'finance'];
+let eonSubOK = false;
+function syncSubBar() { $('tabs').classList.toggle('eonOff', TOP_TABS.includes(tab) || tab === 'admin' || !eonSubOK); }
 const STOCK_TABS = ['scan', 'overview', 'inward', 'outward', 'ops', 'ledger', 'aging', 'catalog'];
 const ADMIN_TABS = ['finance', 'admin'], NO_KPI = ['dashboard', 'reports', 'finance', 'admin', 'scan', 'inward', 'aging', 'store', 'returns', 'orders', 'ledger', 'edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'chat', 'tasks']; /* B7: stock cards are not about orders */
 const VIEWS = {};
@@ -600,6 +606,7 @@ function route() {
   const subK = stk ? (tab === 'ops' ? (typeof opsSeg === 'string' ? opsSeg : '') : tab) : '';
   const subOn = stk ? ({ inward: 'inward', outward: 'outward', sret: 'outward', pret: 'inward' }[subK] || 'overview') : tab;
   const topOn = TOP_TABS.includes(tab) ? tab : tab === 'admin' ? 'admin' : 'eon';
+  syncSubBar();
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === subOn));
   document.querySelectorAll('#topRow a').forEach(a => a.classList.toggle('on', a.dataset.t === topOn));
   if (stk) { const k0 = tab === 'ops' ? (typeof opsSeg === 'string' ? opsSeg : '') : tab, k = { sret: 'outward', pret: 'inward' }[k0] || k0; document.querySelectorAll('#stkNav a').forEach(a => a.classList.toggle('on', a.dataset.s === k)); const on = $('stkNav').querySelector('a.on'); if (on && on.scrollIntoView) requestAnimationFrame(() => { /* scroll only when the link is cut off (was: every switch, a forced layout) */ const a = on.getBoundingClientRect(), b = $('stkNav').getBoundingClientRect(); if (a.left < b.left || a.right > b.right) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }); } // after the page is drawn: no extra layout before it
@@ -675,7 +682,9 @@ function refresh() {
   { const noCo = !TABS.some(tabOK); if ($('noCo')) $('noCo').hidden = !noCo; if (noCo) document.querySelectorAll('section[id^=v-]').forEach(x => { x.hidden = true; }); }
   /* UI 1: rights for the sub-bar items that are not in tabOK (inward, outward); EON shows when any of its screens is allowed */
   const subOK = t => t === 'overview' ? STOCK_TABS.some(tabOK) : t === 'inward' ? coOK('eon') && canS('in') : t === 'outward' ? coOK('eon') && canS('out') : tabOK(t);
-  document.querySelectorAll('#tabs a[data-t],#topRow a[data-t]').forEach(a => { const t = a.dataset.t; if (t === 'admin') return; a.classList.toggle('hide', !(t === 'eon' ? ['dashboard', 'overview', 'inward', 'outward', 'orders', 'reports', 'store', 'returns', 'finance'].some(subOK) : subOK(t))); });
+  eonSubOK = EON_SCREENS.some(subOK);
+  document.querySelectorAll('#tabs a[data-t],#topRow a[data-t]').forEach(a => { const t = a.dataset.t; if (t === 'admin') return; a.classList.toggle('hide', !(t === 'eon' ? eonSubOK : subOK(t))); });
+  syncSubBar();
   document.querySelectorAll('#bnav a[data-t]').forEach(a => { const t = a.dataset.t; if (t === 'admin') return; a.classList.toggle('hide', !(t === 'overview' ? STOCK_TABS.some(tabOK) : tabOK(t))); });
   document.querySelectorAll('#stkNav a[data-s]').forEach(a => { const s = a.dataset.s; a.classList.toggle('hide', !canS({ inward: 'in', outward: 'out', tr: 'tr' }[s] || s)); });
   document.querySelectorAll('.wr').forEach(e => e.disabled = !canWrite);

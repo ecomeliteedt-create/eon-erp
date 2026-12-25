@@ -1435,5 +1435,7 @@ body.ln-on .wrap{padding-bottom:96px}
 .toprow a:focus-visible{outline:3px solid var(--ind);outline-offset:1px}
 #tabs a{border:1px solid transparent}
 #tabs a.on{background:var(--indbg);color:var(--ind);border-color:light-dark(#c7d2fe,#3b3f80);box-shadow:none}
+/* the sub-menu is EON's screens only: another company (EDP, Chat, Tasks, Admin, the new companies) hides its links; the Settings button stays */
+#tabs.eonOff a{display:none}
 body.gated #topRow a:not(.on){display:none!important}
 @media (max-width:700px){ body:not(.gated):not(.locked) #topRow{display:none} }
