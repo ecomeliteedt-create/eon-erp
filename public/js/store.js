@@ -10,7 +10,6 @@ function stLevels() {
     const q = +m.qty || 0; o.qty += m.type === 'use' ? -q : q;
     // batch 2 bug 62: the last purchase is the latest by its date (a back-dated one does not become the rate); the same day goes by entry time
     if (m.type === 'add' && (!o.last || String(m.date || '') > String(o.last.date || '') || (String(m.date || '') === String(o.last.date || '') && (m.at || 0) > (o.last.at || 0)))) o.last = m;
-    if (m.type === 'add' && (!o.last || (m.at || 0) > (o.last.at || 0))) o.last = m;
     // R194: the fallback rate is the latest priced buy, by its date and then the time it was entered; a zero rate is not a rate
     if (m.type === 'add' && +m.rate > 0 && (!o.priced || (m.date || '') > (o.priced.date || '') || ((m.date || '') === (o.priced.date || '') && (m.at || 0) > (o.priced.at || 0)))) o.priced = m;
     if (m.type === 'use' && (m.date || '') >= d30) o.used30 += q; });
