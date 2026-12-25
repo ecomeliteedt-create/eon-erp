@@ -48,6 +48,7 @@
 <span id="nIn" hidden></span><span id="nOut" hidden></span>
 <a href="#orders" data-t="orders"><span data-i18n="t_orders">Orders</span></a>
 <span id="nCat" hidden></span>
+<a href="#tasks" data-t="tasks"><span>Tasks</span></a>
 <a href="#reports" data-t="reports"><span data-i18n="t_reports">Reports</span></a>
 <a href="#store" data-t="store"><span data-i18n="t_store">Store</span></a>
 <a href="#returns" data-t="returns"><span data-i18n="t_returns">Returns</span></a><a href="/sjit/" class="sjitlink" title="SJIT: piece tracking for SJIT warehouses"><span>SJIT</span></a>
@@ -271,6 +272,32 @@
 <div class="kpis rt5" id="rtKpi"></div>
 <div class="tool card"><div class="seg" id="rtSeg"><button type="button" data-rt="scan">Today · scan</button><button type="button" data-rt="all">All returns</button><button type="button" data-rt="claims">Claims</button><button type="button" data-rt="rep">Reports</button></div></div>
 <div id="rtBody"></div>
+</section>
+
+<section id="v-tasks" hidden>
+<div class="tk">
+<aside class="tk-rail card" id="tkRail" aria-label="Task views and projects"></aside>
+<div class="tk-main">
+<div class="tk-bar"><h2 class="tk-h">Tasks</h2><label class="tk-search"><span class="sr">Search tasks</span><input type="search" id="tkQ" placeholder="Search tasks" aria-label="Search tasks"></label><select id="tkProjSel" class="tk-projsel" aria-label="Project"></select><button type="button" class="tk-menu" id="tkMenu" aria-label="Menu">☰</button><button type="button" class="b-ind tk-new" id="tkNew"><b class="tk-plus">+</b><span class="tk-nt"> New task</span></button></div>
+<div class="tk-chips" id="tkChips" role="group" aria-label="Filter"></div>
+<div class="tk-vrow"><div class="seg tk-vseg" id="tkSeg" role="group" aria-label="View"></div></div>
+<div class="tk-body" id="tkBody"></div>
+</div>
+<aside class="tk-det" id="tkDet" hidden aria-label="Task details"></aside>
+</div>
+<dialog id="tkNewDlg" class="tk-dlg"><form class="tk-form" id="tkNewForm" autocomplete="off">
+<div class="tk-dh"><h2>New task</h2><span class="tk-sp"></span><button type="button" class="tk-x" id="tkNCancelX" aria-label="Close">✕</button></div>
+<label class="tk-lb">Title<input id="tkNT" maxlength="200" placeholder="For example: Count rack 4"></label>
+<div class="tk-lb">Assignees<div class="tk-fr" id="tkNAss"></div><button type="button" class="tk-btn" id="tkNAddP">+ Add person</button></div>
+<div class="tk-row2"><label class="tk-lb">Due date<input type="date" id="tkND"></label><label class="tk-lb">Due time<input type="time" id="tkNTm"></label></div>
+<div class="tk-lb">Priority<div class="seg tk-seg" id="tkNPri" role="group" aria-label="Priority"></div></div>
+<div class="tk-row2"><label class="tk-lb">Project<select id="tkNPj"></select></label><label class="tk-lb">Repeat<select id="tkNRep"></select></label></div>
+<label class="tk-lb">Description<textarea id="tkNDesc" rows="3"></textarea></label>
+<div class="tk-lb">Checklist<ul class="tk-items" id="tkNItems"></ul><div class="tk-fr"><input id="tkNIt" placeholder="Add an item" aria-label="New checklist item"><button type="button" class="tk-btn" id="tkNAddI">Add</button></div></div>
+<p class="err" id="tkNErr"></p>
+<div class="tk-foot"><span class="tk-sp"></span><button type="button" id="tkNCancel">Cancel</button><button type="submit" class="b-ind" id="tkNSave">Save</button></div>
+</form></dialog>
+<dialog id="tkPplDlg" class="tk-sheet"><div class="tk-dh"><h2>Add people</h2></div><div class="tk-pplist" id="tkPplList"></div><div class="tk-foot"><span class="tk-sp"></span><button type="button" id="tkPplCancel">Cancel</button><button type="button" class="b-ind" id="tkPplOk">Done</button></div></dialog>
 </section>
 
 <section id="v-finance" hidden>
@@ -536,5 +563,6 @@
 <script src="js/chat-d.js?v=1217d"></script>
 <script src="js/chat-e.js?v=1217d"></script>
 <script src="js/chat-all.js?v=1217d"></script>
+<script src="js/tasks.js?v=1217d"></script>
 </body>
 </html>

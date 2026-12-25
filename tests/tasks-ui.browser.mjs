@@ -1,0 +1,296 @@
+// Tasks screen (UI only): browser checks against a local mock of the /api/tasks/* contract. Test-only: the mock is not shipped.
+// Run: PLAYWRIGHT_MJS=/opt/node22/lib/node_modules/playwright/index.mjs node --no-warnings tests/tasks-ui.browser.mjs
+// Made-up names only (Asha Demo, Bala Demo, Chitra Demo) and made-up tasks.
+import http from 'node:http';
+import { createServer } from 'node:net';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import fs from 'node:fs';
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MJS || 'playwright');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const SHOTS = process.env.SHOTS || '/home/user/chat-ui/tasks-build';
+fs.mkdirSync(SHOTS, { recursive: true });
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL', m); } };
+const eq = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), m + ' (got ' + JSON.stringify(a) + ', want ' + JSON.stringify(b) + ')');
+
+const freePort = () => new Promise(r => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+const TODAY = new Date(Date.now() + 19800000).toISOString().slice(0, 10); // the app's date (India)
+const addD = (n) => { const d = new Date(TODAY + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+/* ---------- mock of the contract ---------- */
+const ME = 'u-asha';
+const PEOPLE = [{ id: 'u-asha', name: 'Asha Demo' }, { id: 'u-bala', name: 'Bala Demo' }, { id: 'u-chitra', name: 'Chitra Demo' }];
+const PROJECTS = [{ id: 'p-godown', name: 'Godown' }, { id: 'p-photo', name: 'Photo shoot' }];
+const mkTask = (o) => ({ id: o.id, title: o.title, status: o.status || 'todo', priority: o.priority || 'normal', due: o.due || '', due_time: o.due_time || '',
+  project_id: o.project_id || '', project_name: (PROJECTS.find(p => p.id === o.project_id) || {}).name || '', by_uid: o.by || 'u-bala', by_name: (PEOPLE.find(p => p.id === (o.by || 'u-bala')) || {}).name || '',
+  assignees: (o.ass || []).map(u => ({ uid: u, name: PEOPLE.find(p => p.id === u).name })), items: o.items || [], done_count: (o.items || []).filter(i => i.done).length,
+  items_total: (o.items || []).length, comment_count: o.cc || 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', done_at: null,
+  repeat: 'never', description: o.desc || '', source: o.source || 'manual' });
+function seedTasks() { return [
+  mkTask({ id: 't1', title: 'Festival stock list', due: addD(3), project_id: 'p-godown', ass: ['u-chitra'], by: 'u-asha', priority: 'normal', cc: 0 }),
+  mkTask({ id: 't2', title: 'Send sample to the shop', due: addD(10), project_id: 'p-photo', ass: ['u-bala'], by: 'u-asha', priority: 'low', cc: 1 }),
+  mkTask({ id: 't3', title: 'Count rack 4 and send the sheet', due: addD(-1), due_time: '17:00', project_id: 'p-godown', ass: ['u-asha'], by: 'u-bala', priority: 'high', status: 'doing',
+    items: [{ id: 'i1', text: 'Count rack 4', done: true }, { id: 'i2', text: 'Send the sheet', done: false }, { id: 'i3', text: 'Tag the bins', done: false }], cc: 2 }),
+  mkTask({ id: 't4', title: 'Photo shoot for kurtas', due: TODAY, project_id: 'p-photo', ass: ['u-asha', 'u-bala'], by: 'u-asha', priority: 'urgent', status: 'doing', cc: 3 }),
+  mkTask({ id: 't5', title: 'Check godown shelf B', due: addD(-2), project_id: 'p-godown', ass: ['u-chitra'], by: 'u-asha', status: 'waiting' }),
+  mkTask({ id: 't6', title: 'Send price sheet to transport', project_id: 'p-godown', ass: ['u-bala'], by: 'u-asha', status: 'done' }),
+  mkTask({ id: 't7', title: '<img src=x onerror="alert(1)">Label bins', due: addD(0), project_id: 'p-godown', ass: ['u-asha'], by: 'u-chitra', priority: 'low' }),
+  mkTask({ id: 't8', title: 'Recount shelf A', project_id: 'p-godown', ass: ['u-asha'], by: 'u-asha', status: 'done' }),
+]; }
+function mockState() { return { tasks: seedTasks(), projects: PROJECTS.slice(), comments: {}, activity: {}, seq: 100, log: [] }; }
+
+function handle(S, method, url, body) {
+  const u = new URL(url, 'http://x'), p = u.pathname.replace(/^\/api\//, ''), q = u.searchParams;
+  const jsonOK = (o) => [200, o];
+  const err = (code, msg, st = 400) => [st, { error: { code, message: msg || code } }];
+  const find = id => S.tasks.find(t => t.id === id);
+  S.log.push(method + ' ' + p + (method === 'POST' ? ' ' + body : ''));
+  if (p === 'chat/people') return jsonOK({ people: PEOPLE });
+  if (p === 'tasks/projects') return jsonOK({ projects: S.projects });
+  if (p === 'tasks/project' && method === 'POST') { const b = JSON.parse(body); const pr = { id: 'p-' + (++S.seq), name: b.name }; S.projects.push(pr); return jsonOK({ project: pr }); }
+  if (p === 'tasks/list') {
+    const v = q.get('view') || 'all', pj = q.get('project') || '';
+    let L = S.tasks.filter(t => !pj || t.project_id === pj);
+    if (v === 'mine') L = L.filter(t => t.assignees.some(a => a.uid === ME));
+    if (v === 'given') L = L.filter(t => t.by_uid === ME);
+    if (v === 'overdue') L = L.filter(t => t.due && t.due < TODAY && t.status !== 'done');
+    if (v === 'done') L = L.filter(t => t.status === 'done');
+    return jsonOK({ tasks: L });
+  }
+  if (p === 'tasks/get') { const t = find(q.get('id')); if (!t) return err('not_found', 'This task is not there any more.', 404);
+    return jsonOK({ task: t, comments: S.comments[t.id] || [], activity: S.activity[t.id] || [{ uid: ME, name: 'Asha Demo', what: 'created the task', at: '2026-01-01T09:00:00Z' }] }); }
+  if (p === 'tasks/create' && method === 'POST') { const b = JSON.parse(body); const t = mkTask({ id: 'n' + (++S.seq), title: b.title, due: b.due, due_time: b.due_time, priority: b.priority, status: b.status, project_id: b.project_id,
+    ass: b.assignees, by: ME, items: (b.items || []).map((x, i) => ({ id: 'ni' + i, text: x, done: false })), desc: b.description, source: b.source }); t.repeat = b.repeat; S.tasks.push(t); return jsonOK({ task: t }); }
+  if (p === 'tasks/update' && method === 'POST') { const b = JSON.parse(body), t = find(b.id); if (!t) return err('not_found', 'missing', 404);
+    for (const k of ['title', 'due', 'due_time', 'priority', 'description', 'repeat']) if (k in b) t[k] = b[k];
+    if ('project_id' in b) { t.project_id = b.project_id; t.project_name = (S.projects.find(x => x.id === b.project_id) || {}).name || ''; }
+    if ('assignees' in b) { t.assignees = b.assignees.map(u => ({ uid: u, name: PEOPLE.find(x => x.id === u).name })); }
+    return jsonOK({ task: t }); }
+  if (p === 'tasks/status' && method === 'POST') { const b = JSON.parse(body), t = find(b.id); if (!t) return err('not_found', 'missing', 404); t.status = b.status; return jsonOK({ task: t }); }
+  if (p === 'tasks/comment' && method === 'POST') { const b = JSON.parse(body), t = find(b.id); if (!t) return err('not_found', 'missing', 404);
+    const c = { id: 'c' + (++S.seq), uid: ME, name: 'Asha Demo', text: b.text, at: '2026-01-02T10:00:00Z' }; (S.comments[t.id] = S.comments[t.id] || []).push(c); t.comment_count++; return jsonOK({ comment: c }); }
+  if (p === 'tasks/item' && method === 'POST') { const b = JSON.parse(body), t = find(b.id); if (!t) return err('not_found', 'missing', 404);
+    if (b.text) t.items.push({ id: 'ni' + (++S.seq), text: b.text, done: false });
+    if (b.item_id) { const it = t.items.find(i => i.id === b.item_id); if (b.remove) t.items = t.items.filter(i => i.id !== b.item_id); else if (it && 'done' in b) it.done = !!b.done; }
+    t.items_total = t.items.length; t.done_count = t.items.filter(i => i.done).length; return jsonOK({ task: t }); }
+  if (p === 'tasks/delete' && method === 'POST') { const b = JSON.parse(body); S.tasks = S.tasks.filter(t => t.id !== b.id); return jsonOK({ ok: true }); }
+  return err('not_found', 'no route ' + p, 404);
+}
+
+/* ---------- static server + browser ---------- */
+const port = await freePort();
+const srv = http.createServer((req, res) => {
+  let f = path.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+  if (fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, 'index.html');
+  if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
+  const t = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png' }[path.extname(f)] || 'application/octet-stream';
+  res.writeHead(200, { 'content-type': t }); fs.createReadStream(f).pipe(res);
+});
+await new Promise(r => srv.listen(port, '127.0.0.1', r));
+const base = `http://127.0.0.1:${port}`;
+const browser = await chromium.launch();
+
+async function open(width, height = 820, opts = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height }, isMobile: width <= 700, hasTouch: width <= 700 });
+  const page = await ctx.newPage(); const S = mockState(), errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+  await page.route('**/api/**', async (route) => {
+    const r = route.request(); const [st, out] = handle(S, r.method(), r.url(), r.postData());
+    await route.fulfill({ status: st, contentType: 'application/json', body: JSON.stringify(out) });
+  });
+  await page.goto(base + '/' + (opts.hash || '#tasks'), { waitUntil: 'load' });
+  await page.evaluate(() => { document.body.classList.remove('boot', 'gated'); document.getElementById('cfWall')?.remove(); window.TC = window.TC || {}; TC.me = 'u-asha'; }); // no sign-in server here: the test starts signed in
+  await page.evaluate(() => { dispatchEvent(new Event('hashchange')); }); // what the app does after its first data: draw the route
+  await page.waitForFunction(() => document.querySelector('#tkBody') && !document.querySelector('#tkBody').textContent.includes('Loading tasks'), null, { timeout: 8000 }).catch(() => {});
+  return { page, S, errors, close: () => ctx.close() };
+}
+const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, name + '.png') });
+const noSideScroll = page => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
+const cnt = (page, sel) => page.locator(sel).count();
+
+/* 1. entry points */
+{ const { page, errors, close } = await open(1366, 820, { hash: '#dashboard' });
+  await page.locator('#tabs a[data-t=tasks]').click();
+  await page.waitForTimeout(300);
+  ok(await page.evaluate(() => location.hash === '#tasks'), 'top tab Tasks sets #tasks');
+  ok(await page.locator('#v-tasks').isVisible(), 'top tab opens the Tasks view');
+  const tabs = await page.locator('#tabs a').allInnerTexts();
+  eq(tabs.indexOf('Tasks'), tabs.indexOf('Orders') + 1, 'Tasks tab sits right after Orders');
+  ok(errors.length === 0, 'desktop: no JS errors ' + errors.join(' | '));
+  await close(); }
+{ const { page, errors, close } = await open(390, 800, { hash: '#dashboard' });
+  await page.evaluate(() => document.getElementById('bnMore').click()); await page.waitForTimeout(200);
+  const menu = await page.locator('#mnGrid button[data-mt=tasks]').count();
+  eq(menu, 1, 'phone: Tasks is in the More menu (bottom bar full)');
+  await page.locator('#mnGrid button[data-mt=tasks]').click(); await page.waitForTimeout(300);
+  ok(await page.evaluate(() => location.hash === '#tasks'), 'phone: More → Tasks opens the view');
+  ok(errors.length === 0, 'phone entry: no JS errors ' + errors.join(' | '));
+  await close(); }
+
+/* 2. layout fits at 390, 360, 820, 1366 with no sideways scroll; board columns */
+for (const w of [390, 360, 820, 1366]) {
+  const { page, errors, close } = await open(w, w <= 700 ? 800 : 800);
+  ok(await noSideScroll(page), `no sideways scroll at ${w}`);
+  eq(await page.locator('#tkBody .tk-col h3 span').allInnerTexts(), ['To do', 'In progress', 'Waiting', 'Done'], `board columns at ${w}`);
+  if (w === 1366) {
+    eq(await cnt(page, '#tkRail .tk-it'), 7, 'rail: 4 views + all projects + 2 projects');
+    ok(await page.locator('#tkRail').isVisible(), 'desktop rail visible');
+    await shot(page, 'tasks-desktop-1366-board');
+  } else {
+    ok(!(await page.locator('#tkRail').isVisible()), `rail hidden at ${w}`);
+    ok(await page.locator('#tkProjSel').isVisible(), `project select shown at ${w}`);
+    await shot(page, 'tasks-phone-' + w + '-board');
+  }
+  if (w === 390) {
+    const small = await page.evaluate(() => [...document.querySelectorAll('#v-tasks button, #v-tasks input, #v-tasks select')].filter(e => { const r = e.getBoundingClientRect(); return r.width && r.height && (r.height < 44 || r.width < 44) && !e.closest('.chip') ? true : false; }).map(e => (e.id || e.className || e.tagName) + ':' + Math.round(e.getBoundingClientRect().height)));
+    eq(small.filter(x => !/^(tkQ|tkProjSel)/.test(x)).slice(0, 5), [], 'phone: every control at least 44 px (first few misses)');
+    await page.evaluate(() => document.querySelector('#tkNew').click()); await page.waitForTimeout(200);
+    await shot(page, 'tasks-phone-390-new');
+    await page.evaluate(() => document.querySelector('#tkNewDlg').close());
+  }
+  if (w === 360) { await page.locator('.tk-card[data-id=t3]').click(); await page.waitForTimeout(300); await shot(page, 'tasks-phone-360-detail'); }
+  ok(errors.length === 0, `no JS errors at ${w} ${errors.join(' | ')}`);
+  await close();
+}
+/* 3. filter counts (desktop) */
+{ const { page, S, errors, close } = await open(1366);
+  const chips = await page.locator('#tkChips .chip').allInnerTexts();
+  eq(chips.map(s => s.replace(/\s+/g, '')), ['All8', 'Mine4', 'Givenbyme6', 'Overdue2', 'Waiting1', 'Done2'], 'filter chip counts (mine: 4, given by me: 6)');
+  await page.locator('#tkChips .chip[data-ch=done]').click(); await page.waitForTimeout(300);
+  eq(await page.locator('#tkBody .tk-card').count(), 2, 'Done chip lists the two done tasks (board, Done column)');
+  await page.locator('#tkChips .chip[data-ch=waiting]').click(); await page.waitForTimeout(300);
+  eq(await page.locator('#tkBody .tk-card').count(), 1, 'Waiting chip shows the waiting task');
+  await page.locator('#tkChips .chip[data-ch=all]').click(); await page.waitForTimeout(300);
+  await page.locator('#tkSeg button[data-vw=list]').click();
+  eq(await page.locator('.tk-row').count(), 8, 'list view shows all 8');
+  await page.locator('#tkSeg button[data-vw=board]').click();
+  ok(errors.length === 0, 'filters: no JS errors ' + errors.join(' | '));
+  await close(); }
+
+/* 4. the rail counts and an unsafe title */
+{ const { page, errors, close } = await open(1366);
+  ok((await page.locator('.tk-card[data-id=t7] .tk-t').innerHTML()).includes('&lt;img'), 'title is escaped (no HTML from user text)');
+  eq(await page.locator('#tkBody img').count(), 0, 'no image element from a task title');
+  await close(); }
+
+/* 5. create through the form */
+{ const { page, S, errors, close } = await open(1366);
+  await page.locator('#tkNew').click();
+  await page.locator('#tkNT').fill('Count rack 9 and send the sheet');
+  await page.locator('#tkND').fill(addD(2));
+  await page.locator('#tkNPri button[data-npr=high]').click();
+  await page.locator('#tkNIt').fill('Count the top shelf'); await page.locator('#tkNAddI').click();
+  await page.locator('#tkNAddP').click(); await page.waitForTimeout(200);
+  await page.locator('#tkPplList label').nth(1).locator('input').check();
+  await page.locator('#tkPplOk').click(); await page.waitForTimeout(150);
+  await page.locator('#tkNSave').click(); await page.waitForTimeout(500);
+  const created = S.tasks.find(t => t.title === 'Count rack 9 and send the sheet');
+  ok(!!created, 'create sent to the server');
+  ok(created && created.priority === 'high' && created.due === addD(2), 'create body has priority and date');
+  ok(created && created.assignees.some(a => a.uid === 'u-bala'), 'create body has the assignee chosen in the sheet');
+  ok(created && created.items.length === 1, 'create body has the checklist item');
+  ok(await page.locator('#tkBody .tk-card[data-id="' + (created && created.id) + '"]').count() === 1, 'new card on the board');
+  ok(errors.length === 0, 'create: no JS errors ' + errors.join(' | '));
+  await close(); }
+{ const { page, S, close } = await open(1366);
+  await page.locator('#tkNew').click(); await page.locator('#tkNSave').click(); await page.waitForTimeout(150);
+  ok(!S.tasks.some(t => t.title === ''), 'empty title is not sent');
+  eq(await page.locator('#tkNErr').innerText(), 'Enter a title for the task.', 'empty title message');
+  await close(); }
+
+/* 6. status change, checklist tick, comment, add people */
+{ const { page, S, errors, close } = await open(1366);
+  await page.locator('.tk-card[data-id=t3]').click(); await page.waitForTimeout(300);
+  ok(await page.locator('#tkDet').isVisible(), 'detail panel opens');
+  await page.locator('#tkDet button[data-st=done]').click(); await page.waitForTimeout(400);
+  eq(S.tasks.find(t => t.id === 't3').status, 'done', 'status change sent');
+  await page.locator('#tkDet input[data-it=i2]').check(); await page.waitForTimeout(400);
+  eq(S.tasks.find(t => t.id === 't3').items.find(i => i.id === 'i2').done, true, 'checklist tick sent');
+  await page.locator('#tkCmT').fill('Sheet sent to the shop'); await page.locator('#tkCmS').click(); await page.waitForTimeout(400);
+  eq((S.comments.t3 || []).map(c => c.text), ['Sheet sent to the shop'], 'comment sent');
+  ok((await page.locator('#tkDet .tk-c').innerText()).includes('Sheet sent to the shop'), 'comment shows in the thread');
+  await page.locator('#tkAddP').click(); await page.waitForTimeout(200);
+  eq(await page.locator('#tkPplList .tk-pr').count(), 3, 'add people sheet lists the three people');
+  const rows = await page.locator('#tkPplList .tk-pr').evaluateAll(els => els.map(e => e.getBoundingClientRect().height));
+  ok(rows.every(h => h >= 44), 'people rows are 44 px');
+  await page.locator('#tkPplList .tk-pr').nth(2).locator('input').check();
+  await page.locator('#tkPplOk').click(); await page.waitForTimeout(400);
+  ok(S.tasks.find(t => t.id === 't3').assignees.some(a => a.uid === 'u-chitra'), 'add people sent the new assignee');
+  await shot(page, 'tasks-desktop-1366-detail');
+  ok(errors.length === 0, 'detail: no JS errors ' + errors.join(' | '));
+  await close(); }
+
+/* 7. calendar: a dot per day with tasks; tap a day to list them */
+{ const { page, errors, close } = await open(1366);
+  await page.locator('#tkSeg button[data-vw=cal]').click(); await page.waitForTimeout(200);
+  const dayCell = page.locator('.tk-day[data-cal="' + TODAY + '"]');
+  ok(await dayCell.locator('.tk-dots i').count() >= 1, 'today has a dot (Photo shoot for kurtas due today)');
+  eq(await page.locator('.tk-day[data-cal="' + addD(-7) + '"] .tk-dots i').count(), 0, 'empty day has no dot');
+  await dayCell.click(); await page.waitForTimeout(150);
+  ok((await page.locator('.tk-dayl').innerText()).includes('Photo shoot for kurtas'), 'tapping the day lists its tasks');
+  await shot(page, 'tasks-desktop-1366-calendar');
+  ok(errors.length === 0, 'calendar: no JS errors ' + errors.join(' | '));
+  await close(); }
+
+/* 8. phone detail is full-screen with Back; delete is creator-only and needs two taps */
+{ const { page, S, errors, close } = await open(390, 800);
+  await page.locator('.tk-card[data-id=t1]').click(); await page.waitForTimeout(300);
+  const r = await page.locator('#tkDet').boundingBox();
+  ok(r && r.width >= 385 && r.height >= 700, 'phone detail covers the screen');
+  ok(await page.locator('#tkDel').count() === 1, 'delete shown: t1 was made by me');
+  await page.evaluate(() => { admin = false; }); await page.locator('#tkBack').click(); await page.locator('.tk-card[data-id=t1]').click(); await page.waitForTimeout(200);
+  ok(await page.locator('#tkDel').count() === 1, 'creator sees delete');
+  await page.locator('#tkBack').click(); await page.waitForTimeout(150);
+  ok(!(await page.locator('#tkDet').isVisible()), 'Back closes the detail');
+  await page.locator('.tk-card[data-id=t7]').click(); await page.waitForTimeout(300);
+  ok(await page.locator('#tkDel').count() === 0, 'delete hidden: made by Chitra Demo, not me (not admin)');
+  await page.locator('#tkBack').click(); await page.waitForTimeout(150);
+  await page.locator('.tk-card[data-id=t8]').click(); await page.waitForTimeout(300);
+  await page.locator('#tkDel').click();
+  ok(S.tasks.some(t => t.id === 't8'), 'first tap does not delete');
+  await page.locator('#tkDel').click(); await page.waitForTimeout(400);
+  ok(!S.tasks.some(t => t.id === 't8'), 'second tap deletes the task');
+  ok(errors.length === 0, 'phone detail: no JS errors ' + errors.join(' | '));
+  await close(); }
+
+/* 9. a missing task says so */
+{ const { page, S, errors, close } = await open(1366);
+  await page.locator('.tk-card[data-id=t2]').click(); await page.waitForTimeout(300);
+  S.tasks = S.tasks.filter(t => t.id !== 't2');
+  await page.locator('#tkCmT').fill('x'); await page.evaluate(() => {});
+  await page.evaluate(() => { document.getElementById('tkCmT').value = 'hello'; });
+  await page.locator('#tkCmS').click(); await page.waitForTimeout(500);
+  ok((await page.locator('#toast').innerText()).includes('This task is not there any more'), 'missing task message shown');
+  ok(errors.length === 0, 'missing: no JS errors ' + errors.join(' | '));
+  await close(); }
+
+/* 10. dark theme and Hindi label */
+{ const { page, errors, close } = await open(1366);
+  const lightBg = await page.locator('.tk-card').first().evaluate(e => getComputedStyle(e).backgroundColor);
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+  await page.waitForTimeout(200);
+  const darkBg = await page.locator('.tk-card').first().evaluate(e => getComputedStyle(e).backgroundColor);
+  ok(lightBg !== darkBg, 'dark theme changes card colours');
+  ok(await noSideScroll(page), 'dark: no sideways scroll');
+  await shot(page, 'tasks-desktop-1366-dark');
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+  await page.evaluate(() => { const s = document.getElementById('lang'); s.value = 'hi'; s.dispatchEvent(new Event('change')); });
+  await page.waitForTimeout(400);
+  const tabTxt = await page.locator('#tabs a[data-t=tasks]').innerText();
+  ok(tabTxt.trim() !== 'Tasks' && /[^\x00-\x7F]/.test(tabTxt), 'Hindi: Tasks tab label is translated: ' + tabTxt.trim());
+  const newTxt = await page.locator('#tkNew').innerText();
+  ok(/[^\x00-\x7F]/.test(newTxt), 'Hindi: New task button is translated');
+  await page.evaluate(() => { const s = document.getElementById('lang'); s.value = 'en'; s.dispatchEvent(new Event('change')); });
+  await page.waitForTimeout(200);
+  eq((await page.locator('#tabs a[data-t=tasks]').innerText()).trim(), 'Tasks', 'English label comes back');
+  ok(errors.length === 0, 'theme/language: no JS errors ' + errors.join(' | '));
+  await close(); }
+
+console.log(`tasks-ui browser: ${pass} passed, ${fail} failed`);
+await browser.close(); srv.close();
+process.exit(fail ? 1 : 0);

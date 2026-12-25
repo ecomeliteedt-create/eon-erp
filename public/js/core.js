@@ -442,7 +442,7 @@ const canS = (k, a = 'v') => admin || !!(myR && (myR[k] || '').includes(a));
 const canAny = k => ['a', 'e', 'd'].some(a => canS(k, a));
 // main tab → can this user open it
 const tabOK = t => admin || ({ dashboard: canS('dashboard'), scan: canS('scan'), overview: canS('overview'), inward: canS('in'), outward: canS('out'), ops: ['sret', 'pret', 'tr', 'dmg', 'adj', 'count', 'conv'].some(k => canS(k)),
-  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), chat: canS('chat'), store: !edpOnly(), returns: !edpOnly(), admin: false })[t];
+  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), chat: canS('chat'), tasks: true, store: !edpOnly(), returns: !edpOnly(), admin: false })[t];
 // A user whose role has the EDP right and nothing else: sees only the EDP screen (the server sends that user no stock data).
 const edpOnly = () => !admin && !!myR && canS('edp') && Object.keys(myR).every(k => k === 'edp' || k === 'chat' || !myR[k]); /* chat does not count: it gives no stock data */
 const opNow = () => sess && sess.k === 'op' ? D.ops[sess.id] || null : null;
@@ -566,9 +566,9 @@ function fixSwap(a, b) { const A = $(a), B = $(b); if (A && B && A.value && B.va
 function inRange(p, d) { const v = $(p + 'Date').value; if (v === 'all') return true; if (!d) return false; const [a, b] = rangeOf(v, $(p + 'From').value, $(p + 'To').value); return d >= a && d <= b; }
 
 /* ---------- routing and refresh ---------- */
-const TABS = ['dashboard', 'overview', 'inward', 'outward', 'ops', 'orders', 'catalog', 'reports', 'ledger', 'finance', 'admin', 'scan', 'aging', 'edp', 'store', 'returns', 'chat']; /* edp before store: a user with only the EDP right opens on it */
+const TABS = ['dashboard', 'overview', 'inward', 'outward', 'ops', 'orders', 'tasks', 'catalog', 'reports', 'ledger', 'finance', 'admin', 'scan', 'aging', 'edp', 'store', 'returns', 'chat']; /* edp before store: a user with only the EDP right opens on it */
 const STOCK_TABS = ['scan', 'overview', 'inward', 'outward', 'ops', 'ledger', 'aging', 'catalog'];
-const ADMIN_TABS = ['finance', 'admin'], NO_KPI = ['dashboard', 'reports', 'finance', 'admin', 'scan', 'inward', 'aging', 'store', 'returns', 'orders', 'ledger', 'edp', 'chat']; /* B7: stock cards are not about orders */
+const ADMIN_TABS = ['finance', 'admin'], NO_KPI = ['dashboard', 'reports', 'finance', 'admin', 'scan', 'inward', 'aging', 'store', 'returns', 'orders', 'ledger', 'edp', 'chat', 'tasks']; /* B7: stock cards are not about orders */
 const VIEWS = {};
 let tab = 'dashboard';
 function renderTab() { if (!VIEWS[tab]) return; try { VIEWS[tab](); } catch (e) { console.error(e); } }

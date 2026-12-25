@@ -1,0 +1,211 @@
+/* Tasks screen: board, list and calendar; task detail; new task; add people.
+   Talks only to the /api/tasks/* contract (through cfApi, the app's signed-in fetch wrapper) and to chat/people for the names.
+   Loaded after chat-all.js. Entry: the "Tasks" top tab (phone: More menu), route #tasks. */
+const TK = { chip: 'all', v: 'board', proj: '', q: '', all: [], list: [], projects: [], people: null, pplList: [], pplCb: null, pplSel: [],
+  open: '', det: null, calM: '', calDay: '', ready: false, busy: false, again: false, err: '', nw: null };
+const TKS = { todo: 'To do', doing: 'In progress', waiting: 'Waiting', done: 'Done' };
+const TKP = { low: 'Low', normal: 'Medium', high: 'High', urgent: 'Urgent' };
+const TKR = { never: 'Never', daily: 'Daily', weekly: 'Weekly' };
+const TKCHIP = [['all', 'All'], ['mine', 'Mine'], ['given', 'Given by me'], ['overdue', 'Overdue'], ['waiting', 'Waiting'], ['done', 'Done']];
+const TKVIEW = [['board', 'Board'], ['list', 'List'], ['cal', 'Calendar']];
+const TKWD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+const tkMe = () => (window.TC && TC.me) || (typeof opNow === 'function' && opNow() ? opNow().id : '') || '';
+const tkToday = () => srvToday();
+const tkOver = t => !!t.due && t.status !== 'done' && t.due < tkToday();
+const tkMine = t => (t.assignees || []).some(a => a.uid === tkMe());
+const tkIni = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(w => (w[0] || '')).join('').toUpperCase() || '?';
+const tkCls = u => ['', 'b', 'c', 'd'][[...String(u || '')].reduce((a, c) => a + c.charCodeAt(0), 0) % 4];
+const tkAv = p => `<span class="av ${tkCls(p.uid)}" title="${esc(p.name)}">${esc(tkIni(p.name))}</span>`;
+const tkTime = hm => { if (!hm) return ''; const [h, m] = hm.split(':').map(Number); return ((h % 12) || 12) + ':' + pad(m) + ' ' + (h < 12 ? 'am' : 'pm'); };
+const tkDue = t => { if (!t.due) return ''; const d = daysBetween(tkToday(), t.due); const day = d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : d === -1 ? 'Yesterday' : fD(t.due); return day + (t.due_time ? ', ' + tkTime(t.due_time) : ''); };
+const tkPc = p => p === 'high' || p === 'urgent' ? 'p-late' : p === 'normal' ? 'p-amb' : 'p-soft';
+const tkGone = e => /not_found|missing|gone/i.test(String(e && e.code || '')) || /not there/i.test(String(e && e.message || ''));
+const tkErr = e => tkGone(e) ? 'This task is not there any more.' : e && e.code === 'unavailable' ? 'No connection. Tasks will load when it is back.' : failMsg(e);
+const tkGet = p => cfApi('tasks/' + p).then(r => r.json());
+const tkPost = (p, b) => cfApi('tasks/' + p, { method: 'POST', body: JSON.stringify(b) }).then(r => r.json());
+const tkShiftM = (m, n) => { let [y, mo] = m.split('-').map(Number); mo += n; while (mo < 1) { mo += 12; y--; } while (mo > 12) { mo -= 12; y++; } return y + '-' + pad(mo); };
+
+/* what the chips and rail count, from the whole list of this project */
+function tkCounts() { const a = TK.all, me = tkMe(); return { all: a.length, mine: a.filter(tkMine).length, given: a.filter(t => me && t.by_uid === me).length,
+  overdue: a.filter(tkOver).length, waiting: a.filter(t => t.status === 'waiting').length, done: a.filter(t => t.status === 'done').length }; }
+/* the tasks on screen: the chip's list (server view), searched, and the waiting chip filtered here */
+function tkVis() { let L = TK.chip === 'waiting' ? TK.all.filter(t => t.status === 'waiting') : TK.list; const q = TK.q.trim().toLowerCase();
+  if (q) L = L.filter(t => [t.title, t.project_name, ...(t.assignees || []).map(a => a.name)].some(x => String(x || '').toLowerCase().includes(q)));
+  return L; }
+
+/* ---------- loading ---------- */
+async function tkLoad(silent) {
+  if (TK.busy) { TK.again = true; return; } TK.busy = true;
+  const q = TK.proj ? '&project=' + encodeURIComponent(TK.proj) : '', cv = { mine: 'mine', given: 'given', overdue: 'overdue', done: 'done' }[TK.chip];
+  try {
+    const reqs = [tkGet('list?view=all' + q), tkGet('projects')]; if (cv) reqs.push(tkGet('list?view=' + cv + q));
+    const [a, pr, c] = await Promise.all(reqs);
+    TK.all = a.tasks || []; TK.projects = pr.projects || []; TK.list = c ? c.tasks || [] : TK.all; TK.err = '';
+  } catch (e) { TK.err = tkErr(e); }
+  TK.ready = true;
+  if (TK.open) { try { TK.det = await tkGet('get?id=' + encodeURIComponent(TK.open)); } catch (e) { if (tkGone(e)) { TK.open = ''; TK.det = null; toast(tkErr(e)); } else TK.err = tkErr(e); } }
+  TK.busy = false; if (TK.again) { TK.again = false; tkLoad(true); }
+  tkDraw();
+}
+async function tkOpen(id) { TK.open = id; TK.det = null; tkDraw(); try { TK.det = await tkGet('get?id=' + encodeURIComponent(id)); } catch (e) { TK.open = ''; toast(tkErr(e)); } tkDraw(); }
+function tkMerge(t) { if (!t) return; const i = TK.all.findIndex(x => x.id === t.id); if (i >= 0) TK.all[i] = t; else TK.all.push(t); if (TK.det && TK.det.task && TK.det.task.id === t.id) TK.det.task = t; }
+/* one change: send it, show the server's task, then reload the lists quietly */
+async function tkMut(p, body, ok) {
+  try { const j = await tkPost(p, body); if (j && j.task) tkMerge(j.task); if (ok) ok(j); await tkLoad(true); }
+  catch (e) { if (tkGone(e)) { TK.open = ''; TK.det = null; await tkLoad(true); } toast(tkErr(e)); tkDraw(); }
+}
+
+/* ---------- drawing ---------- */
+function tkCard(t) { const pr = t.priority;
+  return `<button type="button" class="tk-card${TK.open === t.id ? ' sel' : ''}" data-id="${esc(t.id)}">
+  <span class="tk-top"><span class="pill ${tkPc(pr)}">${esc(TKP[pr] || pr)}</span><span class="tk-due${tkOver(t) ? ' late' : ''}">${esc(tkDue(t))}</span></span>
+  <span class="tk-t">${esc(t.title)}</span>
+  <span class="muted ell">${esc(t.project_name || '')}</span>
+  ${t.items_total ? `<span class="tk-bar2"><i style="width:${Math.round(t.done_count / t.items_total * 100)}%"></i></span>` : ''}
+  <span class="tk-f">${(t.assignees || []).map(tkAv).join('')}<span class="tk-sp"></span>${t.items_total ? `<span class="muted">${esc(t.done_count)} of ${esc(t.items_total)} subtasks</span>` : ''}${t.comment_count ? `<span class="muted">${esc(t.comment_count)} ${t.comment_count === 1 ? 'comment' : 'comments'}</span>` : ''}</span>
+  </button>`; }
+function tkBoard(L) { return `<div class="tk-board">` + Object.keys(TKS).map(s => { const C = L.filter(t => t.status === s);
+  return `<section class="tk-col"><h3><span>${esc(TKS[s])}</span><b>${C.length}</b></h3><div class="tk-cards">${C.map(tkCard).join('') || '<p class="muted tk-none">No tasks here</p>'}</div></section>`; }).join('') + `</div>`; }
+function tkRows(L) { return L.length ? `<div class="tk-rows">` + L.map(t => `<button type="button" class="tk-row${TK.open === t.id ? ' sel' : ''}" data-id="${esc(t.id)}">
+  <span class="pill ${tkPc(t.priority)}">${esc(TKP[t.priority] || t.priority)}</span><span class="tk-t ell">${esc(t.title)}</span>
+  <span class="muted ell">${esc(t.project_name || '')}</span><span class="pill p-ind">${esc(TKS[t.status] || t.status)}</span>
+  <span class="tk-due${tkOver(t) ? ' late' : ''}">${esc(tkDue(t))}</span><span class="tk-f">${(t.assignees || []).map(tkAv).join('')}</span></button>`).join('') + `</div>` : '<p class="muted tk-none">No tasks in this view.</p>'; }
+function tkCal(L) { const m = TK.calM || tkToday().slice(0, 7), [y, mo] = m.split('-').map(Number), n = new Date(y, mo, 0).getDate(), lead = (new Date(y, mo - 1, 1).getDay() + 6) % 7;
+  const by = {}; L.forEach(t => { if (t.due) (by[t.due] = by[t.due] || []).push(t); });
+  let cells = ''; for (let i = 0; i < lead; i++) cells += '<span class="tk-day blank"></span>';
+  for (let d = 1; d <= n; d++) { const k = y + '-' + pad(mo) + '-' + pad(d), c = (by[k] || []).length;
+    cells += `<button type="button" class="tk-day${k === tkToday() ? ' today' : ''}${k === TK.calDay ? ' sel' : ''}" data-cal="${k}" aria-label="${esc(fD(k))}, ${c} tasks"><b>${d}</b><span class="tk-dots">${'<i></i>'.repeat(Math.min(3, c))}</span></button>`; }
+  const day = TK.calDay ? by[TK.calDay] || [] : [];
+  return `<div class="tk-cal"><div class="tk-calh"><button type="button" data-cm="-1" aria-label="Previous month">‹</button><b>${esc(MON[mo - 1])} ${y}</b><button type="button" data-cm="1" aria-label="Next month">›</button></div>
+  <div class="tk-grid">${TKWD.map(w => `<span class="tk-wd">${esc(w)}</span>`).join('')}${cells}</div>
+  <div class="tk-dayl"><h4>${TK.calDay ? esc(fD(TK.calDay)) : 'Tap a day to see its tasks'}</h4>${day.length ? tkRows(day) : (TK.calDay ? '<p class="muted tk-none">No tasks on this day.</p>' : '')}</div></div>`; }
+function tkRail(C) {
+  $('tkRail').innerHTML = `<h4>My views</h4>` +
+    [['mine', 'My tasks', C.mine], ['given', 'Given by me', C.given], ['overdue', 'Overdue', C.overdue], ['done', 'Done', C.done]].map(([k, n, c]) =>
+      `<button type="button" class="tk-it${TK.chip === k ? ' on' : ''}" data-ch="${k}"><span>${esc(n)}</span><b class="${k === 'overdue' && c ? 'neg' : ''}">${c}</b></button>`).join('') +
+    `<h4>Projects</h4><button type="button" class="tk-it${!TK.proj ? ' on' : ''}" data-pj=""><span>All projects</span><b>${C.all}</b></button>` +
+    TK.projects.map(p => `<button type="button" class="tk-it${TK.proj === p.id ? ' on' : ''}" data-pj="${esc(p.id)}"><span>${esc(p.name)}</span><b>${TK.all.filter(t => t.project_id === p.id && t.status !== 'done').length}</b></button>`).join('') +
+    `<button type="button" class="tk-add" id="tkNewProj">+ New project</button>`;
+  $('tkProjSel').innerHTML = `<option value="">All projects</option>` + TK.projects.map(p => `<option value="${esc(p.id)}"${TK.proj === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+}
+function tkDraw() {
+  if (tab !== 'tasks') return;
+  const C = tkCounts(); tkRail(C);
+  $('tkChips').innerHTML = TKCHIP.map(([k, n]) => `<button type="button" class="chip${TK.chip === k ? ' on' : ''}" data-ch="${k}" aria-pressed="${TK.chip === k}">${esc(n)}<span class="c">${C[k]}</span></button>`).join('');
+  $('tkSeg').innerHTML = TKVIEW.map(([k, n]) => `<button type="button" class="${TK.v === k ? 'on' : ''}" data-vw="${k}" aria-pressed="${TK.v === k}">${esc(n)}</button>`).join('');
+  const L = tkVis(), body = $('tkBody');
+  if (!TK.ready) body.innerHTML = '<p class="muted tk-none">Loading tasks…</p>';
+  else if (TK.err && !TK.all.length) body.innerHTML = `<p class="err">${esc(TK.err)}</p>`;
+  else if (!TK.all.length) body.innerHTML = `<div class="tk-empty card"><h3>No tasks yet</h3><p class="muted">Make a task for someone with a title, a date and a person. It shows here on the board.</p><button type="button" class="b-ind" data-new="1">+ New task</button></div>`;
+  else body.innerHTML = TK.err ? `<p class="err">${esc(TK.err)}</p>` + (TK.v === 'board' ? tkBoard(L) : TK.v === 'list' ? tkRows(L) : tkCal(L)) : TK.v === 'board' ? tkBoard(L) : TK.v === 'list' ? tkRows(L) : tkCal(L);
+  const root = $('v-tasks'), open = !!(TK.open && TK.det);
+  root.querySelector('.tk').classList.toggle('has-det', open);
+  $('tkDet').hidden = !open;
+  if (open) tkDetail();
+}
+function tkDetail() {
+  const d = TK.det, t = d.task, me = tkMe(), can = admin || (t.by_uid && t.by_uid === me), done = t.items_total ? Math.round(t.done_count / t.items_total * 100) : 0;
+  const items = t.items || [];
+  $('tkDet').innerHTML = `<div class="tk-dh"><button type="button" class="tk-back" id="tkBack">← Back</button><span class="tk-sp"></span><button type="button" class="tk-x" id="tkClose" aria-label="Close">✕</button></div>
+  <input class="tk-title" id="tkDT" value="${esc(t.title)}" aria-label="Title">
+  <p class="muted">${esc(t.project_name || '')}${t.by_name ? ' · by ' + esc(t.by_name) : ''}</p>
+  <div class="sec">Status</div><div class="seg tk-seg" role="group" aria-label="Status">${Object.keys(TKS).map(s => `<button type="button" class="${t.status === s ? 'on' : ''}" data-st="${s}" aria-pressed="${t.status === s}">${esc(TKS[s])}</button>`).join('')}</div>
+  <div class="sec">Assignees</div><div class="tk-fr">${(t.assignees || []).map(a => `<span class="tk-who">${tkAv(a)}<span>${esc(a.name)}</span><button type="button" data-rma="${esc(a.uid)}" aria-label="Remove ${esc(a.name)}">✕</button></span>`).join('')}<button type="button" class="tk-btn" id="tkAddP">+ Add person</button></div>
+  <div class="sec">Due</div><div class="tk-fr"><input type="date" id="tkDD" value="${esc(t.due || '')}" aria-label="Due date"><input type="time" id="tkDTm" value="${esc(t.due_time || '')}" aria-label="Due time"></div>
+  <div class="sec">Priority</div><div class="seg tk-seg" role="group" aria-label="Priority">${Object.keys(TKP).map(p => `<button type="button" class="${t.priority === p ? 'on' : ''}" data-pr="${p}" aria-pressed="${t.priority === p}">${esc(TKP[p])}</button>`).join('')}</div>
+  <div class="sec">Project</div><select id="tkDP" aria-label="Project">${TK.projects.map(p => `<option value="${esc(p.id)}"${p.id === t.project_id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${t.project_id && !TK.projects.some(p => p.id === t.project_id) ? `<option value="${esc(t.project_id)}" selected>${esc(t.project_name || '')}</option>` : ''}</select>
+  <div class="sec">Repeat</div><select id="tkDR" aria-label="Repeat">${Object.keys(TKR).map(r => `<option value="${r}"${(t.repeat || 'never') === r ? ' selected' : ''}>${esc(TKR[r])}</option>`).join('')}</select>
+  <div class="sec">Description</div><textarea id="tkDDesc" rows="3" aria-label="Description">${esc(t.description || '')}</textarea>
+  <div class="sec">Checklist <span class="muted">${esc(t.done_count || 0)} / ${esc(t.items_total || 0)}${t.items_total ? ' · ' + done + '%' : ''}</span></div>
+  <ul class="tk-items">${items.map(i => `<li><label class="tk-cb"><input type="checkbox" data-it="${esc(i.id)}"${i.done ? ' checked' : ''}><span class="${i.done ? 'done' : ''}">${esc(i.text)}</span></label><button type="button" class="tk-x" data-rmi="${esc(i.id)}" aria-label="Remove item">✕</button></li>`).join('')}</ul>
+  <div class="tk-fr"><input id="tkNewItem" placeholder="Add an item" aria-label="New checklist item"><button type="button" class="tk-btn" id="tkAddI">Add</button></div>
+  <div class="sec">Comments</div><div class="tk-cm">${(d.comments || []).map(c => `<div class="tk-c"><b>${esc(c.name)}</b> <span class="muted">${esc(fDT(c.at))}</span><p>${esc(c.text)}</p></div>`).join('') || '<p class="muted">No comments yet.</p>'}</div>
+  <div class="tk-fr"><input id="tkCmT" placeholder="Write a comment" aria-label="Write a comment"><button type="button" class="tk-btn" id="tkCmS">Send</button></div>
+  <div class="sec">Activity</div><ul class="tk-act">${(d.activity || []).map(a => `<li>${esc(a.name)} ${esc(a.what)} <span class="muted">${esc(fDT(a.at))}</span></li>`).join('')}</ul>
+  <div class="tk-foot">${t.source === 'chat' ? '<a href="#chat" class="tk-link">Open in chat</a>' : ''}<span class="tk-sp"></span>${can ? '<button type="button" class="b-red" id="tkDel">Delete</button>' : ''}</div>`;
+}
+
+/* ---------- people sheet (checkboxes, 44 px rows) ---------- */
+async function tkPeople() { if (!TK.people) { const j = await (await cfApi('chat/people')).json(); TK.people = (j.people || []).map(p => ({ uid: p.id, name: p.name })).sort((a, b) => cmp(a.name, b.name)); } return TK.people; }
+async function tkPplSheet(sel, cb) { let list; try { list = await tkPeople(); } catch (e) { return toast(tkErr(e)); }
+  TK.pplList = list; TK.pplCb = cb; const on = new Set(sel.map(s => s.uid));
+  $('tkPplList').innerHTML = list.length ? list.map(p => `<label class="tk-pr"><input type="checkbox" value="${esc(p.uid)}"${on.has(p.uid) ? ' checked' : ''}><span>${esc(p.name)}</span></label>`).join('')
+    : '<p class="note">No other users have chat yet. An admin adds users in Admin Panel → Users & PIN.</p>';
+  $('tkPplDlg').showModal(); }
+
+/* ---------- new task ---------- */
+function tkNewOpen() { TK.nw = { ass: [], items: [], pri: 'normal', rep: 'never', st: 'todo' }; $('tkNewForm').reset(); $('tkNErr').textContent = ''; tkNewDraw(); $('tkNewDlg').showModal(); $('tkNT').focus(); }
+function tkNewDraw() { const n = TK.nw; if (!n) return;
+  $('tkNAss').innerHTML = n.ass.map(a => `<span class="tk-chip">${tkAv(a)} ${esc(a.name)} <button type="button" data-nrma="${esc(a.uid)}" aria-label="Remove ${esc(a.name)}">✕</button></span>`).join('') || '<span class="muted">No one yet</span>';
+  $('tkNPri').innerHTML = Object.keys(TKP).map(p => `<button type="button" class="${n.pri === p ? 'on' : ''}" data-npr="${p}" aria-pressed="${n.pri === p}">${esc(TKP[p])}</button>`).join('');
+  $('tkNItems').innerHTML = n.items.map((x, i) => `<li><span>${esc(x)}</span><button type="button" class="tk-x" data-nrmi="${i}" aria-label="Remove item">✕</button></li>`).join('');
+  $('tkNPj').innerHTML = `<option value="">No project</option>` + TK.projects.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  $('tkNRep').innerHTML = Object.keys(TKR).map(r => `<option value="${r}">${esc(TKR[r])}</option>`).join(''); $('tkNRep').value = n.rep; }
+async function tkNewSave(e) { e.preventDefault(); const n = TK.nw, title = $('tkNT').value.trim();
+  if (!title) { $('tkNErr').textContent = 'Enter a title for the task.'; return $('tkNT').focus(); }
+  const b = { title, assignees: n.ass.map(a => a.uid), due: $('tkND').value || '', due_time: $('tkNTm').value || '', priority: n.pri, status: n.st,
+    project_id: $('tkNPj').value || '', repeat: $('tkNRep').value || 'never', description: $('tkNDesc').value.trim(), items: n.items.slice(), source: 'manual' };
+  const btn = $('tkNSave'); btn.disabled = true;
+  try { const j = await tkPost('create', b); if (j && j.task) tkMerge(j.task); $('tkNewDlg').close(); toast('Task saved'); TK.nw = null; await tkLoad(true); }
+  catch (x) { $('tkNErr').textContent = tkErr(x); } finally { btn.disabled = false; } }
+
+/* ---------- entry points and handlers ---------- */
+VIEWS.tasks = () => { if (!TK.ready && !TK.busy) tkLoad(); else tkDraw(); };
+function tkNewProject() { askName('New project name').then(async n => { n = String(n || '').replace(/\s+/g, ' ').trim(); if (!n) return;
+  try { const j = await tkPost('project', { name: n }); if (j && j.project) { TK.proj = j.project.id; } toast('Project added'); await tkLoad(true); } catch (e) { toast(tkErr(e)); } }); }
+function tkDetOp(el) { /* detail changes: a single field each */
+  const id = TK.open, t = TK.det && TK.det.task; if (!id || !t) return;
+  if (el.id === 'tkDD') return tkMut('update', { id, due: el.value });
+  if (el.id === 'tkDTm') return tkMut('update', { id, due_time: el.value });
+  if (el.id === 'tkDP') return tkMut('update', { id, project_id: el.value });
+  if (el.id === 'tkDR') return tkMut('update', { id, repeat: el.value });
+  if (el.id === 'tkDT') { const v = el.value.trim(); if (!v) { el.value = t.title; return toast('Enter a title for the task.'); } if (v !== t.title) return tkMut('update', { id, title: v }); }
+  if (el.id === 'tkDDesc') { if (el.value !== (t.description || '')) return tkMut('update', { id, description: el.value }); }
+  if (el.dataset.it) return tkMut('item', { id, item_id: el.dataset.it, done: el.checked });
+}
+(function tkInit() {
+  const root = $('v-tasks'); if (!root) return;
+  root.addEventListener('click', e => {
+    const t = e.target.closest('button,[data-id]'); if (!t) return;
+    if (t.dataset.ch) { TK.chip = t.dataset.ch; return tkLoad(true); }
+    if (t.hasAttribute('data-pj')) { TK.proj = t.dataset.pj; return tkLoad(true); }
+    if (t.dataset.vw) { TK.v = t.dataset.vw; return tkDraw(); }
+    if (t.dataset.cm) { TK.calM = tkShiftM(TK.calM || tkToday().slice(0, 7), +t.dataset.cm); return tkDraw(); }
+    if (t.dataset.cal) { TK.calDay = t.dataset.cal; return tkDraw(); }
+    if (t.dataset.new) return tkNewOpen();
+    if (t.id === 'tkNew') return tkNewOpen();
+    if (t.id === 'tkNewProj') return tkNewProject();
+    if (t.id === 'tkMenu') return openMenu();
+    if (t.id === 'tkClose' || t.id === 'tkBack') { TK.open = ''; TK.det = null; return tkDraw(); }
+    if (t.dataset.id) return tkOpen(t.dataset.id);
+    if (t.dataset.st) return tkMut('status', { id: TK.open, status: t.dataset.st });
+    if (t.dataset.pr) return tkMut('update', { id: TK.open, priority: t.dataset.pr });
+    if (t.dataset.rma) { const T0 = TK.det.task; return tkMut('update', { id: TK.open, assignees: (T0.assignees || []).filter(a => a.uid !== t.dataset.rma).map(a => a.uid) }); }
+    if (t.dataset.rmi) return tkMut('item', { id: TK.open, item_id: t.dataset.rmi, remove: true });
+    if (t.id === 'tkAddP') { const cur = (TK.det.task.assignees || []).slice(); return tkPplSheet(cur, objs => tkMut('update', { id: TK.open, assignees: objs.map(o => o.uid) })); }
+    if (t.id === 'tkAddI') { const v = $('tkNewItem').value.trim(); if (!v) return; return tkMut('item', { id: TK.open, text: v }); }
+    if (t.id === 'tkCmS') { const v = $('tkCmT').value.trim(); if (!v) return; return tkMut('comment', { id: TK.open, text: v }); }
+    if (t.id === 'tkDel') { if (!t.dataset.armed) { t.dataset.armed = '1'; t.textContent = 'Tap again to delete'; return; }
+      const id = TK.open; return tkPost('delete', { id }).then(async () => { TK.open = ''; TK.det = null; toast('Task deleted'); await tkLoad(true); }).catch(x => toast(tkErr(x))); }
+    /* new task form */
+    if (t.dataset.npr) { TK.nw.pri = t.dataset.npr; return tkNewDraw(); }
+    if (t.dataset.nrma) { TK.nw.ass = TK.nw.ass.filter(a => a.uid !== t.dataset.nrma); return tkNewDraw(); }
+    if (t.dataset.nrmi) { TK.nw.items.splice(+t.dataset.nrmi, 1); return tkNewDraw(); }
+    if (t.id === 'tkNAddP') return tkPplSheet(TK.nw.ass, objs => { TK.nw.ass = objs; tkNewDraw(); });
+    if (t.id === 'tkNAddI') { const v = $('tkNIt').value.trim(); if (v) { TK.nw.items.push(v); $('tkNIt').value = ''; tkNewDraw(); } return; }
+  });
+  root.addEventListener('change', e => { const el = e.target;
+    if (el.id === 'tkProjSel') { TK.proj = el.value; return tkLoad(true); }
+    if (el.closest('#tkDet')) tkDetOp(el); });
+  root.addEventListener('keydown', e => { if (e.key !== 'Enter') return; if (e.target.id === 'tkCmT') { e.preventDefault(); $('tkCmS').click(); } if (e.target.id === 'tkNewItem') { e.preventDefault(); $('tkAddI').click(); } if (e.target.id === 'tkNIt') { e.preventDefault(); $('tkNAddI').click(); } });
+  root.addEventListener('input', e => { if (e.target.id === 'tkQ') { TK.q = e.target.value; tkDraw(); } });
+  $('tkNewForm').addEventListener('submit', tkNewSave);
+  for (const id of ['tkNCancel', 'tkNCancelX']) $(id).onclick = () => { $('tkNewDlg').close(); TK.nw = null; };
+  $('tkPplOk').onclick = () => { const uids = [...$('tkPplList').querySelectorAll('input:checked')].map(i => i.value); const objs = uids.map(u => TK.pplList.find(p => p.uid === u)).filter(Boolean); $('tkPplDlg').close(); if (TK.pplCb) TK.pplCb(objs); };
+  $('tkPplCancel').onclick = () => $('tkPplDlg').close();
+  $('tkNewDlg').addEventListener('click', e => { if (e.target === $('tkNewDlg')) { $('tkNewDlg').close(); TK.nw = null; } });
+  $('tkPplDlg').addEventListener('click', e => { if (e.target === $('tkPplDlg')) $('tkPplDlg').close(); });
+  addEventListener('hashchange', () => { if (tab === 'tasks') tkLoad(true); });
+  setInterval(() => { if (tab === 'tasks' && !document.hidden && TK.ready && !TK.busy) tkLoad(true); }, 60000);
+})();
