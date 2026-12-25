@@ -51,7 +51,7 @@ const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == n
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 function imgToData(file, maxW, maxH, q) { return new Promise((res, rej) => { const img = new Image(); img.onload = () => {
   const sc = Math.min(1, maxW / img.width, maxH / img.height), c = document.createElement('canvas'); c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
-  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src); res(c.toDataURL('image/jpeg', q)); }; img.onerror = () => rej(new Error('img')); img.src = URL.createObjectURL(file); }); }
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src); res(c.toDataURL('image/jpeg', q)); }; img.onerror = () => { URL.revokeObjectURL(img.src); rej(new Error('img')); }; img.src = URL.createObjectURL(file); }); }
 
 /* ---------- entry types ---------- */
 const DMG = 'Damaged';
@@ -146,13 +146,16 @@ const saleOf = (pid, s) => { const p = D.products[pid]; return p && p.sale ? +p.
 const skuCode = (p, s) => (p && p.skuS && p.skuS[s]) || (p && p.code || '?') + '_' + s;
 const rackOf = (p, s) => p ? String(p.binS && s in p.binS ? p.binS[s] || '' : p.bin || '') : ''; /* a size's own empty rack means cleared */
 const reorderOf = p => p && p.reorder != null && p.reorder !== '' ? +p.reorder : lowLimit();
-const lineRates = t => { const tp = D.txnprice[t.id] || {}, rates = tp.rates || [], base = (t.lines || []).reduce((a, l, i) => a + (+rates[i] || 0) * (+l.qty || 0), 0), m = base > 0 && +tp.extra ? 1 + (+tp.extra) / base : 1; return (t.lines || []).map((l, i) => (+rates[i] || 0) * m); };
+const lineRates = t => { const tp = D.txnprice[t.id] || {}, rates = tp.rates || [], base = (t.lines || []).reduce((a, l, i) => a + (+rates[i] || 0) * (+l.qty || 0), 0), m = base > 0 && +tp.extra ? 1 + (+tp.extra) / base : 1;
+  // no line has a rate: the extra charge (freight, packing) is shared by quantity (it was dropped)
+  const totQ = (t.lines || []).reduce((a, l) => a + (+l.qty || 0), 0); if (base <= 0 && +tp.extra > 0 && totQ > 0) return (t.lines || []).map(() => +tp.extra / totQ);
+  return (t.lines || []).map((l, i) => (+rates[i] || 0) * m); };
 // GST % for one piece. Clothing (Settings, on by default): piece price up to the limit (₹2,500 before GST) → 5%, above → 18%.
 // Otherwise the product's own GST %, or the default.
 const gstOf = (p, rate, incl) => { const S = SET(); if (S.gstSlab !== false) { const lim = +S.gstLim || 2500, tx = incl ? (+rate || 0) / 1.05 : +rate || 0; return tx <= lim ? 5 : 18; } return +((p && p.gst != null && p.gst !== '') ? p.gst : S.gst ?? 5) || 0; };
 const valMethod = () => SET().val || 'last';
 const saleCost = (t, i, l) => { const c = V.cogs && V.cogs[t.id + '|' + i]; return c != null ? c : unitCost(l.pid, l.size); };
-const unitCost = (pid, s) => { const k = pid + '|' + s, m = valMethod(); const v = m === 'wavg' ? V.wavg[k] : m === 'fifo' ? V.fifoUnit[k] : V.last[k]; return v || buyOf(pid, s); };
+const unitCost = (pid, s) => { const k = pid + '|' + s, m = valMethod(); if (m === 'fifo' && V.fifoUnit[k] != null) return V.fifoUnit[k]; /* a layer at 0 is a real cost: no fallback to the catalog */ const v = m === 'wavg' ? V.wavg[k] : m === 'fifo' ? undefined : V.last[k]; return v || buyOf(pid, s); };
 
 function derive() {
   DV++; AV = null;
@@ -197,7 +200,7 @@ function derive() {
   Object.entries(twin).forEach(([c, list]) => { skuBy[c] = list.slice().sort((a, b) => (b.on - a.on) || ((vt[b.k] || 0) - (vt[a.k] || 0)))[0]; });
   const wavg = {}, fifoUnit = {};
   Object.keys(wsum).forEach(k => { if (wq[k] > 0) wavg[k] = wsum[k] / wq[k]; });
-  Object.entries(layers).forEach(([k, L]) => { const q = L.reduce((a, x) => a + x.q, 0), v = L.reduce((a, x) => a + x.q * x.r, 0); if (q > 0 && v > 0) fifoUnit[k] = v / q; });
+  Object.entries(layers).forEach(([k, L]) => { const q = L.reduce((a, x) => a + x.q, 0), v = L.reduce((a, x) => a + x.q * x.r, 0); if (q > 0) fifoUnit[k] = v / q; });
   // Facilities: the ones in Settings, and any other place that still holds stock (an old, emptied place drops off the lists).
   const held = new Set(); Object.entries(stock).forEach(([kl, q]) => { if (q) held.add(kl.slice(kl.lastIndexOf('|') + 1)); });
   seenFac.forEach(f => { if (!setFacs.length || held.has(f)) fac.add(f); });
@@ -246,7 +249,7 @@ const ipd = buy => (+buy || 0) * agRate() / 100 / 30;                           
 const pcKind = (type, q) => type === 'in' || type === 'sret' || (type === 'adj' && q > 0) ? 'add' : type === 'out' || type === 'pret' || (type === 'adj' && q < 0) ? 'rem' : type === 'tr' || type === 'dmg' || type === 'conv' ? 'move' : '';
 // the age of a piece is asked many times per draw (aging summary: 10+ times per piece); remember it per piece until its dates or the day change
 const pcDaysC = new WeakMap();
-const pcDays = p => { if (!p || typeof p !== 'object') return Math.max(0, daysBetween(p.since, p.out || today())); const t = today(), c = pcDaysC.get(p);
+const pcDays = p => { if (!p || typeof p !== 'object') return Math.max(0, daysBetween(p.since, p.out || srvToday())); const t = srvToday(), c = pcDaysC.get(p);
   if (c && c.t === t && c.s === p.since && c.o === p.out) return c.v; const v = Math.max(0, daysBetween(p.since, p.out || t)); pcDaysC.set(p, { t, s: p.since, o: p.out, v }); return v; };
 function derivePieces(txns) {
   const P = {}, pool = {}; let max = 0;
@@ -266,7 +269,7 @@ function derivePieces(txns) {
   ev.sort((a, b) => dcmp(a.d, b.d) || a.at - b.at);
   for (const e of ev) {
     if (e.g) { (e.g.lines || []).forEach(l => (l.ser || []).forEach((n, j) => { max = Math.max(max, n); if (P[n] && (P[n].st === 'in' || P[n].st === 'dmg')) return;
-      const loc = l.loc || 'Main'; P[n] = { n, pid: l.pid, size: l.size, loc, st: loc === DMG ? 'dmg' : 'in', first: (l.d || [])[j] || e.d, since: (l.d || [])[j] || e.d, buy: +(l.r || [])[j] || buyOf(l.pid, l.size), ev: [[e.d, 'tag', e.g.id, loc]] }; put1(l.pid + '|' + l.size + '|' + loc, n); })); continue; }
+      const loc = l.loc || facAll()[0] || ''; P[n] = { n, pid: l.pid, size: l.size, loc, st: loc === DMG ? 'dmg' : 'in', first: (l.d || [])[j] || e.d, since: (l.d || [])[j] || e.d, buy: +(l.r || [])[j] || buyOf(l.pid, l.size), ev: [[e.d, 'tag', e.g.id, loc]] }; put1(l.pid + '|' + l.size + '|' + loc, n); })); continue; }
     const t = e.t, rates = t.type === 'in' ? lineRates(t) : null;
     (t.lines || []).forEach((l, i) => {
       const q = +l.qty || 0, kind = pcKind(t.type, q), k = l.pid + '|' + l.size, ser = l.ser || [];
@@ -339,9 +342,12 @@ async function pcAssign(type, out, old, src) {
 async function pcAlloc(n) {
   if (n <= 0) return [];
   let from;
-  if (typeof window.cfSerial === 'function') from = (await window.cfSerial(n)).from;
-  else { from = Math.max(V.pcMax || 0, +(lsGet('erpPcLast', 0)) || 0) + 1; lsSet('erpPcLast', from + n - 1); }
-  return Array.from({ length: n }, (_, i) => from + i);
+  // the server gives at most 5,000 numbers at a time: a bigger count is asked for in parts (was: one call, which failed)
+  const out = []; for (let left = n; left > 0;) { const k = Math.min(5000, left); let from;
+    if (typeof window.cfSerial === 'function') from = (await window.cfSerial(k)).from;
+    else { from = Math.max(V.pcMax || 0, +(lsGet('erpPcLast', 0)) || 0) + 1; lsSet('erpPcLast', from + k - 1); }
+    for (let i = 0; i < k; i++) out.push(from + i); left -= k; }
+  return out;
 }
 // Lines written straight to the database (opening stock): give them new IDs.
 async function pcFill(lines) { const n = lines.reduce((a, l) => a + Math.max(0, +l.qty || 0), 0), f = await pcAlloc(n); let j = 0; lines.forEach(l => { const q = Math.max(0, +l.qty || 0); l.ser = f.slice(j, j + q); j += q; }); return lines; }
@@ -539,7 +545,7 @@ const spanTxt = ([a, b]) => a === b ? shortD(a) : a.slice(0, 4) !== b.slice(0, 4
 // Short names in the box (the toolbar is one line); the dates show on hover and in the list.
 function inRangeLabels() { const s = $('inDate'); if (!s) return; [...s.options].forEach(o => { const l = (IN_RANGES.find(r => r[0] === o.value) || [])[1]; if (l && !['custom', 'all'].includes(o.value)) o.title = `${l}: ${spanTxt(rangeOf(o.value))}`; }); const c = s.options[s.selectedIndex]; s.title = c ? c.title || c.textContent : ''; }
 function rangeOf(v, from, to) {
-  const t = new Date(), T = today();
+  const t = new Date(), T = srvToday();
   switch (v) {
     case 'today': return [T, T];
     case 'yest': { const y = addDays(T, -1); return [y, y]; }

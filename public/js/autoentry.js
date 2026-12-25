@@ -3,6 +3,7 @@ let AI = { pages: [], type: 'in', into: false, rows: [], att: null }, aiSample;
 const aiCanUse = () => typeof claude !== 'undefined' && claude && typeof claude.use === 'function';
 function openAuto(type, into) {
   if (!canWrite) return toast('You have view-only access.');
+  if (AI && AI.urls) AI.urls.forEach(u => URL.revokeObjectURL(u)); /* page previews of the last session are freed */
   AI = { pages: [], type, into: !!into, rows: [], att: null };
   $('aiT').textContent = `📄 Auto ${TYPE[type] ? TYPE[type].n.toLowerCase() : 'entry'} from photo / PDF`;
   $('aiPages').innerHTML = ''; $('aiOut').hidden = true; $('aiUse').hidden = true; $('aiRead').disabled = true; $('aiErr').textContent = '';
@@ -16,7 +17,7 @@ $('aiCancel').onclick = () => $('aiDlg').close();
 function shrink(src, max = 1600) { return new Promise((ok, no) => { const img = new Image(), u = src instanceof Blob ? URL.createObjectURL(src) : src;
   img.onload = () => { const sc = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
     const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height); if (src instanceof Blob) URL.revokeObjectURL(u); c.toBlob(b => b ? ok(b) : no(new Error('image')), 'image/jpeg', .85); };
-  img.onerror = () => no(new Error('image')); img.src = u; }); }
+  img.onerror = () => { if (src instanceof Blob) URL.revokeObjectURL(u); no(new Error('image')); }; img.src = u; }); }
 async function pdfPages(file, left) {
   await load('pdfjs'); const lib = window.pdfjsLib; lib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
   const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise, out = [];
@@ -29,7 +30,8 @@ async function addAiFiles(files) {
   for (const f of files) { const left = 6 - AI.pages.length; if (left <= 0) break;
     try { if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) AI.pages.push(...await pdfPages(f, left)); else if (/^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|gif)$/i.test(f.name)) AI.pages.push(await shrink(f)); }
     catch (x) { $('aiErr').textContent = `Could not read ${f.name}.`; } }
-  $('aiPages').innerHTML = AI.pages.map((b, i) => `<img src="${URL.createObjectURL(b)}" alt="Page ${i + 1}">`).join('');
+  (AI.urls || []).forEach(u => URL.revokeObjectURL(u)); AI.urls = AI.pages.map(b => URL.createObjectURL(b)); // one preview per page, freed when the pages change
+  $('aiPages').innerHTML = AI.urls.map((u, i) => `<img src="${u}" alt="Page ${i + 1}">`).join('');
   $('aiRead').disabled = !AI.pages.length || !aiCanUse(); $('aiMsg').textContent = AI.pages.length ? `${AI.pages.length} page${AI.pages.length > 1 ? 's' : ''} ready. Press “Read with AI”.` + (aiCanUse() ? '' : ' AI reading is not available for your user.') : '';
 }
 ['aiCam', 'aiFile'].forEach(id => $(id).onchange = async () => { const fs = [...$(id).files]; $(id).value = ''; if (fs.length) await addAiFiles(fs); });
@@ -64,6 +66,14 @@ function drawAiRows() {
 }
 $('aiRows').addEventListener('change', e => { const t = e.target, i = t.dataset.ai; if (i == null) return; AI.rows[i][t.dataset.f] = t.dataset.f === 'qty' ? Math.max(0, parseInt(t.value) || 0) : t.value; drawAiRows(); }); // pieces are whole numbers (5.5 would be refused at save)
 $('aiRows').addEventListener('click', e => { const b = e.target.closest('[data-airm]'); if (b) { AI.rows.splice(+b.dataset.airm, 1); drawAiRows(); } });
+// The JSON object in the AI answer: the fenced json block if there is one, else the first balanced { ... } that parses (was a greedy regex, which failed on any extra braces).
+function aiJson(txt) {
+  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(txt), cands = fence ? [fence[1], txt] : [txt];
+  for (const c of cands) for (let s = c.indexOf('{'); s >= 0; s = c.indexOf('{', s + 1)) { let d = 0, inStr = false, esc = false;
+    for (let i = s; i < c.length; i++) { const ch = c[i]; if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+      if (ch === '"') inStr = true; else if (ch === '{') d++; else if (ch === '}') { d--; if (d === 0) { try { const j = JSON.parse(c.slice(s, i + 1)); if (j && typeof j === 'object') return j; } catch (e) {} break; } } } }
+  return null;
+}
 $('aiRead').onclick = async () => {
   if (!AI.pages.length) return; const ses = AI; /* the session this read belongs to */ $('aiRead').disabled = true; $('aiErr').textContent = ''; $('aiMsg').textContent = 'Reading the pages… this can take 10–40 seconds.';
   try {
@@ -71,8 +81,7 @@ $('aiRead').onclick = async () => {
     const lim = aiSample.limits ? await aiSample.limits().catch(() => ({})) : {}; if (lim && lim.images === false) throw { code: 'no_images' };
     const r = await aiSample(aiPrompt(), { images: AI.pages, modelTier: 'complex' });
     if (AI !== ses) return; // the window was closed and opened again while waiting: this answer is for the old pages
-    const txt = String((r && r.text) || ''), m = txt.match(/\{[\s\S]*\}/); if (!m) throw { code: 'parse', text: txt };
-    const j = JSON.parse(m[0]);
+    const txt = String((r && r.text) || ''), j = aiJson(txt); if (!j) throw { code: 'parse', text: txt };
     { const pk = ['in', 'pret', 'po'].includes(AI.type) ? 'ven' : 'cus', m = pickMatch(pk, j.party); fillPick('aiParty', pk, m); $('aiPartyN').textContent = j.party && !m ? `The bill says “${j.party}”. It is not in your list: choose it${admin ? ' or add it' : ''}.` : ''; } $('aiRef').value = j.doc_no || ''; $('aiDate').value = /^\d{4}-\d{2}-\d{2}$/.test(j.date || '') ? j.date : srvToday();
     AI.rows = (Array.isArray(j.lines) ? j.lines : []).filter(l => l && (+l.qty > 0 || l.sku || l.item_code)).map(l => { const o = aiMatch(l); return { code: o ? o.code : String(l.sku || (l.item_code && l.size ? l.item_code + '_' + l.size : '') || ''), qty: Math.max(0, parseInt(l.qty) || 0), rate: +l.rate > 0 ? +l.rate : '', raw: l }; });
     { const a = AI.pages[0] ? await imgToData(AI.pages[0], 1400, 1400, .7).catch(() => null) : null; if (AI !== ses) return; AI.att = a; }
@@ -89,7 +98,8 @@ $('aiUse').onclick = () => {
   if (!AI.into) openEntry(AI.type, null, { party: TYPE[AI.type].party ? party : '', date: date || srvToday() });
   E.lines = E.lines.filter(l => l.pid || l.code);
   ok.forEach(r => { const o = V.skuBy[String(r.code).trim().toLowerCase()], ex = E.lines.find(l => l.pid === o.pid && l.size === o.s);
-    if (ex) { ex.qty = (parseInt(ex.qty) || 0) + (+r.qty); return; }
+    // the same SKU at another rate is a second line: the rate of a merged line is never thrown away
+    if (ex && (!r.rate || !ex.rate || +ex.rate === +r.rate)) { ex.qty = (parseInt(ex.qty) || 0) + (+r.qty); if (r.rate && !ex.rate) ex.rate = r.rate; return; }
     const l = blankLine(); defaults(l, o); l.qty = +r.qty; if (r.rate) l.rate = r.rate; E.lines.push(l); });
   if (!E.lines.length) E.lines.push(blankLine());
   if (party && TYPE[E.type].party && !$('eParty').value) fillPick('eParty', $('eParty').dataset.pick || 'ven', party); if (ref && TYPE[E.type].ref && !$('eRef').value) $('eRef').value = ref; // transfer, damage, adjustment have no party or bill no.: do not fill the hidden boxes

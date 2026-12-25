@@ -5,11 +5,12 @@ const isOrder = t => t === 'po' || t === 'so';
 const blankLine = () => ({ code: '', pid: '', size: '', loc: '', to: '', qty: '', rate: '', lot: '', cond: 'Good', tcode: '', tpid: '', tsize: '' });
 // the numbers in use: rebuilt only when the data changed (nextNo used to rebuild it on every window open)
 let usedSet = null, usedDV = -1;
-function usedNos() { if (!usedSet || usedDV !== DV || dirty) { usedDV = DV; usedSet = new Set([...Object.values(D.txns), ...Object.values(D.po), ...Object.values(D.so)].map(t => t.no)); } return usedSet; }
+const normNo = s => String(s ?? '').trim().toLowerCase(); // numbers match whatever the case or the spaces around them
+function usedNos() { if (!usedSet || usedDV !== DV || dirty) { usedDV = DV; usedSet = new Set([...Object.values(D.txns), ...Object.values(D.po), ...Object.values(D.so)].map(t => normNo(t.no))); } return usedSet; }
 function nextNo(type, date, pre0, more) {
   const pre = (pre0 || TYPE[type].pre()) + date.slice(8, 10) + date.slice(5, 7) + date.slice(2, 4) + '-'; // day, month and year: CH-091226-01
   const used = usedNos(); let n = 1;
-  while (used.has(pre + pad(n)) || (more && more.has(pre + pad(n)))) n++; return pre + pad(n);
+  while (used.has(normNo(pre + pad(n))) || (more && [...more].some(x => normNo(x) === normNo(pre + pad(n))))) n++; return pre + pad(n);
 }
 const rateKind = type => TYPE[type].rate;
 const showRate = type => rateKind(type) === 'sale' || (rateKind(type) === 'buy' && seeMoney);
@@ -266,10 +267,11 @@ async function saveEntry(src) {
     const rates = lines.map(l => +l.rate || 0); ops.push(['txnprice', id, { ...(D.txnprice[id] && D.txnprice[id]._at ? { _at: D.txnprice[id]._at } : {}), rates, extra: type === 'in' ? +src.extra || 0 : 0 }]);
     if (type === 'in' && live(doc)) ops.push(...buyOps(id, base.date, old ? old.at || 0 : nowS, lines)); // not while it waits for approval: a rejected entry must not set the buy price
   }
-  await putMany(ops);
+  // a number the app chose can be taken by another device a moment ago: then the next free number is used (up to 3 times)
+  for (let tries = 0, tried = new Set([doc.no]); ; tries++) { try { await putMany(ops); break; } catch (x) { if (!src.autoNo || tries >= 3 || !/duplicate_no/.test(String(x && x.message || ''))) throw x; doc.no = base.no = nextNo(type, base.date, null, tried); tried.add(doc.no); } }
   if (local && src.att !== undefined) { try { await putAtt(id, src.att ? { img: src.att, at: Date.now() } : null); } catch (e) { toast('Saved, but the bill photo could not be stored.'); } }
   if (old) logIt(`Edited ${cfg.n.toLowerCase()} ${src.no}`, out.reduce((a, l) => a + Math.abs(l.qty), 0));
-  return { id, pending: doc.status === 'pending', ser: out.flatMap(l => pcKind(type, l.qty) === 'add' ? (l.ser || []).filter(n => !old || !(old.lines || []).some(o => (o.ser || []).includes(n))).map(n => l.pid + '|' + l.size + '|' + n) : []) };
+  return { id, no: doc.no, pending: doc.status === 'pending', ser: out.flatMap(l => pcKind(type, l.qty) === 'add' ? (l.ser || []).filter(n => !old || !(old.lines || []).some(o => (o.ser || []).includes(n))).map(n => l.pid + '|' + l.size + '|' + n) : []) };
 }
 // The product's buy price follows the newest inward only: editing an old inward does not take it back.
 // lines: [{ pid, size, rate }]. A product that was deleted in the meantime is left out (it made the whole save fail).
@@ -287,7 +289,7 @@ function pcLineInfo(l, type) {
   const r = pcPick({}, l.pid + '|' + l.size + '|' + l.loc, Math.abs(q), sc.length ? sc : ((E.id && D.txns[E.id] && D.txns[E.id].lines) || []).flatMap(x => x.pid === l.pid && x.size === l.size ? x.ser || [] : []));
   if (r.err) return `<small class="pcl neg">${esc(r.err)}</small>`;
   const g = r.got.map(n => V.pc[n]).filter(Boolean); if (!g.length) return '';
-  const d = Math.max(...g.map(pcDays)), it = g.reduce((a, p) => a + ipd(p.buy) * pcDays(p), 0);
+  const d = g.reduce((m, p) => Math.max(m, pcDays(p)), 0), it = g.reduce((a, p) => a + ipd(p.buy) * pcDays(p), 0);
   return `<small class="pcl">🏷 ${g.slice(0, 3).map(p => pcCode(p.n)).join(' ')}${g.length > 3 ? ' +' + (g.length - 3) : ''} · <span class="${agCls(d)}">${d} days</span>${seeMoney && it ? ' · interest ' + inr(it) : ''}</small>`;
 }
 let eBusy = false;
@@ -304,10 +306,10 @@ $('eForm').onsubmit = async e => {
   if (E.type === 'out' || E.type === 'so') { const zl = E.lines.findIndex(l => l.pid && String(l.qty ?? '').trim() !== '' && String(l.rate ?? '').trim() === ''); if (zl >= 0 && !(await confirm2(`Line ${zl + 1} has no sale rate. Save at ₹0?`, 'Cancel and type the rate, or save this line at zero.', 'Save at ₹0'))) { eBusy = false; return; } }
   const err = $('eErr'); err.textContent = ''; $('eSave').disabled = true;
   try {
-    const r = await saveEntry({ type: E.type, id: E.id, lines: E.lines, no: $('eNo').value.trim(), date: $('eDate').value, party: $('eParty').value.trim(), ref: $('eRef').value.trim(), note: $('eNote').value.trim(),
+    const r = await saveEntry({ type: E.type, id: E.id, autoNo: !E.id && E.autoNo === $('eNo').value.trim(), lines: E.lines, no: $('eNo').value.trim(), date: $('eDate').value, party: $('eParty').value.trim(), ref: $('eRef').value.trim(), note: $('eNote').value.trim(),
       due: $('eDue').value, fac: $('eFac').value.trim(), to: $('eTo').value.trim(), reason: $('eReason').value, extra: $('eChg').value, bgst: $('eBGst').value.trim(), bstate: $('eBState').value.trim(), link: E.link, att: E.att });
     if (typeof r === 'string') { err.textContent = r; eErrFocus(r); }
-    else { $('eDlg').close(); if (!isOrder(E.type) && $('eFac').value) lsSet('erpEFac', $('eFac').value); /* remembered for the next entry */ const q = E.lines.reduce((a, l) => a + Math.abs(parseInt(l.qty) || 0), 0); toast(`${TYPE[E.type].n} ${$('eNo').value} saved · ${num(q)} ${q === 1 ? 'pc' : 'pcs'}${r.pending ? ' · waiting for admin approval' : ''}`); if (r.ser && r.ser.length) askPcLabels(r.ser); }
+    else { if (r.no) $('eNo').value = r.no; /* a number taken meanwhile was changed on save */ $('eDlg').close(); if (!isOrder(E.type) && $('eFac').value) lsSet('erpEFac', $('eFac').value); /* remembered for the next entry */ const q = E.lines.reduce((a, l) => a + Math.abs(parseInt(l.qty) || 0), 0); toast(`${TYPE[E.type].n} ${$('eNo').value} saved · ${num(q)} ${q === 1 ? 'pc' : 'pcs'}${r.pending ? ' · waiting for admin approval' : ''}`); if (r.ser && r.ser.length) askPcLabels(r.ser); }
   } catch (x) { err.textContent = failMsg(x); }
   $('eSave').disabled = false; eBusy = false;
 };

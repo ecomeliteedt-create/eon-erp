@@ -97,14 +97,17 @@ async function stSave() {
       const id = $('stDlg').dataset.id || uid('st'), old = D.store[id] || {};
       if (Object.values(D.store || {}).some(i => i.id !== id && i.active !== false && i.name.trim().toLowerCase() === name.toLowerCase())) return err('An item with this name already exists.');
       for (const [i, l] of [['stMin', 'Alert level'], ['stR', 'Usual rate'], ['stOpen', 'Opening stock']]) if ($(i) && $(i).value !== '' && !(+$(i).value >= 0)) return err(l + ' cannot be below 0.'); /* B52 */
+      if ($('stOpen') && $('stOpen').value !== '' && !Number.isInteger(+$('stOpen').value)) return err('Opening stock must be a whole number (no decimals).'); /* T84: was rounded down silently */
       const doc = { ...strip(old), name, grp: $('stG').value.trim(), unit: $('stU').value.trim() || 'pcs', min: +$('stMin').value || 0, loc: $('stL').value.trim(), note: $('stNote').value.trim(), active: true, at: old.at || Date.now() };
       if ($('stR')) doc.rate = +$('stR').value || 0;
       const ops = [['store', id, doc]], op = $('stOpen') ? Math.floor(+$('stOpen').value || 0) : 0;
       if (op > 0) ops.push(['storemv', uid('sm'), { item: id, type: 'add', qty: op, rate: doc.rate || 0, date: srvToday(), note: 'Opening stock', by: me, byName: who, at: Date.now() }]);
       await putMany(ops); /* the item and its opening stock together */ toast(old.name ? 'Item updated.' : 'Item added to store.');
     } else {
-      const id = $('stI').value, qty = Math.floor(+$('stQ').value); if (!(qty > 0)) return err('Enter a quantity of 1 or more.'); if (qty > 1e6) return err('Quantity is too large (max 1000000).');
+      const rawQ = +$('stQ').value; if (!Number.isInteger(rawQ)) return err('Quantity must be a whole number (no decimals).'); /* T84: was rounded down silently */ const id = $('stI').value, qty = rawQ; if (!(qty > 0)) return err('Enter a quantity of 1 or more.'); if (qty > 1e6) return err('Quantity is too large (max 1000000).');
       const date = $('stD').value || srvToday();
+      if (date > srvToday()) return err('The date cannot be in the future.'); if (SET().lockDate && date <= SET().lockDate) return err(`Entries up to ${fD(SET().lockDate)} are locked by the admin.`); if (!admin && +SET().backDays > 0 && date < addDays(srvToday(), -(+SET().backDays))) return err(`You can enter dates up to ${SET().backDays} day(s) back only.`); // T84
+      if (mode === 'add' && $('stR') && +$('stR').value < 0) return err('Rate cannot be below 0.');
       if (mode === 'use') { const have = (stLevels()[id] || { qty: 0 }).qty; if (qty > have) return err(`Only ${num(have)} in store. Add the stock that was bought first, then record the use.`); // store stock never goes below 0
         const then = stLowFrom(id, date); if (qty > then) return err(`Only ${num(Math.max(0, then))} in store on ${fD(date)}. Choose a later date, or add the stock that was bought first.`); } // a use dated before the stock came
       const doc = { item: id, type: mode, qty, date, note: $('stNote').value.trim(), by: me, byName: who, at: Date.now() };

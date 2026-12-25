@@ -64,7 +64,7 @@ function agSku(B) {
 
 function agGrid(B) {
   const L = agStock(), byP = {}; L.forEach(p => { (byP[p.pid] = byP[p.pid] || []).push(p); });
-  const all = Object.entries(byP).map(([pid, ps]) => ({ pid, ps, old: Math.max(...ps.map(pcDays)), it: ps.reduce((a, p) => a + pcInt(p), 0), pd: ps.reduce((a, p) => a + ipd(p.buy), 0) })).sort((a, b) => b.old - a.old), rows = all.slice(0, agLim);
+  const all = Object.entries(byP).map(([pid, ps]) => ({ pid, ps, old: ps.reduce((m, p) => Math.max(m, pcDays(p)), 0), it: ps.reduce((a, p) => a + pcInt(p), 0), pd: ps.reduce((a, p) => a + ipd(p.buy), 0) })).sort((a, b) => b.old - a.old), rows = all.slice(0, agLim);
   const leg = [0, 1, 2, 3].map(i => `<span><i class="sw ag${i}"></i>${agBandName(i)}</span>`).join('');
   B.innerHTML = `<div class="card aglegend">${leg}<span class="note">Box = pieces of that size · colour = age of the oldest piece · tap a box to see its IDs</span></div>
   ${rows.map(r => { const p = D.products[r.pid]; return `<div class="card aggrid">${thumb(p)}<div class="gi"><b>${esc(p.name)}</b><small class="small">${esc(p.code)} · ${num(r.ps.length)} pcs</small>${seeMoney ? `<small class="small"><span class="ag1">${inr2(r.pd)} / day</span> · <b class="ag3">${inr0(r.it)} so far</b></small>` : ''}</div><div class="gc">${(p.sizes || []).slice().sort(sizeSort).map(s => { const ps = r.ps.filter(x => x.size === s); if (!ps.length) return `<div class="gx none"><b>${esc(s)}</b><span>—</span></div>`; const d = Math.max(...ps.map(pcDays)); return `<button class="gx ${agCls(d)}" data-gk="${esc(r.pid + '|' + s)}"><b>${esc(s)}</b><span class="q">${num(ps.length)} pcs</span><span>${num(d)} days</span></button>`; }).join('')}</div></div>`; }).join('') || '<div class="card"><p class="empty">No pieces with an ID in stock yet.</p></div>'}
@@ -84,7 +84,7 @@ function agPcs(B) {
   </tbody></table></div>${L.length > sh.length ? `<div class="more"><button id="agMore">Show more (${num(L.length - sh.length)} left)</button></div>` : ''}</div>`;
 }
 
-function agPeriod() { const t = today(), m = t.slice(0, 7);
+function agPeriod() { const t = srvToday(), m = t.slice(0, 7);
   if (agPer === 'month') return [m + '-01', t]; if (agPer === '30') return [ymd(new Date(pd(t) - 29 * 864e5)), t];
   if (agPer === 'last') { const d = new Date(pd(m + '-01') - 864e5), lm = ymd(d).slice(0, 7); return [lm + '-01', ymd(d)]; }
   if (agPer === 'year') return [t.slice(0, 4) + '-01-01', t]; return ['0000', '9999']; }
@@ -262,8 +262,10 @@ const HC_MOVE = { in: 1, sret: 1, out: 1, pret: 1 }; // a piece is "handled" whe
 const hcBill = (h, m, f) => { const M = h.m || {}; if (M[m] && M[m][f] != null && M[m][f] !== '') return +M[m][f] || 0; let b = ''; Object.keys(M).forEach(k => { if (k < m && k > b && M[k][f] != null && M[k][f] !== '') b = k; }); return b ? +M[b][f] || 0 : 0; };
 const hcRent = (h, d) => { let r = null; (h.rents || []).forEach(x => { if (x.from <= d && (!r || x.from >= r.from)) r = x; }); return r; };
 let hcC = null;
+// pieces that have no IDs yet and are in stock (sellable), for the holding-cost day count
+function hcUntracked() { const vt = Object.values(V.vt || {}).reduce((a, q) => a + (+q || 0), 0), pooled = Object.values(V.pcPool || {}).reduce((a, x) => a + x.length, 0); return Math.max(0, vt - pooled); }
 function hcCalc() {
-  const t = today(), h = HC(), key = JSON.stringify(h) + '|' + agRate();
+  const t = srvToday(), h = HC(), key = JSON.stringify(h) + '|' + agRate();
   if (hcC && hcC.pc === V.pc && hcC.t === t && hcC.key === key) return hcC;
   const T = dayNo(t), stays = [], hand = {}; let min = T;
   Object.values(V.pc || {}).forEach(p => { if (p.st === 'dup') return; let s = null; const mine = [];
@@ -278,7 +280,7 @@ function hcCalc() {
   min = Math.max(min, T - 3660); const N = T - min + 1, cnt = new Int32Array(N + 1);
   stays.forEach(([a, b]) => { a = Math.max(a, min); b = Math.min(b, T + 1); if (b > a) { cnt[a - min]++; cnt[b - min]--; } });
   for (let i = 1; i <= N; i++) cnt[i] += cnt[i - 1];
-  cnt[N - 1] = Object.values(V.pc || {}).filter(p => p.st === 'in' || p.st === 'dmg').length; // today: what lies in stock right now
+  cnt[N - 1] = Object.values(V.pc || {}).filter(p => p.st === 'in' || p.st === 'dmg').length + hcUntracked(); // today: what lies in stock right now, with IDs and without
   const byStock = h.salBy === 'stock', days = [], P = { rent: new Float64Array(N + 1), elec: new Float64Array(N + 1), sal: new Float64Array(N + 1), oth: new Float64Array(N + 1) }, mon = {}, tm = t.slice(0, 7);
   for (let i = 0; i < N; i++) { const d = hcDay(min + i), m = d.slice(0, 7), md = mDays(m), r = hcRent(h, d);
     const o = { d, n: cnt[i], rent: r ? (+r.sqft || 0) * (+r.rate || 0) / md : 0, elec: hcBill(h, m, 'elec') / md, sal: hcBill(h, m, 'sal') / md, oth: hcBill(h, m, 'oth') / md, hand: hand[d] || 0 }; days.push(o);
@@ -330,7 +332,7 @@ function agMon(B) {
 }
 /* settings card: area and rate from a date, bills by month */
 function hcSetHtml() {
-  const h = HC(), t = today(), m = ($('hcM') || {}).value || t.slice(0, 7), M = (h.m || {})[m] || {}, last = hcRent(h, '9999') || {}, dis = admin ? '' : ' disabled', v = x => x == null ? '' : esc(x);
+  const h = HC(), t = srvToday(), m = ($('hcM') || {}).value || t.slice(0, 7), M = (h.m || {})[m] || {}, last = hcRent(h, '9999') || {}, dis = admin ? '' : ' disabled', v = x => x == null ? '' : esc(x);
   return `<form class="card agset hcset" id="hcSetF"><b class="h">Rent, electricity, salary</b>
   <p class="note">These are shared over the pieces in stock and show on every piece ID. Old months keep their old numbers.</p>
   <div class="hcg"><label>Area (sq ft)<input type="number" id="hcSq" min="0" step="1" value="${v(last.sqft)}"${dis}></label><label>Rate per sq ft / month (₹)<input type="number" id="hcRt" min="0" step="0.01" value="${v(last.rate)}"${dis}></label><label>From date<input type="date" id="hcFrom" value="${esc(t.slice(0, 8) + '01')}"${dis}></label></div>
@@ -342,7 +344,7 @@ function hcSetHtml() {
   ${admin ? '<button class="b-ind">Save rent and bills</button>' : '<p class="note">Only the admin can change these.</p>'}<p class="err" id="hcErr"></p>
   ${(h.rents || []).length ? `<b class="small">RENT HISTORY</b><div class="scroll" tabindex="0"><table class="agtbl"><thead><tr><th>From</th><th class="n">Sq ft</th><th class="n">Rate</th><th class="n">Rent / month</th><th><span class="sr">Remove</span></th></tr></thead><tbody>${h.rents.slice().sort((a, b) => cmp(b.from, a.from)).map(x => `<tr><td>${esc(fD(x.from))}</td><td class="n">${num(x.sqft)}</td><td class="n">${inr(x.rate)}</td><td class="n"><b>${inr0(x.sqft * x.rate)}</b></td><td>${admin ? `<button type="button" class="xs" data-hcdel="${esc(x.from)}" aria-label="Remove rent from ${esc(fD(x.from))}">✕</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}</form>`;
 }
-function hcEx() { const s = +($('hcSq') || {}).value || 0, r = +($('hcRt') || {}).value || 0, n = Object.values(V.pc || {}).filter(p => p.st === 'in' || p.st === 'dmg').length, d = s * r / mDays(today().slice(0, 7));
+function hcEx() { const s = +($('hcSq') || {}).value || 0, r = +($('hcRt') || {}).value || 0, n = Object.values(V.pc || {}).filter(p => p.st === 'in' || p.st === 'dmg').length, d = s * r / mDays(srvToday().slice(0, 7));
   if ($('hcEx')) $('hcEx').innerHTML = s && r ? `= <b>${inr0(s * r)}</b> a month, <b>${inr(d)}</b> a day this month.${n ? ` With ${num(n)} pieces in stock today: <b>₹${(d / n).toFixed(3)}</b> a piece a day.` : ''}` : 'Enter the area and the rate.'; }
 async function hcSave() {
   const h = HC(), N = id => $(id).value.trim(), sq = N('hcSq'), rt = N('hcRt'), from = N('hcFrom'), m = N('hcM'), E = s => { $('hcErr').textContent = s; };

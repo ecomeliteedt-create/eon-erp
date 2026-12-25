@@ -456,7 +456,7 @@ function dropSizeData(np, gone) { ['sale', 'mrp', 'binS', 'skuS'].forEach(f => {
 function dropSizeCost(c, gone) { const n = strip(c); if (n.buy && typeof n.buy === 'object') { n.buy = { ...n.buy }; gone.forEach(s => delete n.buy[s]); } if (n.size) { n.size = { ...n.size }; gone.forEach(s => delete n.size[s]); } return n; }
 /* product dialog */
 let pid = null, pImg = '';
-const pSizes = () => ($('pSet').value === 'custom' ? $('pCust').value : $('pSet').value).split(',').map(s => s.trim()).filter((s, i, a) => s && a.indexOf(s) === i);
+const pSizes = () => ($('pSet').value === 'custom' ? $('pCust').value : $('pSet').value).split(',').map(s => s.trim()).filter((s, i, a) => s && a.findIndex(x => x.toLowerCase() === s.toLowerCase()) === i); /* M and m are one size */
 let pFrom = null;
 function drawPSizes() {
   $('pCustL').classList.toggle('hide', $('pSet').value !== 'custom');
@@ -637,7 +637,7 @@ function toThumb(blob) { return new Promise((ok, no) => { const img = new Image(
 const picKey = n => String(n).split(/[\\/]/).pop().toLowerCase();
 const picBase = n => picKey(n).replace(/\.[a-z0-9]+$/, '');
 // one preview link per photo (a new link on every redraw kept every photo in memory)
-const picUrls = new WeakMap(), picUrl = b => { let u = picUrls.get(b); if (!u) picUrls.set(b, u = URL.createObjectURL(b)); return u; };
+const picUrls = new Map(), picUrl = b => { let u = picUrls.get(b); if (!u) picUrls.set(b, u = URL.createObjectURL(b)); return u; }; const picRelease = () => { picUrls.forEach(u => URL.revokeObjectURL(u)); picUrls.clear(); }; /* photo previews: freed when the bulk dialog opens again */
 function picFor(g) { if (!bPics.size) return null; const c = g.code.toLowerCase();
   if (g.imgFile) { const k = picKey(g.imgFile); if (bPics.has(k)) return bPics.get(k); for (const [n, b] of bPics) if (picBase(n) === picBase(k)) return b; }
   for (const [n, b] of bPics) { const s = picBase(n); if (s === c || s.startsWith(c + '_') || s.startsWith(c + ' ') || s.startsWith(c + '-front') || s.startsWith(c + '(')) return b; }
@@ -659,7 +659,7 @@ function fromMarket(rows) {
     const m = sku.match(/^(.+?)[_\-]([A-Za-z0-9]+)$/);
     if (!size && m && MK_SIZE.test(m[2])) size = m[2].toUpperCase();
     if (!size) { skipped++; return; }
-    let base = sku; const sfx = new RegExp('[_\\-\\s]' + size.replace(/[^\w]/g, '') + '$', 'i'); if (sfx.test(sku)) base = sku.replace(sfx, '');
+    let base = sku; const sfx = new RegExp('[_\\-\\s]' + size.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i'); /* escaped, not stripped */ if (sfx.test(sku)) base = sku.replace(sfx, '');
     const code = base.replace(/[_\s]+/g, '-');
     const nm = pick(r, 'itemname', 'productname', 'name', 'title'), plain = !/\d/.test(nm) && nm.split(/\s+/).length <= 4 && nm.toLowerCase() !== 'default';
     let cat = pick(r, 'category', 'articletype', 'producttype'); if (cat.toLowerCase() === 'default') cat = '';
@@ -674,26 +674,29 @@ function fromMarket(rows) {
   return { rows: out, src, skipped };
 }
 function parseBulk(rows) {
-  const G = {}, errs = [];
+  const G = {}, errs = [], warns = [];
   rows.forEach((r, i) => { const code = pick(r, 'itemcode', 'code', 'skuprefix'), name = pick(r, 'itemname', 'name', 'item') || code; if (!code && !name) return;
     let sizes = pick(r, 'size', 'sizes', 'sizevariants').split(/[,|]/).map(s => s.trim()).filter(Boolean); // "S/M" or "L/XL" is one size: only , and | separate sizes (was: / too, which made two sizes and dropped the opening stock)
     if (!code || !sizes.length) return errs.push(`Row ${i + 2}: item code and size are needed.`);
+    { const neg = [['buyprice', 'buyrate', 'cost'], ['saleprice', 'sellingprice'], ['mrp']].map(k => [k[0], numS(pick(r, ...k))]).find(([, v]) => v !== '' && !isNaN(+v) && +v < 0); if (neg) return errs.push(`Row ${i + 2}: a price cannot be negative (${neg[0]}).`); } // was: accepted
+    { const gv = numS(pick(r, 'gst', 'gstrate')); if (gv !== '' && !(+gv >= 0 && +gv <= 28)) return errs.push(`Row ${i + 2}: GST “${gv}” must be between 0 and 28.`); } // was: accepted
     if (/[_\s]/.test(code)) return errs.push(`Row ${i + 2}: item code “${code}” has a space or “_”.`);
     { const lc = String(pick(r, 'facility', 'location', 'storagefacility') || '').trim(); if (lc && !facAll().some(f => f.toLowerCase() === lc.toLowerCase())) return errs.push(`Row ${i + 2}: facility “${lc}” is not in your facility list.`); } // was: stock went to the first facility without a word
+    if (sizes.length > 1 && parseInt(numS(pick(r, 'openingstock', 'opening', 'qty'))) > 0) warns.push(`Row ${i + 2}: opening stock is not added on a row with several sizes. Put one size on each row to add it.`); // was: dropped without a word
     const key = code.toLowerCase(), link = pick(r, 'imagelink', 'imageurl', 'image', 'photolink', 'photourl', 'photo', 'img');
     const g = G[key] = G[key] || { name, code, cat: pick(r, 'category'), color: pick(r, 'color', 'colour'), brand: pick(r, 'brand', 'vendor', 'vendorbrand'), loc: pick(r, 'facility', 'location', 'storagefacility'),
       hsn: pick(r, 'hsn', 'hsncode'), gst: numS(pick(r, 'gst', 'gstrate')) === '' ? null : +numS(pick(r, 'gst', 'gstrate')), season: pick(r, 'season'), fabric: pick(r, 'fabric'), mkt: pick(r, 'styleid', 'mktstyleid', 'marketplacestyleid'), bin: pick(r, 'rack', 'bin', 'rackbin'),
       reorder: pick(r, 'reorderlevel', 'reorder', 'minstock') === '' ? null : Math.max(0, parseInt(pick(r, 'reorderlevel', 'reorder', 'minstock')) || 0),
       imgUrl: '', imgFile: pick(r, 'imagefile', 'photofile', 'imagename', 'filename'), sizes: [], buy: {}, sale: {}, mrp: {}, open: {}, binS: {}, rk: {}, skuS: {}, row: i + 2 };
     sizes = sizes.map(s => g.sizes.find(x => x.toLowerCase() === s.toLowerCase()) || s).filter((s, n, a) => a.findIndex(x => x.toLowerCase() === s.toLowerCase()) === n); // "m" after "M" is the same size (the server refuses a size listed twice)
-    if (/^https?:\/\/\S+$/i.test(link) && !g.imgUrl) g.imgUrl = link.replace(/^http:/i, 'https:'); // the site is https: a plain http photo would not show
+    if (/^https:\/\/\S+$/i.test(link) && !g.imgUrl) g.imgUrl = link; else if (/^http:\/\//i.test(link) && !g.imgUrl) warns.push(`Row ${i + 2}: the photo link is http://, not https://. It was not imported: use the https:// link.`); // was: silently rewritten to https
     if (!g.imgFile) g.imgFile = pick(r, 'imagefile', 'photofile', 'imagename', 'filename');
     // "₹1,150", "1,150", "Rs. 1150" all read as 1150; a price that still is not a number is reported
     const nb = k => { const v = numS(pick(r, ...k)); if (v !== '' && isNaN(+v)) errs.push(`Row ${i + 2}: “${pick(r, ...k)}” is not a price.`); return +v || 0; };
     const b = nb(['buyprice', 'buyrate', 'cost']), sp = nb(['saleprice', 'sellingprice']), m = nb(['mrp']), op = numS(pick(r, 'openingstock', 'opening', 'qty')), rk = pick(r, 'rack', 'bin', 'rackbin');
     const msku = sizes.length === 1 ? pick(r, 'sku', 'skucode', 'sellersku', 'marketplacesku') : ''; if (msku && msku.toLowerCase() !== (code + '_' + sizes[0]).toLowerCase()) g.skuS[sizes[0]] = msku;
     sizes.forEach(s => { if (!g.sizes.includes(s)) g.sizes.push(s); if (b) g.buy[s] = b; if (sp) g.sale[s] = sp; if (m) g.mrp[s] = m; if (rk) g.rk[s] = rk; if (rk && rk !== g.bin) g.binS[s] = rk; if (sizes.length === 1 && parseInt(op) > 0) g.open[s] = parseInt(op); }); });
-  return { groups: Object.values(G), errs };
+  return { groups: Object.values(G), errs, warns };
 }
 // A size typed in another case ("xl" for the saved "XL") is that size: use the saved spelling (was: added as a second size, and the server stopped the whole batch).
 function sizeCase(g, have) { const m = {}; (g.sizes || []).forEach(s => { const z = have.find(x => String(x).toLowerCase() === String(s).toLowerCase()); if (z && z !== s) m[s] = z; }); if (!Object.keys(m).length) return g;
@@ -701,8 +704,8 @@ function sizeCase(g, have) { const m = {}; (g.sizes || []).forEach(s => { const 
   return { ...g, sizes: g.sizes.map(s => m[s] || s).filter((s, n, a) => a.indexOf(s) === n), buy: mv(g.buy), sale: mv(g.sale), mrp: mv(g.mrp), open: mv(g.open), binS: mv(g.binS), rk: mv(g.rk), skuS: mv(g.skuS) }; }
 function planBulk() {
   const upd = $('bUpd').checked, byCode = new Map(V.prods.map(p => [String(p.code).toLowerCase(), p])), errs = [];
-  let groups = [];
-  if (bRows) { const r = parseBulk(bRows); groups = r.groups; errs.push(...r.errs); }
+  let groups = [], warns = [];
+  if (bRows) { const r = parseBulk(bRows); groups = r.groups; errs.push(...r.errs); warns = r.warns; }
   else if (bPics.size) groups = V.prods.map(p => ({ code: p.code, name: p.name, sizes: [], photoOnly: true })).filter(g => picFor(g));
   bulk = groups.map(g => { const ex = byCode.get(g.code.toLowerCase()); if (ex && !g.photoOnly) g = sizeCase(g, ex.sizes || []); return { ...g, pic: picFor(g), ex, act: ex ? (upd || g.photoOnly ? 'update' : 'skip') : 'new' }; });
   const nNew = bulk.filter(g => g.act === 'new').length, nUp = bulk.filter(g => g.act === 'update').length, nSkip = bulk.filter(g => g.act === 'skip').length, nPic = bulk.filter(g => g.pic && g.act !== 'skip').length;
@@ -710,10 +713,10 @@ function planBulk() {
     [nNew && `${nNew} new product${nNew > 1 ? 's' : ''} (${bulk.filter(g => g.act === 'new').reduce((a, g) => a + g.sizes.length, 0)} SKUs)`, nUp && `${nUp} to update`, nSkip && `${nSkip} already exist (tick “Update” to change them)`, bPics.size && `${nPic} of ${bPics.size} photos matched`].filter(Boolean).join(' · ');
   $('bPrev').innerHTML = bulk.slice(0, 60).map(g => `<tr class="${g.act === 'skip' ? 'dim' : ''}"><td>${g.pic ? `<img class="th s" src="${picUrl(g.pic)}" alt="">` : g.ex ? thumb(g.ex, 's') : '<span class="th s">—</span>'}</td><td><b>${esc(g.name || '')}</b>${g.imgUrl ? `<small class="small">🔗 link</small>` : ''}</td><td class="code">${esc(g.code)}</td><td>${esc((g.sizes || []).join(', ') || (g.photoOnly ? 'photo only' : ''))}</td><td>${esc(g.bin || '')}</td><td><span class="chip ${g.act === 'new' ? 'ch-in' : g.act === 'update' ? 'ch-cin' : ''}">${{ new: 'New', update: 'Update', skip: 'Exists · skip' }[g.act]}</span></td></tr>`).join('') + (bulk.length > 60 ? `<tr><td colspan="6" class="note">and ${bulk.length - 60} more</td></tr>` : '');
   $('bHead').hidden = !bulk.length;
-  $('bErr').textContent = errs.length ? `${errs.length} row(s) skipped: ` + errs.slice(0, 4).join(' ') : '';
+  $('bErr').textContent = [errs.length ? `${errs.length} row(s) skipped: ` + errs.slice(0, 4).join(' ') : '', warns.length ? warns.slice(0, 4).join(' ') : ''].filter(Boolean).join(' ');
   const go = bulk.filter(g => g.act !== 'skip').length; $('bGo').disabled = !go; $('bGo').textContent = go ? `Import ${go} product${go > 1 ? 's' : ''}` : 'Import';
 }
-function openBulk() { bRows = null; bFileName = ''; bPics = new Map(); $('bFileN').textContent = ''; $('bPhN').textContent = ''; $('bUpd').checked = false; bulk = []; planBulk(); $('bDlg').showModal(); }
+function openBulk() { picRelease(); bRows = null; bFileName = ''; bPics = new Map(); $('bFileN').textContent = ''; $('bPhN').textContent = ''; $('bUpd').checked = false; bulk = []; planBulk(); $('bDlg').showModal(); }
 $('catTpl').onclick = downloadTpl; $('bTpl').onclick = downloadTpl;
 $('catBulk').onclick = openBulk;
 $('catUni').onclick = () => { openBulk(); $('bUpd').checked = V.prods.length > 0; planBulk(); $('catFile').click(); }; $('bPick').onclick = () => $('catFile').click(); $('bPhotos').onclick = () => $('bImgs').click();
@@ -870,7 +873,7 @@ async function doXlsx(x) {
   const rows = x.rows.length ? x.rows : [[x.empty || 'Nothing to show.']]; /* N6 */
   const safe = r => r.map(v => typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? "'" + v : v); // text starting with = + - @ is not read as a formula
   const ws = XLSX.utils.aoa_to_sheet([x.h, ...rows.map(safe)].concat(x.foot && x.rows.length ? [x.foot] : [])); ws['!cols'] = x.h.map((h, i) => ({ wch: Math.min(50, Math.max(10, String(h).length + 2, ...rows.slice(0, 300).map(r => String(r[i] ?? '').length + 2))) })); /* N5: columns as wide as their text */
-  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, String(x.sheet || x.title).replace(/[\\/?*[\]:]/g, '-').replace(/\s+/g, ' ').trim().slice(0, 31)); /* N4 */ await save(fname(x.title) + '.xlsx', XLSX.write(wb, { bookType: 'xlsx', type: 'array' }));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, String(x.sheet || x.title).replace(/[\\/?*[\]:]/g, '-').replace(/\s+/g, ' ').trim().replace(/^'+|'+$/g, '').trim().slice(0, 31) || 'Sheet1'); /* N4; T85: no leading or trailing apostrophe, never empty */ await save(fname(x.title) + '.xlsx', XLSX.write(wb, { bookType: 'xlsx', type: 'array' }));
 }
 document.addEventListener('click', async e => { const b = e.target.closest('[data-x]'); if (!b || !EXPORTS[tab]) return; b.disabled = true; try { const x = EXPORTS[tab](); if (x) await (b.dataset.x === 'pdf' ? doPdf(x) : doXlsx(x)); } finally { b.disabled = false; } });
 const LBL = { a4: { page: 'a4', W: 63.5, H: 33.9, cols: 3, per: 24, mx: 7.25, my: 12.9, gap: 2.5 } /* B44: 24-up A4 sheets (63.5 × 33.9) have a 2.5 mm gap between columns */, t50: { page: [50, 25], W: 50, H: 25, cols: 1, per: 1, mx: 0, my: 0 }, t38: { page: [38, 25], W: 38, H: 25, cols: 1, per: 1, mx: 0, my: 0 }, t50x2: { page: [102, 25], W: 50, H: 25, cols: 2, per: 2, mx: 0, my: 0, gap: 2 } };
@@ -898,7 +901,7 @@ $('rkForm').onsubmit = async e => { e.preventDefault(); const v = $('rkIn').valu
     logIt(`Rack set to “${v || 'none'}” for ${RK.length} SKU(s)`); $('rkDlg').close(); toast(v ? `Rack ${v} saved` : 'Rack cleared'); renderTab();
   } catch (x) { toast(failMsg(x)); } finally { $('rkGo').disabled = false; } };
 /* code images: Code128 barcode (scanner guns and phones) and QR (phones, 2D scanners) */
-function barCanvas(code) { const c = document.createElement('canvas'); JsBarcode(c, code, { format: 'CODE128', width: 3, height: 90, fontSize: 22, margin: 6 }); return c; }
+function barCanvas(code) { const c = document.createElement('canvas'); if (!/^[\x20-\x7e]+$/.test(String(code))) throw new Error('barcode'); try { JsBarcode(c, code, { format: 'CODE128', width: 3, height: 90, fontSize: 22, margin: 6 }); } catch (e) { throw new Error('barcode'); } return c; } /* ASCII printable only: anything else is a graceful error, not an exception */
 function qrCanvas(code, px = 8) { const q = qrcode(0, 'M'); q.addData(code); q.make(); const n = q.getModuleCount(), m = 4, c = document.createElement('canvas'); c.width = c.height = (n + m * 2) * px; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000';
   for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect((k + m) * px, (r + m) * px, px, px); return c; }
 /* QR with caption under it: SIZE (big) and SKU code, so the sticker is readable without scanning */
@@ -927,8 +930,9 @@ const kindOf = t => (LT.find(x => x.id === t) || LT[0]).kind;
 const lblImg = {};
 function lblCodes(code, kind) {
   const key = kind + '|' + code; if (lblImg[key]) return lblImg[key];
+  if (Object.keys(lblImg).length > 200) Object.keys(lblImg).forEach(k => { delete lblImg[k]; }); // bounded: the picture cache is cleared past 200 labels
   let bar = null, qr = null;
-  if (kind !== 'qr') { const c = document.createElement('canvas'); JsBarcode(c, code, { format: 'CODE128', width: 3, height: 100, displayValue: false, margin: 0 }); bar = c.toDataURL('image/png'); }
+  if (kind !== 'qr') { try { const c = document.createElement('canvas'); if (!/^[\x20-\x7e]+$/.test(String(code))) throw new Error('barcode'); JsBarcode(c, code, { format: 'CODE128', width: 3, height: 100, displayValue: false, margin: 0 }); bar = c.toDataURL('image/png'); } catch (e) { bar = null; toast('This code has characters a bar code cannot hold (use plain letters, digits and - _ . /). Its label shows no bar code.'); } }
   if (kind !== 'bar') qr = qrCanvas(code, 6).toDataURL('image/png');
   return lblImg[key] = { bar, qr };
 }
@@ -944,7 +948,7 @@ function lblOps(k, L, F, t, extra) {
   const LH = 1.15, hOf = pt => pt * .3528 * LH;
   const T = (s, x, y, w, pt, b, al, c) => { if (!s) return 0; const p2 = fitPt(String(s), pt, w, b); ops.push({ t: 'tx', s: String(s), x, y, w, pt: p2, b: b ? 1 : 0, al: al || 'l', c }); return hOf(pt); };
   const stack = (lines, x, y, w, maxH) => { let ls = lines.filter(l => l && l.s); while (ls.length && ls.reduce((a, l) => a + hOf(l.pt), 0) > maxH) ls.pop(); let yy = y; ls.forEach(l => { yy += T(l.s, x, yy, w, l.pt, l.b, l.al, l.c); }); return yy; };
-  const bar = (x, y, w, h) => { if (h < 3) return; const ch = F.code ? Math.min(h * .3, 3.3 * sc) : 0;
+  const bar = (x, y, w, h) => { if (h < 3 || !im.bar) return; const ch = F.code ? Math.min(h * .3, 3.3 * sc) : 0;
     ops.push({ t: 'img', src: im.bar, x, y, w, h: h - ch - (ch ? .2 : 0) }); if (ch) T(d.code, x, y + h - ch, w, ch / (.3528 * LH), 1, 'c'); };
   const money = v => inr(v); // labels show paise like the screens (was NF0: 999.5, 1234.49 -> 1,234)
   const sub = [F.brand && d.brand, F.color && d.color].filter(Boolean).join(' · ');
