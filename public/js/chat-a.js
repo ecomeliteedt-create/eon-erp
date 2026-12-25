@@ -47,8 +47,8 @@ $('tcMsgs').addEventListener('click', async e => {
 function tcaAudio() {
   const a = new Audio(); a.preload = 'auto';
   // while it plays only the bar and the time are touched (the list is not drawn again)
-  a.addEventListener('timeupdate', () => { const S = TC.M[TC.open], m = TCA.playing && tab === 'chat' && S ? S.list.find(x => x.id === TCA.playing) : null;
-    if (TCA.playing && (!m || m.del)) { a.pause(); TCA.playing = 0; TC.sigM = ''; if (tab === 'chat') tcDraw(); return; } // its chat or the Chat screen was left (or it was deleted): nothing on screen could stop it any more
+  a.addEventListener('timeupdate', () => { const S = TC.M[TC.open], m = TCA.playing && tcShown() && S ? S.list.find(x => x.id === TCA.playing) : null;
+    if (TCA.playing && (!m || m.del)) { a.pause(); TCA.playing = 0; TC.sigM = ''; if (tcShown()) tcDraw(); return; } // its chat or the Chat screen was left (or it was deleted): nothing on screen could stop it any more
     const b = $('tcMsgs').querySelector(`[data-tcapl="${TCA.playing}"]`), v = b && b.closest('.tca_voice'); if (!v) return; const d = (m && m.meta && m.meta.dur) || a.duration || 0;
     v.querySelector('.tca_bar i').style.width = (d ? Math.min(100, a.currentTime / d * 100) : 0) + '%'; v.querySelector('.tca_t').textContent = tcaTime(a.currentTime) + ' / ' + tcaTime(d); });
   const end = () => { TCA.playing = 0; TC.sigM = ''; tcDraw(); }; a.addEventListener('ended', end); a.addEventListener('error', () => { if (TCA.playing) { end(); toast('This device cannot play this voice note.'); } });
@@ -94,7 +94,7 @@ const tcaMime = () => { const M = window.MediaRecorder; if (!M || !navigator.med
     };
     R.mr.onstop = () => { R.t1 = R.t1 || Date.now(); R.done(); };
     R.mr.start(1000); $('tcaRecT').textContent = '0:00'; bar.hidden = false; $('tcForm').hidden = true; if (typeof tcSize === 'function') tcSize();
-    R.tick = setInterval(() => { const s = (Date.now() - R.t0) / 1000; $('tcaRecT').textContent = tcaTime(s); if (s >= TCA.secs) { R.t1 = Date.now(); toast('2 minutes reached: the voice note was sent.'); stop(true); } else if (TC.open !== R.c || tab !== 'chat') stop(false); }, 250);
+    R.tick = setInterval(() => { const s = (Date.now() - R.t0) / 1000; $('tcaRecT').textContent = tcaTime(s); if (s >= TCA.secs) { R.t1 = Date.now(); toast('2 minutes reached: the voice note was sent.'); stop(true); } else if (TC.open !== R.c || !tcShown()) stop(false); }, 250);
   }
   $('tcaRecX').onclick = () => stop(false);
   $('tcaRecGo').onclick = () => { if (TCA.rec) TCA.rec.t1 = Date.now(); stop(true); };

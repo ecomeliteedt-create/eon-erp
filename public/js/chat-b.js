@@ -44,7 +44,7 @@ const TC_FWD = { text: true };
     } catch (e) { S.bfail = Date.now(); S.bold = true; }
     S.bbusy = false;
     if (S.bagain) { S.bagain = false; return rxLoad(c); }
-    if (TC.M[c] === S && TC.open === c && tab === 'chat') tcDraw();
+    if (TC.M[c] === S && TC.open === c && tcShown()) tcDraw();
   }
   const load0 = tcLoad;
   tcLoad = async function (c, older) { await load0(c, older); rxLoad(c, older); };
@@ -115,14 +115,14 @@ const TC_FWD = { text: true };
     while (!has() && S.more && old() && n < 50) {
       if (!told) { told = true; toast('Looking for the message…'); }
       if (S.busy) await new Promise(r => setTimeout(r, 120)); else { n++; await load0(c.id, true); }
-      if (TC.open !== c.id || TC.M[c.id] !== S || tab !== 'chat') return false;
+      if (TC.open !== c.id || TC.M[c.id] !== S || !tcShown()) return false;
     }
     if (n) rxLoad(c.id, true);
     tcDraw();
     const el = [...$('tcMsgs').querySelectorAll('[data-m]')].find(x => x.dataset.m === String(id));
     if (!el) { toast(has() ? 'That message cannot be shown.' : S.more && old() ? 'That message is too far back to show here.' : 'That message is no longer in this chat.'); return false; }
     el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); B.flash = id; // kept in the drawing too: the messages may be drawn again while it shows
-    clearTimeout(B.flashT); B.flashT = setTimeout(() => { B.flash = 0; if (tab === 'chat') tcDraw(); }, 1600); return true;
+    clearTimeout(B.flashT); B.flashT = setTimeout(() => { B.flash = 0; if (tcShown()) tcDraw(); }, 1600); return true;
   }
 
   /* ----- pinned messages ----- */

@@ -12,7 +12,7 @@ function tccPut(msg, fresh) {
   const S = TC.M[msg.c], c = TC.chats[msg.c];
   if (S && (fresh || S.list.some(m => m.id === msg.id))) tcMerge(S, [msg]);
   if (fresh && c) { if (!c.last || c.last.id < msg.id) c.last = { id: msg.id, u: msg.u, at: msg.at, kind: msg.kind, t: msg.t, img: 0, del: 0 }; if (c.id === TC.open) { TC.sel = 0; TC.mark = -1; TC.jump = true; } }
-  if (tab === 'chat') tcDraw();
+  if (tcShown()) tcDraw();
   tcNow();
 }
 const tccFail = e => { toast(failMsg(e)); if (e && e.code === 'not_found') tcNow(); };
@@ -160,7 +160,7 @@ function tccDrawTasks() {
 async function tccGoto(t) {
   location.hash = 'chat/' + t.c;
   for (let i = 0, pages = 0; i < 40; i++) {
-    await new Promise(r => setTimeout(r, 150)); if (TC.open !== t.c || tab !== 'chat') return;
+    await new Promise(r => setTimeout(r, 150)); if (TC.open !== t.c || !tcShown()) return;
     const S = TC.M[t.c]; if (!S || !S.loaded || S.busy) continue;
     const el = $('tcMsgs').querySelector(`[data-m="${t.id}"]`);
     if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); return setTimeout(() => el.classList.remove('flash'), 1600); }

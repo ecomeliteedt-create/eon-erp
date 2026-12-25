@@ -95,7 +95,7 @@
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); const c = TC.chats[TC.open], S = c && TC.M[c.id], m = S && S.list.find(x => String(x.id) === row.dataset.m); if (!m || m.del || (m.pend && !m.fail)) return;
         if (TC.sel === m.id) return close(m.id);
         TC.sel = m.id; X.all = 0; tcDraw(); const b = box.querySelector('.tcb.sel .tcbbar button, .tcb.sel .tca button'); if (b) b.focus(); } });
-    document.addEventListener('keydown', e => { if (e.key !== 'Escape' || !TC.sel || tab !== 'chat' || document.querySelector('dialog[open]') || form.classList.contains('tcxopen') || e.target.closest('#tcMsgs')) return; TC.sel = 0; tcDraw(); }); }
+    document.addEventListener('keydown', e => { if (e.key !== 'Escape' || !TC.sel || !tcShown() || document.querySelector('dialog[open]') || form.classList.contains('tcxopen') || e.target.closest('#tcMsgs')) return; TC.sel = 0; tcDraw(); }); }
 
   { const d0 = tcDrawConv; tcDrawConv = function () {
       // the message whose options are open was deleted meanwhile (or is no longer loaded): nothing stays picked, the other messages do not stay faded

@@ -47,6 +47,7 @@ async function tkLoad(silent) {
   if (TK.open) { try { TK.det = await tkGet('get?id=' + encodeURIComponent(TK.open)); } catch (e) { if (tkGone(e)) { TK.open = ''; TK.det = null; toast(tkErr(e)); } else TK.err = tkErr(e); } }
   TK.busy = false; if (TK.again) { TK.again = false; tkLoad(true); }
   tkDraw();
+  if (window.lnDraw) lnDraw(); // the desktop launcher's Tasks count and panel (launcher.js)
 }
 async function tkOpen(id) { TK.open = id; TK.det = null; tkDraw(); try { TK.det = await tkGet('get?id=' + encodeURIComponent(id)); } catch (e) { TK.open = ''; toast(tkErr(e)); } tkDraw(); }
 function tkMerge(t) { if (!t) return; const i = TK.all.findIndex(x => x.id === t.id); if (i >= 0) TK.all[i] = t; else TK.all.push(t); if (TK.det && TK.det.task && TK.det.task.id === t.id) TK.det.task = t; }

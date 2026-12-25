@@ -19,6 +19,8 @@ const TC = { on: false, v: 0, me: '', chats: {}, M: {}, open: '', sel: 0, re: nu
 const TC_KIND = {}, TC_ACT = [], TC_BTN = [], TC_HEAD = [], TC_EV = {};
 const TC_FAST = 4000, TC_SLOW = 30000, TC_MAX = 4000, TC_IMG = 700000;
 const tcApi = async (p, body) => (await window.cfApi('chat/' + p, body ? { method: 'POST', body: JSON.stringify(body) } : undefined)).json();
+/* the Chat box is on screen: the Chat tab, or the launcher's Chat panel (launcher.js moves the box there) */
+function tcShown() { return tab === 'chat' || !!(window.LN && LN.inChat); }
 const tcOn = () => typeof window.cfApi === 'function' && !local && ready && tabOK('chat') && !document.body.classList.contains('gated') && !document.body.classList.contains('locked');
 const tcPhone = () => matchMedia('(max-width:700px)').matches;
 const tcOthers = c => (c.members || []).filter(m => m.id !== TC.me);
@@ -40,6 +42,7 @@ const tcUnread = () => Object.values(TC.chats).reduce((a, c) => a + (TC.quiet &&
 function tcBadge() {
   const n = tcOn() ? tcUnread() : 0, txt = n > 99 ? '99+' : String(n);
   ['tcTabN', 'tcBnN', 'tcMoreN'].forEach(id => { const el = $(id); if (!el) return; el.textContent = txt; el.hidden = !n || (id === 'tcMoreN' && !!$('bnChat') && !$('bnChat').classList.contains('hide')); });
+  if (window.lnDraw) lnDraw(); // the desktop launcher's badge (launcher.js)
 }
 
 /* ----- asking the server ----- */
@@ -47,24 +50,24 @@ function tcLoop() {
   clearTimeout(TC.t); if (!TC.on) return;
   // in the background the app asks only when a pop-up could be shown (notifications on and allowed); otherwise it waits until the page is in front again
   if (document.hidden && !(ntOn() && ((typeof DESK === 'object' && DESK && DESK.notification) || ('Notification' in window && Notification.permission === 'granted')))) return;
-  const base = !document.hidden && tab === 'chat' ? TC_FAST : TC_SLOW;
+  const base = !document.hidden && tcShown() ? TC_FAST : TC_SLOW;
   TC.t = setTimeout(tcPoll, TC.fails ? Math.min(60000, base * 2 ** TC.fails) : base);
 }
 function tcPoll() { // one request at a time; whoever asks while one is running gets that one
   clearTimeout(TC.t);
   if (!tcOn()) { TC.on = false; return Promise.resolve(); }
   if (TC.p) return TC.p;
-  const open = tab === 'chat' && TC.M[TC.open] && TC.M[TC.open].loaded ? TC.open : '', since = TC.v;
+  const open = tcShown() && TC.M[TC.open] && TC.M[TC.open].loaded ? TC.open : '', since = TC.v;
   return TC.p = tcApi('poll?since=' + since + (open ? '&c=' + encodeURIComponent(open) : '') + (document.hidden ? '&bg=1' : '')).then(j => { TC.fails = 0; tcTake(j, since); tcResend(); },
     e => { TC.fails++; if (e && (e.code === 'permission_denied' || e.code === 'unauthenticated')) { TC.on = false; tcBadge(); } }).finally(() => { TC.p = null; tcLoop(); });
 }
 const tcNow = async () => { if (TC.p) await TC.p; await tcPoll(); }; // after a change of my own: ask again, once the running request is back
-TC_EV.gone = e => { const was = TC.chats[e.c]; delete TC.chats[e.c]; delete TC.M[e.c]; if (TC.open === e.c) { TC.open = ''; if (tab === 'chat') { location.hash = 'chat'; if (was) toast('You are no longer in ' + tcTitle(was) + '.'); } } };
+TC_EV.gone = e => { const was = TC.chats[e.c]; delete TC.chats[e.c]; delete TC.M[e.c]; if (TC.open === e.c) { TC.open = ''; if (tcShown()) { location.hash = 'chat'; if (was) toast('You are no longer in ' + tcTitle(was) + '.'); } } };
 TC_EV.chat = (e, x) => { const c = e.chat, prev = TC.chats[c.id]; c.all = c.members || []; c.members = c.all.filter(m => !m.gone); TC.chats[c.id] = c;
   if (x.since > 0 && c.last && !c.last.del && c.last.u !== TC.me && c.unread > 0 && (!prev || !prev.last || c.last.id > prev.last.id)) tcNotify(c);
   // this answer has no messages for the chat: what is loaded of it is out of date
   // (any change counts, not only a new newest message: an older message may have been deleted, and this device would go on showing it)
-  if (c.id !== x.c && TC.M[c.id] && TC.M[c.id].loaded) { if (c.id === TC.open && tab === 'chat') tcLoad(c.id); else { const S = TC.M[c.id]; S.loaded = false; S.more = false; S.list = S.list.filter(m => m.pend); if (S.busy) S.again = true; } }
+  if (c.id !== x.c && TC.M[c.id] && TC.M[c.id].loaded) { if (c.id === TC.open && tcShown()) tcLoad(c.id); else { const S = TC.M[c.id]; S.loaded = false; S.more = false; S.list = S.list.filter(m => m.pend); if (S.busy) S.again = true; } }
   else if (c.id !== x.c && x.since > 0 && TC.M[c.id] && TC.M[c.id].busy) TC.M[c.id].again = true; }; // its first page is on its way and may have been read before this change (a delete, a card): load once more // loaded again when it is opened; messages still to be sent (or not sent) stay
 TC_EV.msg = (e, x) => { x.msgs.push(e.m); };
 function tcTake(j, since) {
@@ -75,7 +78,7 @@ function tcTake(j, since) {
   if (x.c && TC.M[x.c] && TC.M[x.c].loaded) { if (j.stale) { const S = TC.M[x.c]; S.loaded = false; S.more = false; S.list = S.list.filter(m => m.pend); TC.sigM = null; tcLoad(x.c); } // the older pages too: a message deleted there would stay on screen
     else if (x.msgs.length) tcMerge(TC.M[x.c], x.msgs); }
   TC.v = j.v;
-  if (chg || TC.first) { TC.first = false; tcBadge(); if (tab === 'chat') renderTab(); }
+  if (chg || TC.first) { TC.first = false; tcBadge(); if (tcShown()) renderTab(); }
 }
 function tcMerge(S, msgs) {
   const mine = new Set(msgs.filter(m => m.cid && m.u === TC.me).map(m => m.cid)); // my own messages as the server has them: the copy that still says "sending" or "not sent" (the answer to the send was lost) goes
@@ -93,12 +96,12 @@ async function tcLoad(c, older) {
     if (older) { TC.keep = true; tcMerge(S, j.msgs); S.more = j.more; }
     else { const have = S.list.filter(m => !m.pend), joins = S.loaded && have.length && j.msgs.length && j.msgs[0].id <= have[have.length - 1].id; // the new page reaches what is already shown: the older pages stay
       if (!joins) { S.list = S.list.filter(m => m.pend); S.more = j.more; } tcMerge(S, j.msgs); S.loaded = true; S.err = ''; }
-  } catch (e) { if (TC.M[c] === S) { S.err = e && e.code === 'unavailable' ? 'No connection. Messages will load when it is back.' : failMsg(e); if (!S.loaded) setTimeout(() => { if (TC.open === c && tab === 'chat' && TC.M[c] === S && !S.loaded) tcLoad(c); }, 5000); } }
+  } catch (e) { if (TC.M[c] === S) { S.err = e && e.code === 'unavailable' ? 'No connection. Messages will load when it is back.' : failMsg(e); if (!S.loaded) setTimeout(() => { if (TC.open === c && tcShown() && TC.M[c] === S && !S.loaded) tcLoad(c); }, 5000); } }
   finally { S.busy = false; }
   if (TC.M[c] !== S) return;
   const sum = TC.chats[c], top = (S.list.filter(m => !m.pend).pop() || {}).id || 0;
   if (S.again || (S.loaded && !older && sum && sum.last && sum.last.id > top)) { S.again = false; return tcLoad(c); } // a message came while this page was on its way
-  if (tab === 'chat' && TC.open === c) tcDraw();
+  if (tcShown() && TC.open === c) tcDraw();
 }
 function tcNotify(c) {
   if (!ntOn() || !document.hidden || typeof ntPop !== 'function') return;
@@ -166,9 +169,9 @@ function tcDrawConv() {
   $('tcPh').hidden = !TC.ph; if (TC.ph && $('tcPhImg').getAttribute('src') !== TC.ph) $('tcPhImg').src = TC.ph;
   if (!S || !S.loaded) TC.jump = true; // still loading: the first drawing of the messages themselves goes to the "New messages" line (or to the end), not this placeholder
   // read mark: the chat is open and in front, so everything loaded counts as read
-  if (S && S.loaded && tab === 'chat' && !document.hidden) { const top = S.list.filter(m => !m.pend && m.u !== TC.me).pop(); if (top && top.id > (c.seen || 0)) tcRead(c.id, top.id); }
+  if (S && S.loaded && tcShown() && !document.hidden) { const top = S.list.filter(m => !m.pend && m.u !== TC.me).pop(); if (top && top.id > (c.seen || 0)) tcRead(c.id, top.id); }
 }
-function tcDraw() { if (tab !== 'chat') return; tcDrawList(); tcDrawConv(); tcSize(); }
+function tcDraw() { if (!tcShown()) return; tcDrawList(); tcDrawConv(); tcSize(); }
 // Photos are fetched when their message is on screen, and kept for as long as the page is open.
 function tcPics() {
   $('tcMsgs').querySelectorAll('.tcpic img:not([src])').forEach(async im => {
@@ -180,8 +183,9 @@ function tcPics() {
 }
 // The chat box fills the screen under the menu; on a phone an open chat takes the whole visible screen (above the keyboard).
 function tcSize() {
-  document.body.classList.toggle('tcfull', tab === 'chat' && !!TC.chats[TC.open] && tcPhone());
-  if (tab !== 'chat') return; const el = $('tc'), vv = window.visualViewport;
+  document.body.classList.toggle('tcfull', tcShown() && !!TC.chats[TC.open] && tcPhone());
+  if (!tcShown()) return; const el = $('tc'), vv = window.visualViewport;
+  if (window.LN && LN.inChat) { el.style.height = ''; return; } // in the launcher's panel the panel sets the height
   if (tcPhone()) { el.style.height = ''; const h = vv ? vv.height : innerHeight; el.style.setProperty('--tcvh', h + 'px'); el.style.setProperty('--tcvt', (vv ? vv.offsetTop : 0) + 'px'); el.classList.toggle('kb', h < innerHeight - 120); }
   else el.style.height = Math.max(380, innerHeight - (el.getBoundingClientRect().top + scrollY) - 62) + 'px';
 }
@@ -199,7 +203,7 @@ function tcOpen(id) {
 function tcGrow() { const t = $('tcIn'); t.style.height = 'auto'; t.style.height = Math.min(132, Math.max(44, t.scrollHeight + 2)) + 'px'; }
 const TC_Q = {}; // per chat: the send that is on its way. The next one waits for it, so messages arrive in the order they were written
 function tcPost(c, m) {
-  m.fail = false; if (tab === 'chat' && TC.open === c) tcDraw();
+  m.fail = false; if (tcShown() && TC.open === c) tcDraw();
   const go = () => tcPost1(c, m), p = TC_Q[c] = (TC_Q[c] || Promise.resolve()).then(go, go);
   p.then(() => { if (TC_Q[c] === p) delete TC_Q[c]; }); return p;
 }
@@ -211,7 +215,7 @@ async function tcPost1(c, m) {
     if (S) { S.list = S.list.filter(x => x !== m && x.id !== m.id); tcMerge(S, [j.msg]); }
     const s = TC.chats[c]; if (s && (!s.last || s.last.id < j.msg.id)) s.last = { id: j.msg.id, u: j.msg.u, at: j.msg.at, kind: j.msg.kind, t: j.msg.t, img: j.msg.img, del: 0 };
   } catch (e) { m.fail = true; m.net = !!(e && e.code === 'unavailable'); if (e && e.code !== 'unavailable') { toast(failMsg(e)); if (e.code === 'not_found') tcPoll(); } }
-  if (tab === 'chat') tcDraw();
+  if (tcShown()) tcDraw();
 }
 // Messages that could not go out because there was no connection are sent again by themselves once the connection is back
 // (the "online" event, or a refresh that got through). At most 6 own tries each; after that "tap to try again" stays. The server
@@ -352,9 +356,9 @@ HOOKS.push(() => {
   const on = tcOn();
   if (on && !TC.on) { TC.on = true; TC.fails = 0; tcPoll(); }
   else if (!on && TC.on) { TC.on = false; clearTimeout(TC.t); TC.v = 0; TC.chats = {}; TC.M = {}; TC.open = ''; TC.first = true; }
-  if (tab !== 'chat') document.body.classList.remove('tcfull');
+  if (!tcShown()) document.body.classList.remove('tcfull');
   tcBadge();
 });
-addEventListener('hashchange', () => { if (tab !== 'chat') document.body.classList.remove('tcfull'); if (TC.on && !TC.p) { clearTimeout(TC.t); tab === 'chat' ? tcPoll() : tcLoop(); } });
-document.addEventListener('visibilitychange', () => { if (!TC.on) return; if (document.hidden) tcLoop(); else { TC.fails = 0; tcPoll(); if (tab === 'chat') tcDraw(); } });
+addEventListener('hashchange', () => { if (!tcShown()) document.body.classList.remove('tcfull'); if (TC.on && !TC.p) { clearTimeout(TC.t); tcShown() ? tcPoll() : tcLoop(); } });
+document.addEventListener('visibilitychange', () => { if (!TC.on) return; if (document.hidden) tcLoop(); else { TC.fails = 0; tcPoll(); if (tcShown()) tcDraw(); } });
 addEventListener('online', () => { if (TC.on) { TC.fails = 0; tcPoll(); } });

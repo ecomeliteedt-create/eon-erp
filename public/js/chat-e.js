@@ -65,18 +65,18 @@ function tceMembers() { // group info: online / last seen under each name (the r
     if (tx) { if (!el) { const w = document.createElement('span'); w.className = 'tcepn'; b.replaceWith(w); el = document.createElement('small'); el.className = 'tcepr'; w.append(b, el); } tceSet(el, tx); el.classList.toggle('on', tx !== '' && !tx.startsWith('last')); }
     else if (el) el.remove(); });
 }
-function tceDecor() { if (tab !== 'chat') return; tceList(); tceHead(); tceMembers(); if (TCE.info && $('tceInfoDlg').open) tceInfoDraw(); }
+function tceDecor() { if (!tcShown()) return; tceList(); tceHead(); tceMembers(); if (TCE.info && $('tceInfoDlg').open) tceInfoDraw(); }
 { const b0 = tcDrawList; tcDrawList = function () { b0(); tceList(); }; }
 { const b0 = tcDrawConv; tcDrawConv = function () { b0(); tceHead(); }; }
 { const b0 = tcDrawInfo; tcDrawInfo = function () { b0(); tceMembers(); }; }
 // time passes: a typing note runs out, "online" turns into "last seen", a mute ends
-setInterval(() => { if (!TC.on || tab !== 'chat' || document.hidden) return; TCE.n++;
+setInterval(() => { if (!TC.on || !tcShown() || document.hidden) return; TCE.n++;
   const now = Date.now(); let any = false, cut = false;
   for (const c in TCE.typ) { for (const u in TCE.typ[c]) { if (now - TCE.typ[c][u] >= TCE_TYP) { delete TCE.typ[c][u]; cut = true; } else any = true; } }
   if (cut || any || TCE.n % 15 === 0) tceDecor(); }, 1000);
 function tceExpiry() { // when the next timed mute ends, the badge counts that chat again
   clearTimeout(TCE.mt); const now = tceNow(), next = Math.min(...Object.values(TCE.mute).filter(u => u > now));
-  if (isFinite(next)) TCE.mt = setTimeout(() => { tcBadge(); if (tab === 'chat') tcDraw(); tceExpiry(); }, Math.min(next - now + 500, 2147000000));
+  if (isFinite(next)) TCE.mt = setTimeout(() => { tcBadge(); if (tcShown()) tcDraw(); tceExpiry(); }, Math.min(next - now + 500, 2147000000));
 }
 
 /* ----- what the server says ----- */

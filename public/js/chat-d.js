@@ -160,7 +160,7 @@ $('tcdSRes').onclick = e => { if (e.target.closest('#tcdSMore')) return tcdSearc
 // Open the chat and go to the message; older pages are loaded until it is there.
 async function tcdJump(cid, id) {
   tcdSDlg.close(); if (!TC.chats[cid]) return toast('This chat is no longer in your list.');
-  if (TC.open !== cid || tab !== 'chat') location.hash = 'chat/' + cid;
+  if (TC.open !== cid || !tcShown()) location.hash = 'chat/' + cid;
   const has = () => { const S = TC.M[cid]; return !!S && S.list.some(m => m.id === id); };
   for (let i = 0; i < 150 && !(TC.open === cid && TC.M[cid] && TC.M[cid].loaded); i++) await tcdSleep(80);
   let S = TC.M[cid]; if (TC.open !== cid || !S || !S.loaded) return toast('The chat could not be loaded. Try again.');
@@ -169,7 +169,7 @@ async function tcdJump(cid, id) {
     if (has() || TC.open !== cid) break;
     const was = S.list.length; await tcLoad(cid, true); S = TC.M[cid]; if (!S || S.list.length === was) break;
   }
-  if (TC.open !== cid || tab !== 'chat') return;
+  if (TC.open !== cid || !tcShown()) return;
   if (!has()) return toast(S && S.more ? 'That message is too far back to jump to. Show older messages to reach it.' : 'That message is no longer there.');
   tcDraw(); await new Promise(r => requestAnimationFrame(r));
   const el = $('tcMsgs').querySelector(`[data-m="${id}"]`); if (!el) return;
