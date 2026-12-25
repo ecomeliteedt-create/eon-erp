@@ -15,9 +15,7 @@ database_name = "store-erp-apac"
 database_id = "43a186ad-c3b0-4275-8b00-d6670ab8ac79"
 
 [vars]
-OWNER_EMAIL = "ecom.eliteedt@gmail.com"        # always Admin. Several: a@x.com,b@y.com
-ACCESS_TEAM_DOMAIN = "eliteedition.cloudflareaccess.com"
-ACCESS_AUD = "c7545fb4a73d605096f069fc20f7720492d5064c24664f6424d54a4e9b22f766"
+# Owner and team sign-in are set in the database (users), not here. Do not put personal email addresses in this file.
 AI_MODEL = "claude-opus-5-5"
 # Claude API key is a SECRET:  npx wrangler secret put ANTHROPIC_API_KEY
 
