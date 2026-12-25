@@ -112,3 +112,6 @@
     $('tcMsgs').querySelectorAll('.tcbb[tabindex="0"]').forEach(el => { if (el !== t) el.setAttribute('tabindex', '-1'); }); t.setAttribute('tabindex', '0'); });
   addEventListener('resize', () => { if (!narrow()) shut(); });
 }
+// CT56: the dialogs of the chat (New chat, Group info, Search, Link, Poll, Task, photo) are moved out of the chat section: when the Chat drawer is opened from
+// Quick Access, that section is hidden, and a dialog inside a hidden section cannot be shown (showModal draws nothing)
+Array.from(document.querySelectorAll('#v-chat dialog')).forEach(d => document.body.appendChild(d));

@@ -52,7 +52,9 @@ function tcdFind(text, exact) {
   }
   const tx = V.txns.filter(t => TYPE[t.type] && canS(t.type) && (!q || (exact ? hit(t.no) : hit([t.no, t.party, t.ref].join(' ')))));
   tx.slice(exact ? -2 : -8).reverse().forEach(t => H.push({ meta: { t: 'txn', id: t.id, ty: t.type, n: String(t.no || '') }, sub: `${fD(t.date)}${t.party ? ' · ' + t.party : ''}` }));
-  ['so', 'po'].filter(k => canS(k)).forEach(k => Object.values(D[k]).filter(o => !q || (exact ? hit(o.no) : hit([o.no, o.party].join(' ')))).slice(0, exact ? 1 : 4).forEach(o => H.push({ meta: { t: k, id: o.id, n: String(o.no || '') }, sub: `${o.party || ''}${o.status ? ' · ' + o.status : ''}` })));
+  // CT88: the newest orders first (the list is cut to 4: the four oldest were shown before)
+  const newest = (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (String(b.id) > String(a.id) ? 1 : String(b.id) < String(a.id) ? -1 : 0);
+  ['so', 'po'].filter(k => canS(k)).forEach(k => Object.values(D[k]).filter(o => !q || (exact ? hit(o.no) : hit([o.no, o.party].join(' ')))).sort(newest).slice(0, exact ? 1 : 4).forEach(o => H.push({ meta: { t: k, id: o.id, n: String(o.no || '') }, sub: `${o.party || ''}${o.status ? ' · ' + o.status : ''}` })));
   return H.filter(h => h.meta.n);
 }
 // The link goes with the reply it answers; a reply or photo left in the composer is cleared (it is not sent with the link).
@@ -159,6 +161,8 @@ async function tcdSearch(more) {
 $('tcdSBtn').onclick = () => { const v = $('tcQ').value.trim(); $('tcdSQ').value = v; TCD.sq = tcdLow(v.replace(/\s+/g, ' ')); tcdSDlg.showModal(); tcdSearch(false); $('tcdSQ').focus(); };
 $('tcdSQ').oninput = () => { TCD.sq = tcdLow($('tcdSQ').value.replace(/\s+/g, ' ').trim()); TCD.sseq++; clearTimeout(TCD.sT); TCD.sT = setTimeout(() => tcdSearch(false), 350); if (TCD.sq.length < 2) tcdDrawRes(); };
 $('tcdSX').onclick = () => tcdSDlg.close();
+// CT89: closing the search window, or jumping to a result, stops the search that is still going (its next page is not asked)
+$('tcdSDlg').addEventListener('close', () => { TCD.sseq++; TCD.sbusy = false; });
 $('tcdSRes').onclick = e => { if (e.target.closest('#tcdSMore')) return tcdSearch(true); const b = e.target.closest('[data-hm]'); if (b) tcdJump(b.dataset.hc, +b.dataset.hm); };
 // Open the chat and go to the message; older pages are loaded until it is there.
 async function tcdJump(cid, id) {

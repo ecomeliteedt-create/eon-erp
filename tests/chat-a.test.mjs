@@ -1,7 +1,7 @@
 // Team chat, group a: files and voice notes. Made-up data only. Run: node --no-warnings tests/chat-a.test.mjs
 import { makeApp, test, eq, ok, done } from './harness.mjs';
 const b64 = s => Buffer.from(s, 'latin1').toString('base64');
-const PDF = b64('%PDF-1.4\nmade-up test file\n%%EOF\n'), WEBM = b64('\x1a\x45\xdf\xa3' + 'x'.repeat(200)), ZIP = b64('PK\x03\x04' + 'y'.repeat(100));
+const PDF = b64('%PDF-1.4\nmade-up test file\n%%EOF\n'), WEBM = b64('\x1a\x45\xdf\xa3' + 'x'.repeat(200)), ZIP = b64('PK\x03\x04' + '[Content_Types].xml' + 'y'.repeat(100)), BARE_ZIP = b64('PK\x03\x04' + 'y'.repeat(100)); // ZIP: an Office file (it holds its [Content_Types].xml); BARE_ZIP: any other ZIP
 async function app() {
   const a = await makeApp();
   a.seed('roles', 'nochat', { name: 'No Chat', rights: { dashboard: 'v', chat: '' } });
@@ -93,7 +93,7 @@ await test('file: rate limits', async () => {
   for (let i = 0; i < 5; i++) eq((await a.file('ua', 'f' + i + '.pdf', PDF)).status, 200);
   const r = await a.file('ua', 'f6.pdf', PDF); eq(r.status, 400); ok(/Too many files/.test(r.body.error.message)); eq(a.pieces(), 5, 'the refused file is not stored');
   eq((await a.voice('ua', WEBM)).status, 400, 'voice notes count too'); eq((await a.file('ub', 'ok.pdf', PDF)).status, 200, 'another user is fine');
-  a.DB.raw.prepare("UPDATE chat_msgs SET at = at - 61000 WHERE uid='ua'").run(); eq((await a.file('ua', 'later.pdf', PDF)).status, 200, 'a minute later');
+  a.DB.raw.prepare("UPDATE chat_msgs SET at = at - 61000 WHERE uid='ua'").run(); a.DB.raw.prepare("UPDATE chat_files SET at = at - 61000 WHERE uid='ua'").run(); eq((await a.file('ua', 'later.pdf', PDF)).status, 200, 'a minute later'); // CT59: the upload count reads the pieces, so their times move too
   for (let i = 0; i < 100; i++) a.DB.raw.prepare("INSERT INTO chat_msgs (chat, uid, at, body, kind, ver) VALUES (?, 'ua', ?, '', 'file', 1)").run(a.c, Date.now() - 3600000);
   ok(/today/.test((await a.file('ua', 'day.pdf', PDF)).body.error.message), '100 a day');
   eq((await a.P('send', { c: a.c, kind: 'file', meta: { name: 'r.pdf', data: PDF }, re: 999999 }, 'ub')).status, 400, 'a bad reply target is refused before anything is stored');

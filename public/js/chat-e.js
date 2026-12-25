@@ -8,12 +8,12 @@
    - Presence and typing arrive with the normal poll as the event 'epres' (no extra request): { now, on: { user: last active }, typ: [[chat, user, at]] }.
      "online" = the user's app asked for chat news in the last 2 minutes. While keys are pressed this file tells the server
      every 4 s at most (POST etyping); a typing note is dropped 5.5 s after it was last confirmed. */
-const TCE = { mute: {}, men: {}, pend: null, pop: null, on: {}, off: 0, typ: {}, tSent: 0, tChat: '', info: null, mc: '', mt: 0, n: 0 };
+const TCE = { mute: {}, men: {}, menN: {}, pend: null, pop: null, on: {}, off: 0, typ: {}, tSent: 0, tChat: '', info: null, mc: '', mt: 0, n: 0 };
 const TCE_ONLINE = 120000, TCE_TYP = 5500, TCE_SEND = 4000;
 const tceNow = () => Date.now() + TCE.off; // the server's clock (presence and mute times are the server's)
 const tceMuted = c => { const u = c ? TCE.mute[c.id] : null; return u != null && (u === 0 || u > tceNow()); };
 TC.quiet = tceMuted;
-TC.quietN = c => c.unread > 0 && (TCE.men[c.id] || 0) > (c.seen || 0) ? 1 : 0; // a muted chat that has an unread message calling me by name counts as 1 on the Chat button
+TC.quietN = c => c.unread > 0 && (TCE.men[c.id] || 0) > (c.seen || 0) ? (TCE.menN[c.id] || 1) : 0; // CT90: a muted chat counts its unread messages that call me by name (the server's count; 1 when it is not known)
 const tceOnline = id => (TCE.on[id] || 0) > tceNow() - TCE_ONLINE;
 const tceLast = id => { const t = TCE.on[id]; if (!t) return ''; if (tceOnline(id)) return 'online';
   const at = t - TCE.off, d = tcDayOf(at); return d === srvToday() ? 'last seen today at ' + fT(at) : d === addDays(srvToday(), -1) ? 'last seen yesterday at ' + fT(at) : 'last seen ' + fD(d); };
@@ -84,13 +84,14 @@ function tceExpiry() { // when the next timed mute ends, the badge counts that c
     const id = e.chat.id, prev = TC.chats[id], pl = prev && prev.last ? prev.last.id : 0;
     TCE.pend = null; const r = b0(e, x);
     if (TCE.pend === id) (x.epend = x.epend || {})[id] = pl; TCE.pend = null; // a pop-up was held back because the chat is muted
-    delete TCE.mute[id]; delete TCE.men[id]; // the 'emute' event of the same answer says it again when the chat is (still) muted
+    delete TCE.mute[id]; delete TCE.men[id]; delete TCE.menN[id]; // the 'emute' event of the same answer says it again when the chat is (still) muted
     const l = e.chat.last, t = TCE.typ[id]; if (l && t && l.id !== pl) delete t[l.u]; // their message is here: they are no longer typing it
     return r; }; }
 { const b0 = tcNotify; TCE.pop = b0; tcNotify = function (c) { if (tceMuted(c)) { TCE.pend = c.id; return; } return b0(c); }; }
 TC_EV.emute = (e, x) => {
   for (const id in e.m || {}) if (TC.chats[id]) TCE.mute[id] = e.m[id];
   for (const id in e.at || {}) TCE.men[id] = e.at[id];
+  for (const id in e.n || {}) TCE.menN[id] = e.n[id];
   for (const id in x.epend || {}) if (TC.chats[id] && (TCE.men[id] || 0) > x.epend[id]) TCE.pop(TC.chats[id]); // muted, but a new message mentions me
   tceExpiry();
 };

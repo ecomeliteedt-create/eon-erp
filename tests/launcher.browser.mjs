@@ -107,7 +107,7 @@ for (const w of [1366, 1919]) {
   eq(r.label, 'Open chat and tasks', `button has an aria-label at ${w}`);
   eq(await page.evaluate(() => document.body.classList.contains('ln-on')), true, `launcher on at ${w}`);
   eq(await page.evaluate(() => getComputedStyle(document.querySelector('.wrap')).paddingBottom), '96px', `96 px clear space at the bottom at ${w}`);
-  eq(await page.evaluate(() => { const b = document.getElementById('lnBd'); return b.hidden ? '' : b.textContent; }), String(EXPECT_UNREAD), `chat unread badge at ${w}`);
+  eq(await page.evaluate(() => { const b = document.getElementById('lnBd'); return b.hidden ? '' : b.textContent; }), String(EXPECT_UNREAD + EXPECT_DUE), `button badge: chat unread + tasks due (CT98) at ${w}`);
   eq(await page.evaluate(() => document.getElementById('lnBTasks').textContent), String(EXPECT_DUE), `tasks due count at ${w}`);
   await shot(page, `a-closed-${w}`);
   ok(errors.length === 0, `closed: no JS errors at ${w} ${errors.join(' | ')}`);

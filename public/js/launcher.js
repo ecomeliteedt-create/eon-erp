@@ -13,7 +13,7 @@
   const signed = () => typeof window.cfApi === 'function' && !local && !document.body.classList.contains('gated') && !document.body.classList.contains('locked');
   const safe = (f, d) => { try { return f(); } catch (e) { return d; } };
   const chatN = () => (signed() && safe(() => tcOn(), false)) ? safe(() => tcUnread(), 0) : 0;
-  const mineOpen = () => (safe(() => TK.all, []) || []).filter(t => t.status !== 'done' && safe(() => tkMine(t), false));
+  const mineOpen = () => (safe(() => TK.every || TK.all, []) || []).filter(t => t.status !== 'done' && safe(() => tkMine(t), false));
   const dueN = () => mineOpen().filter(t => t.due && t.due <= tkToday()).length;
   const cnt = n => n > 99 ? '99+' : String(n);
   const ICON_CHAT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>';
@@ -60,7 +60,7 @@
   function lnDraw() {
     if (!g('ln')) return;
     const chat = chatN(), due = dueN();
-    const bd = g('lnBd'); bd.textContent = cnt(chat); bd.hidden = !chat;
+    const bd = g('lnBd'), tot = chat + due; bd.textContent = cnt(tot); bd.hidden = !tot; // CT98: the button's badge counts the tasks due or overdue too
     const pill = (id, n) => { const el = g(id); el.textContent = cnt(n); el.hidden = !n; };
     pill('lnMChat', chat); pill('lnMTasks', due);
     g('lnBChat').textContent = cnt(chat); g('lnBTasks').textContent = cnt(due);
@@ -134,11 +134,11 @@
     L.canChat = sg && safe(() => tabOK('chat'), false); L.canTasks = sg && safe(() => tabOK('tasks'), false);
     const on = sg && WIDE.matches && (L.canChat || L.canTasks);
     g('lnRowChat').hidden = !L.canChat; g('lnRowTasks').hidden = !L.canTasks;
-    g('lnTNew').hidden = !L.canTasks; g('lnTFull').hidden = !L.canTasks;
+    g('lnTNew').hidden = !L.canTasks || !canWrite; /* CT98: a viewer cannot make a task */ g('lnTFull').hidden = !L.canTasks;
     g('lnBar').querySelector('[data-ln=chat]').hidden = !L.canChat; g('lnBar').querySelector('[data-ln=tasks]').hidden = !L.canTasks;
     if (!on && L.st !== 'closed') setState('closed');
     if (on !== L.on) { L.on = on; g('ln').hidden = !on; document.body.classList.toggle('ln-on', on); if (on) lnLoadTasks(); }
-    if (on && Date.now() - L.at > 60000) lnLoadTasks();
+    if (on && !document.hidden && Date.now() - L.at > 60000) lnLoadTasks(); // CT93: not while the tab is in the background
     if (on) lnDraw();
   }
 

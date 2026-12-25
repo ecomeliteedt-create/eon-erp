@@ -15,7 +15,7 @@ const tkToday = () => srvToday();
 const tkNowHM = () => new Date(Date.now() + 19800000).toISOString().slice(11, 16); // the IST clock, HH:MM
 const tkOver = t => !!t.due && t.status !== 'done' && (t.due < tkToday() || (t.due === tkToday() && !!t.due_time && t.due_time < tkNowHM())); // due earlier today by its time is overdue too
 const tkMine = t => (t.assignees || []).some(a => a.uid === tkMe());
-const tkIni = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(w => (w[0] || '')).join('').toUpperCase() || '?';
+const tkIni = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(w => (Array.from(w)[0] || '')).join('').toUpperCase() || '?'; // CT100: a letter outside the basic plane (an emoji, some Indic letters) is one letter, not two halves
 const tkCls = u => ['', 'b', 'c', 'd'][[...String(u || '')].reduce((a, c) => a + c.charCodeAt(0), 0) % 4];
 const tkAv = p => `<span class="av ${tkCls(p.uid)}" title="${esc(p.name)}">${esc(tkIni(p.name))}</span>`;
 const tkAvs = list => { const L = list || []; return L.slice(0, 3).map(tkAv).join('') + (L.length > 3 ? `<span class="av" title="${L.length - 3} more">+${L.length - 3}</span>` : ''); }; // at most 3 faces and a +N badge
@@ -43,8 +43,10 @@ async function tkLoad(silent) {
   const q = TK.proj ? '&project=' + encodeURIComponent(TK.proj) : '', cv = { mine: 'mine', given: 'given', overdue: 'overdue', done: 'done' }[TK.chip];
   try {
     const reqs = [tkGet('list?view=all' + q), tkGet('projects')]; if (cv) reqs.push(tkGet('list?view=' + cv + q));
-    const [a, pr, c] = await Promise.all(reqs);
-    TK.all = a.tasks || []; TK.projects = pr.projects || []; TK.list = c ? c.tasks || [] : TK.all; TK.err = '';
+    // CT68: with a project picked, the tasks of every project are asked for too: the Quick Access badge counts those, not the picked project
+    const ev = TK.proj ? reqs.push(tkGet('list?view=all')) - 1 : -1;
+    const got = await Promise.all(reqs), [a, pr, c] = got;
+    TK.all = a.tasks || []; TK.projects = pr.projects || []; TK.list = c ? c.tasks || [] : TK.all; TK.every = ev >= 0 ? (got[ev].tasks || []) : null; TK.err = '';
   } catch (e) { TK.err = tkErr(e); }
   TK.ready = true;
   if (TK.open) { try { TK.det = await tkGet('get?id=' + encodeURIComponent(TK.open)); } catch (e) { if (tkGone(e)) { TK.open = ''; TK.det = null; toast(tkErr(e)); } else TK.err = tkErr(e); } }
@@ -55,16 +57,21 @@ async function tkLoad(silent) {
 async function tkOpen(id) { TK.open = id; TK.det = null; tkDraw(); try { const d = await tkGet('get?id=' + encodeURIComponent(id)); if (TK.open !== id) return; TK.det = d; } catch (e) { if (TK.open !== id) return; TK.open = ''; toast(tkErr(e)); } tkDraw(); } // CT19
 function tkMerge(t) { if (!t) return; const i = TK.all.findIndex(x => x.id === t.id); if (i >= 0) TK.all[i] = t; else TK.all.push(t); if (TK.det && TK.det.task && TK.det.task.id === t.id) TK.det.task = t; }
 /* one change: send it, show the server's task, then reload the lists quietly */
+// CT71: one change of a kind at a time: a second click (or a double tap) while the first is on its way is not sent again
+const TK_BUSY = {};
+async function tkOnce(key, fn) { if (TK_BUSY[key]) return; TK_BUSY[key] = 1; try { return await fn(); } finally { delete TK_BUSY[key]; } }
 async function tkMut(p, body, ok) {
-  try { const j = await tkPost(p, body); if (j && j.task) tkMerge(j.task); if (ok) ok(j); await tkLoad(true); }
-  catch (e) { if (tkGone(e)) { TK.open = ''; TK.det = null; await tkLoad(true); } toast(tkErr(e)); tkDraw(); }
+  return tkOnce('mut:' + p + ':' + JSON.stringify(body || {}), async () => { // the same change twice at once is sent once
+    try { const j = await tkPost(p, body); if (j && j.task) tkMerge(j.task); if (ok) ok(j); await tkLoad(true); }
+    catch (e) { if (tkGone(e)) { TK.open = ''; TK.det = null; await tkLoad(true); } toast(tkErr(e)); tkDraw(); }
+  });
 }
 
 /* ---------- drawing ---------- */
 function tkCard(t) { const pr = t.priority;
   return `<button type="button" class="tk-card${TK.open === t.id ? ' sel' : ''}" data-id="${esc(t.id)}">
   <span class="tk-top"><span class="pill ${tkPc(pr)}">${esc(TKP[pr] || pr)}</span><span class="tk-due${tkOver(t) ? ' late' : ''}">${esc(tkDue(t))}</span></span>
-  <span class="tk-t">${esc(t.title)}</span>
+  <span class="tk-t" data-noi18n>${esc(t.title)}</span>
   <span class="muted ell">${esc(t.project_name || '')}</span>
   ${t.items_total ? `<span class="tk-bar2"><i style="width:${Math.round(t.done_count / t.items_total * 100)}%"></i></span>` : ''}
   <span class="tk-f">${tkAvs(t.assignees)}<span class="tk-sp"></span>${t.items_total ? `<span class="muted">${esc(t.done_count)} of ${esc(t.items_total)} subtasks</span>` : ''}${t.comment_count ? `<span class="muted">${esc(t.comment_count)} ${t.comment_count === 1 ? 'comment' : 'comments'}</span>` : ''}</span>
@@ -72,7 +79,7 @@ function tkCard(t) { const pr = t.priority;
 function tkBoard(L) { return `<div class="tk-board">` + Object.keys(TKS).map(s => { const C = L.filter(t => t.status === s);
   return `<section class="tk-col"><h3><span>${esc(TKS[s])}</span><b>${C.length}</b></h3><div class="tk-cards">${C.map(tkCard).join('') || '<p class="muted tk-none">No tasks here</p>'}</div></section>`; }).join('') + `</div>`; }
 function tkRows(L) { return L.length ? `<div class="tk-rows">` + L.map(t => `<button type="button" class="tk-row${TK.open === t.id ? ' sel' : ''}" data-id="${esc(t.id)}">
-  <span class="pill ${tkPc(t.priority)}">${esc(TKP[t.priority] || t.priority)}</span><span class="tk-t ell">${esc(t.title)}</span>
+  <span class="pill ${tkPc(t.priority)}">${esc(TKP[t.priority] || t.priority)}</span><span class="tk-t ell" data-noi18n>${esc(t.title)}</span>
   <span class="muted ell">${esc(t.project_name || '')}</span><span class="pill p-ind">${esc(TKS[t.status] || t.status)}</span>
   <span class="tk-due${tkOver(t) ? ' late' : ''}">${esc(tkDue(t))}</span><span class="tk-f">${tkAvs(t.assignees)}</span></button>`).join('') + `</div>` : '<p class="muted tk-none">No tasks in this view.</p>'; }
 function tkCal(L) { const m = TK.calM || tkToday().slice(0, 7), [y, mo] = m.split('-').map(Number), n = new Date(y, mo, 0).getDate(), lead = (new Date(y, mo - 1, 1).getDay() + 6) % 7;
@@ -80,30 +87,32 @@ function tkCal(L) { const m = TK.calM || tkToday().slice(0, 7), [y, mo] = m.spli
   let cells = ''; for (let i = 0; i < lead; i++) cells += '<span class="tk-day blank"></span>';
   for (let d = 1; d <= n; d++) { const k = y + '-' + pad(mo) + '-' + pad(d), c = (by[k] || []).length;
     cells += `<button type="button" class="tk-day${k === tkToday() ? ' today' : ''}${k === TK.calDay ? ' sel' : ''}" data-cal="${k}" aria-label="${esc(fD(k))}, ${c} tasks"><b>${d}</b><span class="tk-dots">${'<i></i>'.repeat(Math.min(3, c))}</span></button>`; }
-  const day = TK.calDay ? by[TK.calDay] || [] : [];
+  const day = TK.calDay ? by[TK.calDay] || [] : [], undated = L.filter(t => !t.due).length; // CT99: the calendar says how many tasks it cannot place
   return `<div class="tk-cal"><div class="tk-calh"><button type="button" data-cm="-1" aria-label="Previous month">‹</button><b>${esc(MON[mo - 1])} ${y}</b><button type="button" data-cm="1" aria-label="Next month">›</button></div>
   <div class="tk-grid">${TKWD.map(w => `<span class="tk-wd">${esc(w)}</span>`).join('')}${cells}</div>
-  <div class="tk-dayl"><h4>${TK.calDay ? esc(fD(TK.calDay)) : 'Tap a day to see its tasks'}</h4>${day.length ? tkRows(day) : (TK.calDay ? '<p class="muted tk-none">No tasks on this day.</p>' : '')}</div></div>`; }
+  <div class="tk-dayl"><h4>${TK.calDay ? esc(fD(TK.calDay)) : 'Tap a day to see its tasks'}</h4>${day.length ? tkRows(day) : (TK.calDay ? '<p class="muted tk-none">No tasks on this day.</p>' : '')}</div>${undated ? `<p class="muted tk-none">${undated} task${undated > 1 ? 's' : ''} without a due date ${undated > 1 ? 'are' : 'is'} not on the calendar. See the List view.</p>` : ''}</div>`; }
 function tkRail(C) {
   $('tkRail').innerHTML = `<h4>My views</h4>` +
     [['mine', 'My tasks', C.mine], ['given', 'Given by me', C.given], ['overdue', 'Overdue', C.overdue], ['done', 'Done', C.done]].map(([k, n, c]) =>
       `<button type="button" class="tk-it${TK.chip === k ? ' on' : ''}" data-ch="${k}"><span>${esc(n)}</span><b class="${k === 'overdue' && c ? 'neg' : ''}">${c}</b></button>`).join('') +
     `<h4>Projects</h4><button type="button" class="tk-it${!TK.proj ? ' on' : ''}" data-pj=""><span>All projects</span><b>${C.all}</b></button>` +
-    TK.projects.map(p => `<button type="button" class="tk-it${TK.proj === p.id ? ' on' : ''}" data-pj="${esc(p.id)}"><span>${esc(p.name)}</span><b>${TK.all.filter(t => t.project_id === p.id && t.status !== 'done').length}</b></button>`).join('') +
+    TK.projects.map(p => `<button type="button" class="tk-it${TK.proj === p.id ? ' on' : ''}" data-pj="${esc(p.id)}"><span data-noi18n>${esc(p.name)}</span><b>${TK.all.filter(t => t.project_id === p.id && t.status !== 'done').length}</b></button>`).join('') +
     (canWrite ? `<button type="button" class="tk-add" id="tkNewProj">+ New project</button>` : '');
   $('tkProjSel').innerHTML = `<option value="">All projects</option>` + TK.projects.map(p => `<option value="${esc(p.id)}"${TK.proj === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('') + (canWrite ? '<option value="__new">+ New project…</option>' : '');
 }
 function tkDraw() {
   if (TK.who && tkMe() && TK.who !== tkMe()) { // CT1: another person is signed in on this tab: the last person's tasks are not shown to them
-    TK.all = []; TK.list = []; TK.projects = []; TK.people = null; TK.peopleAt = 0; TK.det = null; TK.open = ''; TK.ready = false; TK.err = ''; TK.nw = null; TK.who = ''; TK.shown = ''; tkLoad(true); }
+    TK.all = []; TK.every = null; TK.list = []; TK.projects = []; TK.people = null; TK.peopleAt = 0; TK.det = null; TK.open = ''; TK.ready = false; TK.err = ''; TK.nw = null; TK.who = ''; TK.shown = ''; tkLoad(true); }
   if (tab !== 'tasks') return;
   const C = tkCounts(); tkRail(C);
   $('tkChips').innerHTML = TKCHIP.map(([k, n]) => `<button type="button" class="chip${TK.chip === k ? ' on' : ''}" data-ch="${k}" aria-pressed="${TK.chip === k}">${esc(n)}<span class="c">${C[k]}</span></button>`).join('');
   $('tkSeg').innerHTML = TKVIEW.map(([k, n]) => `<button type="button" class="${TK.v === k ? 'on' : ''}" data-vw="${k}" aria-pressed="${TK.v === k}">${esc(n)}</button>`).join('');
   const L = tkVis(), body = $('tkBody');
+  if ($('tkNew')) $('tkNew').hidden = !canWrite; // CT98: a viewer does not see the new task button
   if (!TK.ready) body.innerHTML = '<p class="muted tk-none">Loading tasks…</p>';
   else if (TK.err && !TK.all.length) body.innerHTML = `<p class="err">${esc(TK.err)}</p>`;
-  else if (!TK.all.length) body.innerHTML = `<div class="tk-empty card"><h3>No tasks yet</h3><p class="muted">Make a task for someone with a title, a date and a person. It shows here on the board.</p>${canWrite ? '<button type="button" class="b-ind" data-new="1">+ New task</button>' : ''}</div>`;
+  else if (!TK.all.length && TK.proj) body.innerHTML = `<p class="muted tk-none">No tasks in this project yet.</p>`; // CT99: a project with no task is not the first-run screen
+  else if (!TK.all.length) body.innerHTML = `<div class="tk-empty card"><h3>No tasks yet</h3><p class="muted">${canWrite ? 'Make a task for someone with a title, a date and a person. It shows here on the board.' : 'No tasks have been made yet.'}</p>${canWrite ? '<button type="button" class="b-ind" data-new="1">+ New task</button>' : ''}</div>`;
   else body.innerHTML = TK.err ? `<p class="err">${esc(TK.err)}</p>` + (TK.v === 'board' ? tkBoard(L) : TK.v === 'list' ? tkRows(L) : tkCal(L)) : TK.v === 'board' ? tkBoard(L) : TK.v === 'list' ? tkRows(L) : tkCal(L);
   const root = $('v-tasks'), open = !!TK.open;
   root.querySelector('.tk').classList.toggle('has-det', open);
@@ -118,21 +127,21 @@ function tkDetail() {
   const d = TK.det, t = d.task, me = tkMe(), can = admin || (t.by_uid && t.by_uid === me), done = t.items_total ? Math.round(t.done_count / t.items_total * 100) : 0;
   const items = t.items || [];
   $('tkDet').innerHTML = `<div class="tk-dh"><button type="button" class="tk-back" id="tkBack">← Back</button><span class="tk-sp"></span><button type="button" class="tk-x" id="tkClose" aria-label="Close">✕</button></div>
-  <input class="tk-title" id="tkDT" value="${esc(t.title)}" aria-label="Title">
-  <p class="muted">${esc([t.project_name, t.by_name && 'by ' + t.by_name].filter(Boolean).join(' · '))}</p>
+  <input class="tk-title" id="tkDT" maxlength="200" value="${esc(t.title)}" aria-label="Title">
+  <p class="muted">${esc(t.project_name || '')}${t.by_name ? ' · by ' + esc(t.by_name) : ''}</p>
   <div class="sec">Status</div><div class="seg tk-seg" role="group" aria-label="Status">${Object.keys(TKS).map(s => `<button type="button" class="${t.status === s ? 'on' : ''}" data-st="${s}" aria-pressed="${t.status === s}">${esc(TKS[s])}</button>`).join('')}</div>
-  <div class="sec">Assignees</div><div class="tk-fr">${(t.assignees || []).map(a => `<span class="tk-who">${tkAv(a)}<span>${esc(a.name)}</span><button type="button" data-rma="${esc(a.uid)}" aria-label="Remove ${esc(a.name)}">✕</button></span>`).join('')}<button type="button" class="tk-btn" id="tkAddP">+ Add person</button></div>
+  <div class="sec">Assignees</div><div class="tk-fr">${(t.assignees || []).map(a => `<span class="tk-who">${tkAv(a)}<span data-noi18n>${esc(a.name)}</span><button type="button" data-rma="${esc(a.uid)}" aria-label="Remove ${esc(a.name)}">✕</button></span>`).join('')}<button type="button" class="tk-btn" id="tkAddP">+ Add person</button></div>
   <div class="sec">Due</div><div class="tk-fr"><input type="date" id="tkDD" value="${esc(t.due || '')}" aria-label="Due date"><input type="time" id="tkDTm" value="${esc(t.due_time || '')}" aria-label="Due time"></div>
   <div class="sec">Priority</div><div class="seg tk-seg" role="group" aria-label="Priority">${Object.keys(TKP).map(p => `<button type="button" class="${t.priority === p ? 'on' : ''}" data-pr="${p}" aria-pressed="${t.priority === p}">${esc(TKP[p])}</button>`).join('')}</div>
   <div class="sec">Project</div><select id="tkDP" aria-label="Project"><option value=""${!t.project_id ? ' selected' : ''}>No project</option>${TK.projects.map(p => `<option value="${esc(p.id)}"${p.id === t.project_id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${t.project_id && !TK.projects.some(p => p.id === t.project_id) ? `<option value="${esc(t.project_id)}" selected>${esc(t.project_name || '')}</option>` : ''}</select>
   <div class="sec">Repeat</div><select id="tkDR" aria-label="Repeat">${Object.keys(TKR).map(r => `<option value="${r}"${(t.repeat || 'never') === r ? ' selected' : ''}>${esc(TKR[r])}</option>`).join('')}</select>
-  <div class="sec">Description</div><textarea id="tkDDesc" rows="3" aria-label="Description">${esc(t.description || '')}</textarea>
+  <div class="sec">Description</div><textarea id="tkDDesc" rows="3" maxlength="5000" aria-label="Description">${esc(t.description || '')}</textarea>
   <div class="sec">Checklist <span class="muted">${esc(t.done_count || 0)} / ${esc(t.items_total || 0)}${t.items_total ? ' · ' + done + '%' : ''}</span></div>
-  <ul class="tk-items">${items.map(i => `<li><label class="tk-cb"><input type="checkbox" data-it="${esc(i.id)}"${i.done ? ' checked' : ''}><span class="${i.done ? 'done' : ''}">${esc(i.text)}</span></label><button type="button" class="tk-x" data-rmi="${esc(i.id)}" aria-label="Remove item">✕</button></li>`).join('')}</ul>
-  <div class="tk-fr"><input id="tkNewItem" placeholder="Add an item" aria-label="New checklist item"><button type="button" class="tk-btn" id="tkAddI">Add</button></div>
-  <div class="sec">Comments</div><div class="tk-cm">${(d.comments || []).map(c => `<div class="tk-c"><b>${esc(c.name)}</b> <span class="muted">${esc(fDT(c.at))}</span><p>${esc(c.text)}</p></div>`).join('') || '<p class="muted">No comments yet.</p>'}</div>
-  <div class="tk-fr"><input id="tkCmT" placeholder="Write a comment" aria-label="Write a comment"><button type="button" class="tk-btn" id="tkCmS">Send</button></div>
-  <div class="sec">Activity</div><ul class="tk-act">${(d.activity || []).map(a => `<li>${esc(a.name)} ${esc(a.what)} <span class="muted">${esc(fDT(a.at))}</span></li>`).join('')}</ul>
+  <ul class="tk-items">${items.map(i => `<li><label class="tk-cb"><input type="checkbox" data-it="${esc(i.id)}"${i.done ? ' checked' : ''}><span class="${i.done ? 'done' : ''}" data-noi18n>${esc(i.text)}</span></label><button type="button" class="tk-x" data-ren="${esc(i.id)}" aria-label="Rename item">✎</button><button type="button" class="tk-x" data-rmi="${esc(i.id)}" aria-label="Remove item">✕</button></li>`).join('')}</ul>
+  <div class="tk-fr"><input id="tkNewItem" maxlength="200" placeholder="Add an item" aria-label="New checklist item"><button type="button" class="tk-btn" id="tkAddI">Add</button></div>
+  <div class="sec">Comments</div><div class="tk-cm">${(d.comments || []).map(c => `<div class="tk-c"><b data-noi18n>${esc(c.name)}</b> <span class="muted">${esc(fDT(c.at))}</span><p data-noi18n>${esc(c.text)}</p></div>`).join('') || '<p class="muted">No comments yet.</p>'}</div>
+  <div class="tk-fr"><input id="tkCmT" maxlength="2000" placeholder="Write a comment" aria-label="Write a comment"><button type="button" class="tk-btn" id="tkCmS">Send</button></div>
+  <div class="sec">Activity</div><ul class="tk-act">${(d.activity || []).map(a => `<li><span data-noi18n>${esc(a.name)}</span> ${esc(a.what)} <span class="muted">${esc(fDT(a.at))}</span></li>`).join('')}</ul>
   <div class="tk-foot">${t.source === 'chat' ? '<a href="#chat" class="tk-link">Open in chat</a>' : ''}<span class="tk-sp"></span>${can ? '<button type="button" class="b-red" id="tkDel">Delete</button>' : ''}</div>`;
 }
 
@@ -147,6 +156,7 @@ async function tkPplSheet(sel, cb) { let list; try { list = await tkPeople(); } 
 /* ---------- new task ---------- */
 function tkNewOpen() { TK.nw = { ass: [], items: [], pri: 'normal', rep: 'never', st: 'todo' }; $('tkNewForm').reset(); $('tkNErr').textContent = ''; tkNewDraw(); $('tkNewDlg').showModal(); $('tkNT').focus(); }
 function tkNewDraw() { const n = TK.nw; if (!n) return;
+  if ($('tkNRep') && $('tkNRep').value) n.rep = $('tkNRep').value; // CT69: a repeat chosen in the form is kept when the form is drawn again
   $('tkNAss').innerHTML = n.ass.map(a => `<span class="tk-chip">${tkAv(a)} ${esc(a.name)} <button type="button" data-nrma="${esc(a.uid)}" aria-label="Remove ${esc(a.name)}">✕</button></span>`).join('') || '<span class="muted">No one yet</span>';
   $('tkNPri').innerHTML = Object.keys(TKP).map(p => `<button type="button" class="${n.pri === p ? 'on' : ''}" data-npr="${p}" aria-pressed="${n.pri === p}">${esc(TKP[p])}</button>`).join('');
   $('tkNItems').innerHTML = n.items.map((x, i) => `<li><span>${esc(x)}</span><button type="button" class="tk-x" data-nrmi="${i}" aria-label="Remove item">✕</button></li>`).join('');
@@ -163,11 +173,12 @@ async function tkNewSave(e) { e.preventDefault(); const n = TK.nw, title = $('tk
 /* ---------- entry points and handlers ---------- */
 VIEWS.tasks = () => { if (!TK.ready && !TK.busy) tkLoad(); else tkDraw(); };
 function tkNewProject() { askName('New project name').then(async n => { n = String(n || '').replace(/\s+/g, ' ').trim(); if (!n) return;
-  try { const j = await tkPost('project', { name: n }); if (j && j.project) { TK.proj = j.project.id; } toast('Project added'); await tkLoad(true); } catch (e) { toast(tkErr(e)); } }); }
+  try { const j = await tkPost('project', { name: n }); if (j && j.project) { TK.proj = j.project.id; } toast(j && j.existed ? 'That project is already there' : 'Project added'); /* CT91: the same name made before is not called added again */ await tkLoad(true); } catch (e) { toast(tkErr(e)); } }); }
 function tkDetOp(el) { /* detail changes: a single field each */
   const id = TK.open, t = TK.det && TK.det.task; if (!id || !t) return;
-  if (el.id === 'tkDD') return tkMut('update', el.value ? { id, due: el.value } : { id, due: '', due_time: '' });
-  if (el.id === 'tkDTm') return tkMut('update', { id, due_time: el.value });
+  if (el.id === 'tkDD') { const body = { id, due: el.value }; if (el.value && TK.pendTm) { body.due_time = TK.pendTm; TK.pendTm = ''; } return tkMut('update', body); } // CT55: a time typed before the date goes with the date
+  if (el.id === 'tkDTm') { if (!t.due && el.value) { TK.pendTm = el.value; return toast('Set the due date: the time is kept until you do.'); } return tkMut('update', { id, due_time: el.value }); }
+  if (el.dataset.ritem) { const v = el.value.trim(); if (!v) return tkDraw(); return tkMut('item', { id, item_id: el.dataset.ritem, text: v }); } // CT52: a checklist item renamed
   if (el.id === 'tkDP') return tkMut('update', { id, project_id: el.value });
   if (el.id === 'tkDR') return tkMut('update', { id, repeat: el.value });
   if (el.id === 'tkDT') { const v = el.value.trim(); if (!v) { el.value = t.title; return toast('Enter a title for the task.'); } if (v !== t.title) return tkMut('update', { id, title: v }); }
@@ -193,11 +204,12 @@ function tkDetOp(el) { /* detail changes: a single field each */
     if (t.dataset.pr) return tkMut('update', { id: TK.open, priority: t.dataset.pr });
     if (t.dataset.rma) { const T0 = TK.det.task; return tkMut('update', { id: TK.open, assignees: (T0.assignees || []).filter(a => a.uid !== t.dataset.rma).map(a => a.uid) }); }
     if (t.dataset.rmi) return tkMut('item', { id: TK.open, item_id: t.dataset.rmi, remove: true });
+    if (t.dataset.ren) { const li = t.closest('li'), lb = li && li.querySelector('label'); if (!lb) return; const inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 200; inp.value = (lb.querySelector('span') || {}).textContent || ''; inp.dataset.ritem = t.dataset.ren; inp.setAttribute('aria-label', 'Item text'); lb.replaceWith(inp); inp.focus(); return; }
     if (t.id === 'tkAddP') { const cur = (TK.det.task.assignees || []).slice(); return tkPplSheet(cur, objs => tkMut('update', { id: TK.open, assignees: objs.map(o => o.uid) })); }
     if (t.id === 'tkAddI') { const v = $('tkNewItem').value.trim(); if (!v) return; return tkMut('item', { id: TK.open, text: v }); }
     if (t.id === 'tkCmS') { const v = $('tkCmT').value.trim(); if (!v) return; return tkMut('comment', { id: TK.open, text: v }); }
     if (t.id === 'tkDel') { if (!t.dataset.armed) { t.dataset.armed = '1'; t.textContent = 'Tap again to delete'; return; }
-      const id = TK.open; return tkPost('delete', { id }).then(async () => { TK.open = ''; TK.det = null; toast('Task deleted'); await tkLoad(true); }).catch(x => toast(tkErr(x))); }
+      const id = TK.open; return tkOnce('del:' + id, () => tkPost('delete', { id }).then(async () => { TK.open = ''; TK.det = null; toast('Task deleted'); await tkLoad(true); }).catch(x => toast(tkErr(x)))); }
     /* new task form */
     if (t.dataset.npr) { TK.nw.pri = t.dataset.npr; return tkNewDraw(); }
     if (t.dataset.nrma) { TK.nw.ass = TK.nw.ass.filter(a => a.uid !== t.dataset.nrma); return tkNewDraw(); }
@@ -221,6 +233,6 @@ function tkDetOp(el) { /* detail changes: a single field each */
   $('tkNewDlg').addEventListener('click', e => { if (e.target === $('tkNewDlg')) { $('tkNewDlg').close(); TK.nw = null; } });
   $('tkNewDlg').addEventListener('close', () => { TK.nw = null; }); // Escape closes it too: the draft is not kept
   $('tkPplDlg').addEventListener('click', e => { if (e.target === $('tkPplDlg')) $('tkPplDlg').close(); });
-  addEventListener('hashchange', () => { if (tab === 'tasks') tkLoad(true); });
+  addEventListener('hashchange', () => { if (tab === 'tasks' && TK.ready) tkLoad(true); }); // CT93: the first visit is loaded by VIEWS.tasks, not twice
   setInterval(() => { if (tab === 'tasks' && !document.hidden && TK.ready && !TK.busy) tkLoad(true); }, 60000);
 })();

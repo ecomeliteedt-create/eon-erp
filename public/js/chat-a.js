@@ -37,9 +37,10 @@ $('tcMsgs').addEventListener('click', async e => {
   }
   const a = TCA.audio = TCA.audio || tcaAudio();
   if (TCA.playing === id) { a.pause(); TCA.playing = 0; TC.sigM = ''; return tcDraw(); }
-  a.pause(); TCA.playing = 0;
+  a.pause(); TCA.playing = 0; const chat0 = TC.open; // CT85: a note that was being fetched is played only if its chat is still the open one
   try {
     if (!TCA.urls[id]) { TCA.busy[id] = 1; TC.sigM = ''; tcDraw(); try { TCA.urls[id] = URL.createObjectURL(await tcaBlob(id, (m.meta && m.meta.mime) || 'audio/webm')); } finally { delete TCA.busy[id]; } }
+    if (TC.open !== chat0) { TC.sigM = ''; return tcDraw(); } // CT85: the chat changed while the note was downloading: nothing plays in the new chat
     if (TCA.cur !== id) { a.src = TCA.urls[id]; TCA.cur = id; } // CT37: the same note resumes from its place; only another note is loaded again
     TCA.playing = id; await a.play();
   } catch (x) { TCA.playing = 0; toast(x && x.code === 'not_found' ? 'This voice note is no longer there.' : x && x.code ? failMsg(x) : 'This device cannot play this voice note.'); }
@@ -66,7 +67,8 @@ function tcaAudio() {
     if (f.size > TCA.max) return toast('The file is too large (3 MB at most). This one is ' + (Math.ceil(f.size / 1e4) / 100) + ' MB.'); // rounded up: a file just over the limit must not read "3 MB" or less
     if (!f.size) return toast('This file is empty.');
     try { const data = await tcaB64(f); if (TC.open !== c.id) return;
-      const text = $('tcIn').value.replace(/\r\n?/g, '\n').trim().slice(0, 4000), re = TC.re; $('tcIn').value = ''; delete TC.draft[c.id]; TC.re = null; if (typeof tcGrow === 'function') tcGrow();
+      const text = $('tcIn').value.replace(/\r\n?/g, '\n').trim().slice(0, 4000), re = TC.re; $('tcIn').value = ''; delete TC.draft[c.id]; TC.re = null; TC.ph = ''; if (typeof tcGrow === 'function') tcGrow(); // CT96: the attached photo preview is cleared with this send (it is not kept on screen)
+      if (typeof tcDraw === 'function') tcDraw();
       tcPush(c.id, { kind: 'file', text, re, meta: { name: f.name, ext, size: f.size, data } }); }
     catch (x) { toast('The file could not be read.'); }
   };
