@@ -309,7 +309,7 @@ function drawRoles() {
   if (fId && eFor && $(fId) && !$(fId).disabled) { const x = $(fId); x.focus(); try { x.setSelectionRange(fS[0], fS[1]); } catch (e) {} }
 }
 async function saveRole(id, r) { await put('roles', id, { name: r.name, desc: r.desc || '', rights: r.rights, money: !!r.money, export: r.export !== false, at: Date.now(), by: opNow() ? opNow().name : '' }); }
-$('rlNew').onclick = () => { if (!rlCan()) return; rlSel = '__new'; rlDraft = { name: '', desc: '', rights: { dashboard: 'v' }, money: false, export: true }; drawRoles(); setTimeout(() => $('rlName') && $('rlName').focus(), 30); };
+$('rlNew').onclick = () => { if (!rlCan()) return; rlSel = '__new'; rlDraft = { name: '', desc: '', rights: { dashboard: 'v', chat: 'v' }, money: false, export: true }; drawRoles(); setTimeout(() => $('rlName') && $('rlName').focus(), 30); };
 $('v-admin').addEventListener('click', async e => {
   const t = e.target;
   const c = t.closest('[data-rl]'); if (c) { rlLoad(c.dataset.rl); return drawRoles(); }

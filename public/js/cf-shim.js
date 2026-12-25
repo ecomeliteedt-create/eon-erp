@@ -100,6 +100,7 @@
     }
     return r;
   }
+  window.cfApi = api; // signed-in requests for screens with their own routes (team chat)
   window.cfSerial = async (n, k) => (await api('serial', { method: 'POST', body: JSON.stringify({ n, k: k || 'piece' }) })).json();
   // The invoice number of a challan: taken on the server with its record, kept, and the same every time.
   window.cfInvoice = async (id, fy, txn, date) => { const r = await (await api('invoice', { method: 'POST', body: JSON.stringify({ id, fy, txn, date }) })).json(); if (r && r.no) setDoc('inv', id, JSON.stringify(r), r.at); return r; };

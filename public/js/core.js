@@ -417,7 +417,8 @@ const SCR = [
   ['tr', 'Transfer', 'Stock', 'vaed'], ['dmg', 'Damage', 'Stock', 'vaed'], ['adj', 'Adjustment', 'Stock', 'vaed'], ['conv', 'SKU change (style to style)', 'Stock', 'vaed'], ['count', 'Physical count', 'Stock', 'va'],
   ['ledger', 'Stock ledger', 'Stock', 'v'], ['aging', 'Aging (piece IDs, interest)', 'Stock', 've'], ['catalog', 'Products', 'Stock', 'vaed'],
   ['so', 'Sales orders', 'Orders', 'vaed'], ['po', 'Purchase orders', 'Orders', 'vaed'], ['reports', 'Reports', 'Main', 'v'], ['finance', 'Finance (vendor payments)', 'Main', 'vaed'],
-  ['edp', 'EDP Reporting (morning check, daily report)', 'EDP', 'vae']]; /* EDP: its own unit; a report is deleted by an admin only */
+  ['edp', 'EDP Reporting (morning check, daily report)', 'EDP', 'vae'], /* EDP: its own unit; a report is deleted by an admin only */
+  ['chat', 'Team chat (messages, photos, groups)', 'Chat', 'v']]; /* on for every role until unticked; who is in a chat decides who reads it, not this right */
 const ACTS = [['v', 'View'], ['a', 'Add'], ['e', 'Edit'], ['d', 'Delete / cancel']];
 const RXTRA = [['money', 'See buy price, stock value, profit and interest'], ['export', 'Download Excel / PDF']];
 const TXN_SCR = ['in', 'out', 'sret', 'pret', 'tr', 'dmg', 'adj', 'conv'];
@@ -433,6 +434,7 @@ function rightsFor(o) {
   if (rd) { R = { ...(rd.rights || {}) }; X = { money: !!rd.money, export: rd.export !== false }; }
   else if (id === 'viewer') { R = { ...VIEW_DEF }; X = { export: true }; } else { R = { ...STAFF_DEF }; X = { export: true }; }
   if (o && o.perms && typeof o.perms === 'object') { /* as the server does, for any role (was: Staff only, so Edit / Cancel were hidden from a user the server allows, and "no export" was not applied) */ if (o.perms.edit) TXN_SCR.forEach(k => { if (R[k] && !R[k].includes('e')) R[k] += 'e'; }); if (o.perms.cancel) TXN_SCR.forEach(k => { if (R[k] && !R[k].includes('d')) R[k] += 'd'; }); if (o.perms.export === false) X.export = false; }
+  if (R.chat == null) R.chat = 'v'; /* team chat: every role has it until the admin unticks it (as on the server) */
   if (id === 'viewer') Object.keys(R).forEach(k => R[k] = R[k].replace(/[aed]/g, ''));
   return { R, X, write: Object.values(R).some(v => /[aed]/.test(v || '')) };
 }
@@ -440,9 +442,9 @@ const canS = (k, a = 'v') => admin || !!(myR && (myR[k] || '').includes(a));
 const canAny = k => ['a', 'e', 'd'].some(a => canS(k, a));
 // main tab → can this user open it
 const tabOK = t => admin || ({ dashboard: canS('dashboard'), scan: canS('scan'), overview: canS('overview'), inward: canS('in'), outward: canS('out'), ops: ['sret', 'pret', 'tr', 'dmg', 'adj', 'count', 'conv'].some(k => canS(k)),
-  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), store: !edpOnly(), returns: !edpOnly(), admin: false })[t];
+  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), chat: canS('chat'), store: !edpOnly(), returns: !edpOnly(), admin: false })[t];
 // A user whose role has the EDP right and nothing else: sees only the EDP screen (the server sends that user no stock data).
-const edpOnly = () => !admin && !!myR && canS('edp') && Object.keys(myR).every(k => k === 'edp' || !myR[k]);
+const edpOnly = () => !admin && !!myR && canS('edp') && Object.keys(myR).every(k => k === 'edp' || k === 'chat' || !myR[k]); /* chat does not count: it gives no stock data */
 const opNow = () => sess && sess.k === 'op' ? D.ops[sess.id] || null : null;
 function computeRole() {
   const t = me ? D.team[me] : null, teamOn = Object.keys(D.team).length > 0;
@@ -564,9 +566,9 @@ function fixSwap(a, b) { const A = $(a), B = $(b); if (A && B && A.value && B.va
 function inRange(p, d) { const v = $(p + 'Date').value; if (v === 'all') return true; if (!d) return false; const [a, b] = rangeOf(v, $(p + 'From').value, $(p + 'To').value); return d >= a && d <= b; }
 
 /* ---------- routing and refresh ---------- */
-const TABS = ['dashboard', 'overview', 'inward', 'outward', 'ops', 'orders', 'catalog', 'reports', 'ledger', 'finance', 'admin', 'scan', 'aging', 'edp', 'store', 'returns']; /* edp before store: a user with only the EDP right opens on it */
+const TABS = ['dashboard', 'overview', 'inward', 'outward', 'ops', 'orders', 'catalog', 'reports', 'ledger', 'finance', 'admin', 'scan', 'aging', 'edp', 'store', 'returns', 'chat']; /* edp before store: a user with only the EDP right opens on it */
 const STOCK_TABS = ['scan', 'overview', 'inward', 'outward', 'ops', 'ledger', 'aging', 'catalog'];
-const ADMIN_TABS = ['finance', 'admin'], NO_KPI = ['dashboard', 'reports', 'finance', 'admin', 'scan', 'inward', 'aging', 'store', 'returns', 'orders', 'ledger', 'edp']; /* B7: stock cards are not about orders */
+const ADMIN_TABS = ['finance', 'admin'], NO_KPI = ['dashboard', 'reports', 'finance', 'admin', 'scan', 'inward', 'aging', 'store', 'returns', 'orders', 'ledger', 'edp', 'chat']; /* B7: stock cards are not about orders */
 const VIEWS = {};
 let tab = 'dashboard';
 function renderTab() { if (!VIEWS[tab]) return; try { VIEWS[tab](); } catch (e) { console.error(e); } }

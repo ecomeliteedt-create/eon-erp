@@ -358,4 +358,193 @@ await test('edp: a user with only the EDP right gets no stock data and can save 
   const s5 = await a.call('GET', 'sync?since=0', null, 'e5'), c5 = new Set(s5.body.docs.map(d => d[0]));
   ok(c5.has('products') && c5.has('txns') && c5.has('edp'), 'a user with EDP and stock rights gets both');
 });
+/* ---------- team chat ---------- */
+const PIC = 'data:image/jpeg;base64,' + 'A'.repeat(400);
+async function chatApp() {
+  const a = await makeApp();
+  a.seed('settings', 'main', { facs: ['Main'] });
+  a.seed('roles', 'nochat', { name: 'No Chat', rights: { dashboard: 'v', in: 'va', chat: '' } });
+  a.seed('roles', 'edponly', { name: 'EDP Only', rights: { edp: 'vae' } });
+  a.seed('roles', 'edpmute', { name: 'EDP No Chat', rights: { edp: 'vae', chat: '' } });
+  a.seed('ops', 'ua', { name: 'Asha Test', role: 'staff' });
+  a.seed('ops', 'ub', { name: 'Bala Test', role: 'staff' });
+  a.seed('ops', 'uc', { name: 'Chitra Test', role: 'viewer' });
+  a.seed('ops', 'ud', { name: 'Dev Test', role: 'nochat' });
+  a.seed('ops', 'ue', { name: 'Esha Test', role: 'edponly' });
+  a.seed('ops', 'uf', { name: 'Farid Test', role: 'edpmute' });
+  a.seed('ops', 'ux', { name: 'Admin Test', role: 'admin' });
+  a.seed('ops', 'uz', { name: 'Gone Test', role: 'staff', active: false });
+  const P = (p, b, who) => a.call('POST', 'chat/' + p, b, who), G = (p, who) => a.call('GET', 'chat/' + p, null, who);
+  const open = async (me, to) => (await P('open', { to }, me)).body.c;
+  const say = async (c, who, text, x = {}) => (await P('send', { c, text, ...x }, who)).body.msg;
+  // the poll answer is a list of events: sorted here into chats (and 'gone' notes) and messages
+  const poll = async (who, since = 0, c = '') => { const b = (await G('poll?since=' + since + (c ? '&c=' + c : ''), who)).body, ev = b.ev || [];
+    return { ...b, chats: ev.filter(e => e.k === 'chat' || e.k === 'gone').map(e => e.k === 'gone' ? { id: e.c, gone: true } : e.chat), msgs: ev.filter(e => e.k === 'msg').map(e => e.m) }; };
+  return { ...a, P, G, open, say, poll };
+}
+await test('chat: two people, one chat per pair, messages arrive', async () => {
+  const a = await chatApp();
+  const c1 = await a.open('ua', 'ub'), c2 = await a.open('ub', 'ua');
+  ok(/^[A-Za-z0-9_-]{20}$/.test(c1), 'a random chat id');
+  eq(c2, c1, 'the same chat from both sides');
+  eq((await a.P('open', { to: 'ua' }, 'ua')).status, 400, 'no chat with yourself');
+  eq((await a.P('open', { to: 'uz' }, 'ua')).status, 400, 'no chat with a paused user');
+  eq((await a.P('open', { to: 'ud' }, 'ua')).status, 400, 'no chat with a user without the chat right');
+  eq((await a.P('open', { to: 'nobody' }, 'ua')).status, 400, 'no chat with an unknown user');
+  const m = await a.say(c1, 'ua', '  Hello <b>there</b>\r\nline two  ');
+  eq(m.t, 'Hello <b>there</b>\nline two', 'text kept as typed (the app escapes it), trimmed');
+  eq(m.u, 'ua');
+  const pb = await a.poll('ub');
+  eq(pb.chats.length, 1); eq(pb.chats[0].unread, 1, 'one unread for the other person'); eq(pb.chats[0].last.t, 'Hello <b>there</b>\nline two');
+  eq(pb.chats[0].members.map(x => x.name).sort(), ['Asha Test', 'Bala Test']);
+  const pa = await a.poll('ua'); eq(pa.chats[0].unread, 0, 'own message is not unread');
+  const h = await a.G('msgs?c=' + c1, 'ub'); eq(h.status, 200); eq(h.body.msgs.map(x => x.t), ['Hello <b>there</b>\nline two']);
+  eq(a.DB.raw.prepare('SELECT COUNT(*) AS n FROM chat_rooms').get().n, 1, 'one chat row');
+});
+await test('chat: only members can see, read, post or fetch a photo', async () => {
+  const a = await chatApp();
+  const c = await a.open('ua', 'ub');
+  const m = await a.say(c, 'ua', 'private words', { img: PIC });
+  eq(m.img, 1);
+  eq((await a.G('img/' + m.id, 'ub')).body.img, PIC, 'a member gets the photo');
+  for (const who of ['uc', 'ux', 'admin']) { // another user, an admin, the super admin
+    eq((await a.poll(who)).chats.length, 0, who + ': not in the list');
+    eq((await a.G('msgs?c=' + c, who)).status, 404, who + ': cannot read');
+    eq((await a.P('send', { c, text: 'let me in' }, who)).status, 404, who + ': cannot post');
+    eq((await a.G('img/' + m.id, who)).status, 404, who + ': cannot fetch the photo');
+    eq((await a.P('read', { c, id: m.id }, who)).status, 404, who + ': cannot mark read');
+    eq((await a.P('del', { id: m.id }, who)).status, 404, who + ': cannot delete');
+    eq((await a.P('edit', { c, name: 'Mine now' }, who)).status, 404, who + ': cannot change');
+    eq((await a.P('leave', { c }, who)).status, 404, who + ': cannot leave');
+    eq((await a.poll(who, 0, c)).msgs.length, 0, who + ': no messages through the poll');
+  }
+  eq((await a.G('msgs?c=AAAAAAAAAAAAAAAAAAAA', 'ua')).status, 404, 'a chat that does not exist gives the same answer');
+  eq((await a.G('msgs?c=' + encodeURIComponent("x' OR 1=1 --"), 'ua')).status, 404, 'a bad id');
+  // chat photos are not in the app's general photo store, the sync or the admin photo backup
+  eq((await a.call('GET', 'doc/att/' + m.id, null, 'ux')).body.exists, false);
+  ok(!JSON.stringify((await a.call('GET', 'sync?since=0', null, 'admin')).body).includes('private words'), 'not in the sync');
+  eq((await a.call('GET', 'att', null, 'admin')).body.docs.length, 0, 'not in the photo backup');
+  const far = await a.mod.onRequest({ request: new Request('http://localhost/api/chat/send', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://other.example', 'x-dev-user': 'ua' }, body: JSON.stringify({ c, text: 'x' }) }), env: a.env, waitUntil() {} });
+  eq(far.status, 403, 'another site cannot post');
+});
+await test('chat: groups, who may change them, leaving', async () => {
+  const a = await chatApp();
+  eq((await a.P('group', { name: '', members: ['ub'] }, 'ua')).status, 400, 'a name is needed');
+  eq((await a.P('group', { name: 'Team', members: [] }, 'ua')).status, 400, 'members are needed');
+  eq((await a.P('group', { name: 'Team', members: ['ud'] }, 'ua')).status, 400, 'members must be on chat');
+  eq((await a.P('group', { name: 'Bad <b>', members: ['ub'] }, 'ua')).status, 400, 'no < or > in the name');
+  const g = (await a.P('group', { name: ' Packing  Team ', members: ['ub', 'ub', 'ua'] }, 'ua')).body.c;
+  let pb = await a.poll('ub'); eq(pb.chats[0].name, 'Packing Team'); eq(pb.chats[0].by, 'ua'); eq(pb.chats[0].members.map(x => x.id), ['ua', 'ub']);
+  await a.say(g, 'ua', 'first');
+  eq((await a.P('edit', { c: g, name: 'Renamed' }, 'ub')).status, 403, 'a member cannot rename');
+  eq((await a.P('edit', { c: g, add: ['uc'] }, 'ub')).status, 403, 'a member cannot add');
+  eq((await a.P('edit', { c: g, remove: ['ua'] }, 'ub')).status, 403, 'a member cannot remove');
+  eq((await a.P('edit', { c: g, add: ['ux'] }, 'ux')).status, 404, 'an admin outside the group cannot add themselves');
+  eq((await a.P('edit', { c: g, name: 'Night Shift', add: ['uc', 'ux'] }, 'ua')).status, 200, 'the creator renames and adds');
+  eq((await a.P('edit', { c: g, add: ['ud'] }, 'ua')).status, 400, 'cannot add a user without chat');
+  const pc = await a.poll('uc'); eq(pc.chats[0].name, 'Night Shift'); eq(pc.chats[0].unread, 0, 'older messages are not unread for a new member');
+  eq((await a.G('msgs?c=' + g, 'uc')).body.msgs.length, 1, 'a new member can read the group');
+  eq((await a.P('edit', { c: g, name: 'By Admin' }, 'ux')).status, 200, 'an admin who is a member may change the group');
+  const v = (await a.poll('uc')).v;
+  eq((await a.P('edit', { c: g, remove: ['uc'] }, 'ua')).status, 200, 'the creator removes a member');
+  const gone = await a.poll('uc', v); eq(gone.chats, [{ id: g, gone: true }], 'the removed user is told once, with nothing else');
+  await a.say(g, 'ua', 'after removal');
+  eq((await a.poll('uc', gone.v)).chats.length, 0, 'and hears nothing more');
+  eq((await a.G('msgs?c=' + g, 'uc')).status, 404, 'a removed member cannot read');
+  eq((await a.P('send', { c: g, text: 'still here?' }, 'uc')).status, 404, 'a removed member cannot post');
+  eq((await a.poll('uc')).chats.length, 0, 'a fresh list does not show it');
+  eq((await a.P('edit', { c: g, remove: ['ua'] }, 'ua')).status, 400, 'use Leave for yourself');
+  eq((await a.P('leave', { c: g }, 'ua')).status, 200, 'the creator leaves');
+  pb = await a.poll('ub'); eq(pb.chats[0].by, 'ub', 'the longest-standing member looks after the group'); eq(pb.chats[0].members.filter(x => !x.gone).map(x => x.id), ['ub', 'ux']);
+  eq(pb.chats[0].members.filter(x => x.gone), [{ id: 'ua', name: 'Asha Test', gone: 1 }, { id: 'uc', name: 'Chitra Test', gone: 1 }], 'those who left: the name only (their old messages keep it)');
+  eq((await a.P('edit', { c: g, name: 'Mine' }, 'ub')).status, 200);
+  const d = await a.open('ua', 'ub');
+  eq((await a.P('leave', { c: d }, 'ua')).status, 400, 'a two-person chat cannot be left');
+  eq((await a.P('edit', { c: d, name: 'x' }, 'ua')).status, 400, 'or renamed');
+});
+await test('chat: unread counts, read marker, incremental fetch', async () => {
+  const a = await chatApp();
+  const c = await a.open('ua', 'ub');
+  const m1 = await a.say(c, 'ua', 'one'), m2 = await a.say(c, 'ua', 'two');
+  let pb = await a.poll('ub', 0, c); eq(pb.chats[0].unread, 2); eq(pb.msgs.map(x => x.t), ['one', 'two']); eq(pb.c, c);
+  const same = await a.poll('ub', pb.v, c); eq(same.chats.length, 0, 'nothing new: empty answer'); eq(same.msgs.length, 0); eq(same.v, pb.v);
+  const m3 = await a.say(c, 'ua', 'three');
+  const inc = await a.poll('ub', pb.v, c); eq(inc.msgs.map(x => x.t), ['three'], 'only what came after'); eq(inc.chats[0].unread, 3);
+  eq((await a.poll('ub', pb.v)).msgs.length, 0, 'messages only for the chat that is open');
+  eq((await a.P('read', { c, id: m2.id }, 'ub')).body.seen, m2.id);
+  pb = await a.poll('ub'); eq(pb.chats[0].unread, 1, 'one left after reading two'); eq(pb.chats[0].seen, m2.id);
+  const pa = await a.poll('ua', inc.v); eq(pa.chats[0].members.find(x => x.id === 'ub').seen, m2.id, 'the sender sees how far the other has read');
+  eq((await a.P('read', { c, id: m1.id }, 'ub')).body.seen, m2.id, 'the marker never goes back');
+  eq((await a.P('read', { c, id: 999999 }, 'ub')).body.seen, m3.id, 'and never beyond the newest message');
+  eq((await a.poll('ub')).chats[0].unread, 0);
+  // another chat's changes do not leak into this user's answers
+  const o = await a.open('ub', 'uc'); await a.say(o, 'ub', 'elsewhere');
+  const pa2 = await a.poll('ua', pa.v); ok(pa2.v > pa.v, 'the number moves on'); eq(pa2.chats.filter(x => x.id === o).length, 0, 'but nothing of the other chat is sent');
+  // paging
+  for (let i = 0; i < 45; i++) a.DB.raw.prepare("INSERT INTO chat_msgs (chat, uid, at, body, ver) VALUES (?, 'ua', ?, ?, 1)").run(c, Date.now() - 500000, 'old ' + i);
+  const p1 = await a.G('msgs?c=' + c, 'ub'); eq(p1.body.msgs.length, 40); eq(p1.body.more, true);
+  const p2 = await a.G('msgs?c=' + c + '&before=' + p1.body.msgs[0].id, 'ub'); eq(p2.body.msgs.length, 8); eq(p2.body.more, false);
+  ok(p2.body.msgs[7].id < p1.body.msgs[0].id, 'older page');
+});
+await test('chat: reply, delete own only, photo and text limits, repeat send', async () => {
+  const a = await chatApp();
+  const c = await a.open('ua', 'ub'), o = await a.open('ub', 'uc');
+  const m1 = await a.say(c, 'ua', 'question', { img: PIC }), far = await a.say(o, 'ub', 'other chat');
+  const r = await a.say(c, 'ub', 'answer', { re: m1.id });
+  eq(r.re, { id: m1.id, u: 'ua', kind: 'text', t: 'question', img: 1, del: 0 }, 'the quote');
+  eq((await a.P('send', { c, text: 'x', re: far.id }, 'ua')).status, 400, 'cannot quote a message of another chat');
+  eq((await a.P('del', { id: m1.id }, 'ub')).status, 403, 'not someone else\'s message');
+  const v = (await a.poll('ub')).v;
+  eq((await a.P('del', { id: m1.id }, 'ua')).status, 200, 'own message');
+  const pb = await a.poll('ub', v, c); eq(pb.msgs.find(x => x.id === m1.id), { id: m1.id, c, u: 'ua', at: m1.at, kind: 'text', t: '', img: 0, del: 1, meta: null, re: null }, 'the others get the deleted mark, no text');
+  eq((await a.G('img/' + m1.id, 'ua')).status, 404, 'its photo is gone');
+  eq(a.DB.raw.prepare('SELECT body FROM chat_msgs WHERE id=?').get(m1.id).body, null, 'the text is removed from the database');
+  eq(a.DB.raw.prepare('SELECT COUNT(*) AS n FROM chat_imgs').get().n, 0, 'and the photo');
+  eq((await a.G('msgs?c=' + c, 'ub')).body.msgs.find(x => x.id === r.id).re.del, 1, 'the quote shows it as deleted');
+  eq((await a.P('send', { c, text: '   ' }, 'ua')).status, 400, 'an empty message');
+  eq((await a.P('send', { c, text: 'x'.repeat(4001) }, 'ua')).status, 400, 'too long');
+  eq((await a.P('send', { c, text: 'x'.repeat(4000) }, 'ua')).status, 200, 'just fits');
+  eq((await a.P('send', { c, img: 'data:image/svg+xml;base64,AAAA' }, 'ua')).status, 400, 'not an SVG');
+  eq((await a.P('send', { c, img: 'data:image/jpeg;base64,' + 'A'.repeat(700000) }, 'ua')).status, 400, 'photo too large');
+  eq((await a.P('send', { c, img: PIC }, 'ua')).status, 200, 'a photo without text');
+  const s1 = await a.P('send', { c, text: 'once', cid: 'abcd1234efgh' }, 'ua'), s2 = await a.P('send', { c, text: 'once', cid: 'abcd1234efgh' }, 'ua');
+  eq(s2.body.msg.id, s1.body.msg.id, 'the same send twice is one message');
+  eq((await a.call('GET', 'chat/send', null, 'ua')).status, 404, 'send needs POST');
+  eq((await a.P('send', { c, kind: 'nosuch', text: 'x' }, 'ua')).status, 400, 'an unknown kind of message');
+  eq((await a.P('send', { c, kind: 'constructor', text: 'x' }, 'ua')).status, 400);
+  eq((await a.G('poll', 'ua')).body.ev.every(e => ['chat', 'gone', 'msg', 'epres', 'emute'].includes(e.k)), true, 'the poll answer is a list of events');
+});
+await test('chat: sending is rate limited', async () => {
+  const a = await chatApp();
+  const c = await a.open('ua', 'ub');
+  for (let i = 0; i < 30; i++) eq((await a.P('send', { c, text: 'm' + i }, 'ua')).status, 200, 'message ' + i);
+  eq((await a.P('send', { c, text: 'one too many' }, 'ua')).status, 429);
+  eq((await a.P('send', { c, text: 'someone else is fine' }, 'ub')).status, 200);
+  a.DB.raw.prepare("UPDATE chat_msgs SET at = at - 61000 WHERE uid='ua'").run();
+  eq((await a.P('send', { c, text: 'a minute later' }, 'ua')).status, 200);
+});
+await test('chat: the chat right (on by default, off when unticked, EDP-only user)', async () => {
+  const a = await chatApp();
+  for (const p of ['poll', 'people', 'msgs?c=AAAAAAAAAAAAAAAAAAAA', 'img/1']) eq((await a.G(p, 'ud')).status, 403, 'no chat right: GET ' + p);
+  for (const p of ['send', 'read', 'del', 'open', 'group', 'edit', 'leave']) eq((await a.P(p, { to: 'ua' }, 'ud')).status, 403, 'no chat right: POST ' + p);
+  eq((await a.G('poll', 'none')).status, 401, 'not signed in');
+  eq((await a.G('poll', 'uz')).status, 401, 'a paused user');
+  const ppl = (await a.G('people', 'ua')).body.people.map(x => x.id).sort();
+  eq(ppl, ['ub', 'uc', 'ue', 'ux'], 'people: active users with chat, not me');
+  // a view-only user chats too
+  const c = await a.open('uc', 'ua'); eq((await a.P('send', { c, text: 'from a viewer' }, 'uc')).status, 200);
+  // a user with only the EDP right, chat on by default: chat works, and nothing else opens
+  const e = await a.open('ue', 'ua'); eq((await a.P('send', { c: e, text: 'from EDP' }, 'ue')).status, 200);
+  eq((await a.poll('ua')).chats.length, 2);
+  const s = await a.call('GET', 'sync?since=0', null, 'ue'), cols = new Set(s.body.docs.map(d => d[0]));
+  ok(!cols.has('products') && !cols.has('txns'), 'still no stock data');
+  ok(/\+eo/.test((await a.call('GET', 'me', null, 'ue')).body.lv), 'still an EDP-only user');
+  eq((await a.write([{ col: 'products', id: 'p9', data: { code: 'T900', name: 'Test', sizes: ['M'] } }], 'ue')).status, 403, 'cannot write products');
+  eq((await a.G('poll', 'uf')).status, 403, 'EDP-only with chat unticked: no chat');
+  ok(/\+eo/.test((await a.call('GET', 'me', null, 'uf')).body.lv));
+  // the admin switches chat off for a role: it stops at once
+  a.seed('roles', 'staff', { name: 'Staff', rights: { dashboard: 'v', in: 'va', chat: '' } });
+  eq((await a.G('poll', 'ua')).status, 403);
+  eq((await a.G('poll', 'ux')).status, 200, 'an admin always has chat');
+});
 done();

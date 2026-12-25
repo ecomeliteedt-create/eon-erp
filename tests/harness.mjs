@@ -19,6 +19,13 @@ class Stmt {
 export function makeDb() {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync(path.join(root, 'schema.sql'), 'utf8'));
+  db.exec(readFileSync(path.join(root, 'schema-chat.sql'), 'utf8')); // team chat tables
+  db.exec(readFileSync(path.join(root, 'schema-chat-a.sql'), 'utf8')); // chat a: files and voice notes
+  db.exec(readFileSync(path.join(root, 'schema-chat-b.sql'), 'utf8')); // team chat b: reactions, pins
+  db.exec(readFileSync(path.join(root, 'schema-chat-c.sql'), 'utf8')); // chat c: tasks and polls
+  db.exec(readFileSync(path.join(root, 'schema-chat-d.sql'), 'utf8')); // chat d: announcement chats
+  db.exec(readFileSync(path.join(root, 'schema-chat-e.sql'), 'utf8')); // chat e: read times, mute, presence, typing
+  db.exec(readFileSync(path.join(root, 'schema-chat-f.sql'), 'utf8')); // team chat: one message per device message id
   return {
     raw: db,
     prepare: sql => new Stmt(db, sql),
