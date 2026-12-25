@@ -47,7 +47,7 @@ async function rtStock(r, item, fac) {
 }
 function rtSave1(r, item, fac, no) {
   return saveEntry({ type: 'sret', no, date: r.date, party: item.party || r.ch, ref: r.order || item.order || r.awb, reason: r.type === 'rto' ? 'RTO (not delivered)' : r.cond === 'dmg' ? 'Damaged / defect' : 'Other', note: 'Return parcel ' + r.awb, fac,
-    lines: [{ code: item.code, pid: item.pid, size: item.size, qty: 1, cond: r.cond === 'dmg' ? 'Damaged' : 'Good', loc: fac, rate: item.n ? item.rate || 0 : rtRate(item.pid, item.size, r.order || item.order), ser: item.n ? [item.n] : [] }] });
+    lines: [{ code: item.code, pid: item.pid, size: item.size, qty: 1, cond: r.cond === 'dmg' ? 'Damaged' : 'Good', loc: r.cond === 'dmg' ? DMG : fac, ...(r.cond === 'dmg' ? { rf: fac } : {}) /* R168: a damaged return sits in Damaged (as the piece tracking and entry screen put it), its facility kept in rf */, rate: item.n ? item.rate || 0 : rtRate(item.pid, item.size, r.order || item.order), ser: item.n ? [item.n] : [] }] });
 }
 
 VIEWS.returns = () => {

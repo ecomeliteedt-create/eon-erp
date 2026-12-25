@@ -300,10 +300,16 @@ async function sync(u, env, url) {
   // P51: the first full load leaves out the activity log (the app asks /api/logs when Activity log or a backup needs it).
   const { results } = await env.DB.prepare(since === 0 ? "SELECT col, id, data, seq, deleted, at FROM docs WHERE seq > ? AND col != 'att' AND col != 'log' AND deleted = 0 ORDER BY seq LIMIT ?" : "SELECT col, id, data, seq, deleted, at FROM docs WHERE seq > ? AND col != 'att' AND col != 'log' ORDER BY seq LIMIT ?").bind(since, PAGE).all();
   const docs = [];
+  // R171: a price or invoice row follows its challan: a facility-restricted user gets it only when the challan is theirs.
+  const sub = r => r.col === 'txnprice' || r.col === 'inv';
+  const parents = new Map();
+  if (u.facs) { const ids = [...new Set(results.filter(r => sub(r) && !r.deleted).map(r => r.id))];
+    if (ids.length) { const { results: tr } = await env.DB.prepare("SELECT id, data FROM docs WHERE col='txns' AND deleted=0 AND id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all(); (tr || []).forEach(t => parents.set(t.id, t.data)); } }
   for (const r of results) {
     if (!canRead(u, r.col)) continue;
     if (r.deleted && since === 0) continue;
     if (r.col === 'txns' && u.facs && !r.deleted && !facsTouch(u, r.data)) { if (since > 0) docs.push([r.col, r.id, null, r.at || 0]); continue; } // it may have been at this user's facility before the change: the device drops its old copy (it kept counting that stock)
+    if (u.facs && sub(r) && !r.deleted && !(parents.has(r.id) && facsTouch(u, parents.get(r.id)))) { if (since > 0) docs.push([r.col, r.id, null, r.at || 0]); continue; }
     docs.push([r.col, r.id, r.deleted ? null : forUser(r.col, r.data, u), r.at || 0]);
   }
   // Nothing new: answer at once, no second trip to the database.
@@ -325,6 +331,10 @@ async function getDoc(u, env, col, id) {
   }
   const r = await env.DB.prepare('SELECT data, at FROM docs WHERE col=? AND id=? AND deleted=0').bind(col, id).first();
   if (r && col === 'txns' && u.facs && !facsTouch(u, r.data)) return json({ exists: false, data: null, at: 0 });
+  if (r && (col === 'txnprice' || col === 'inv') && u.facs) { // R171: a price or invoice follows its challan
+    const p = await env.DB.prepare("SELECT data FROM docs WHERE col='txns' AND id=? AND deleted=0").bind(id).first();
+    if (!p || !facsTouch(u, p.data)) return json({ exists: false, data: null, at: 0 });
+  }
   return json({ exists: !!r, data: r ? JSON.parse(forUser(col, r.data, u)) : null, at: r ? r.at || 0 : 0 });
 }
 
@@ -407,6 +417,8 @@ function rightsClash(u, ops, old, allOps) {
     if (col === 'txnprice') { if (!u.X.money) return 'Not allowed: prices'; const tw = O('txns|' + o.id), t = (allOps.find(x => x.col === 'txns' && String(x.id) === String(o.id) && !x.del) || {}).data || tw;
       // b1.5: "add" alone changed the buy prices of any existing challan: now only of a new one or the user's own (as for the bill photo).
       // b1.6: deleting a challan also deletes its prices: the delete right is enough for that.
+      // R186: a price with no challan behind it could not be checked, so it was let through: only a delete of such a price is allowed
+      if (!t && !o.del) return 'Not allowed: prices of a challan that does not exist';
       if (t && !(has(u, t.type, 'e') || (has(u, t.type, 'a') && (!tw || !tw.by || tw.by === u.id)) || (o.del && has(u, t.type, 'd')))) return 'Not allowed: prices of ' + t.type; continue; }
     if (col === 'costs') { if (o.id === '_holding') return 'Only an admin can change rent and bills'; if (!u.X.money || !['catalog', 'in'].some(k => has(u, k, 'a') || has(u, k, 'e'))) return 'Not allowed: buy prices'; continue; }
     if (col === 'tags') { if (!has(u, 'aging', 'e')) return 'Not allowed: Aging'; continue; }
@@ -758,7 +770,8 @@ async function write(u, env, request) {
     if (((o.col === 'txns' && (d.type === 'out' || d.type === 'sret')) || o.col === 'so') && Array.isArray(d.lines)) { // sret: this user's device has no sale rates, so its return was saved at rate 0 (sales value not reduced, profit too high)
       const q = {}; if (w && (o.col === 'so' || w.type === d.type)) (w.lines || []).forEach(l => { if (l) (q[l.pid + '|' + l.size] = q[l.pid + '|' + l.size] || []).push(l.rate); });
       d.lines.forEach(l => { const a = q[l.pid + '|' + l.size], had = a && a.length ? a.shift() : undefined;
-        if (!(+l.rate > 0)) { const p = O('products|' + l.pid), sp = p && p.sale; l.rate = had != null ? had : +(sp && typeof sp === 'object' ? sp[l.size] : sp) || 0; } });
+        // R170: the rate is never taken from what this device sent (any positive number was accepted): the rate the line had, or the product's sale price
+        { const p = O('products|' + l.pid), sp = p && p.sale; l.rate = had != null ? had : +(sp && typeof sp === 'object' ? sp[l.size] : sp) || 0; } });
     }
   }
   // Someone else saved this record after this device read it: refuse, so their change is not lost.
@@ -775,6 +788,16 @@ async function write(u, env, request) {
   // so an invoice already printed carried a number that belonged to nothing.
   if (!bulk) for (const o of ops) { const w = o.col === 'inv' && !o.del && !o.same ? O('inv|' + o.id) : null; if (w && w.no && String(w.no) !== String(o.data.no)) return fail(400, 'invalid_argument', 'This challan already has invoice number ' + w.no + '. Open the invoice again.'); }
   if (!bulk) for (const o of ops) { const w = o.col === 'txns' && !o.del && !o.same ? O('inv|' + o.id) : null; const tw = w ? O('txns|' + o.id) : null; if (w && w.no && tw && (String(tw.date || '') !== String(o.data.date || '') || String(tw.no || '') !== String(o.data.no || '')) /* only a save that changes them (a challan changed before this check worked can still be edited) */ && (String(w.date || '') !== String(o.data.date || '') || String(w.txn || '') !== String(o.data.no || '').slice(0, 40))) return fail(400, 'invalid_argument', 'This invoice is already issued: its date and number cannot be changed.'); }
+  // R169: a challan that has an issued GST invoice cannot be deleted, cancelled, or changed in party, GST party details or lines
+  // (the invoice shows them). Corrections need a credit note / cancellation workflow (owner decision, not built here).
+  if (!bulk) for (const o of ops) {
+    if (o.col !== 'txns' || o.same) continue;
+    const inv = O('inv|' + o.id), was = O('txns|' + o.id);
+    if (!inv || !inv.no || !was) continue;
+    const key = x => JSON.stringify([String(x.party || ''), String(x.bgst || ''), String(x.bstate || ''), (x.lines || []).map(l => [String(l.pid), String(l.size), +l.qty || 0, +l.rate || 0])]);
+    const changed = o.del || (o.data && ((o.data.status || 'ok') !== (was.status || 'ok') || key(o.data) !== key(was)));
+    if (changed) return fail(400, 'invalid_argument', 'This challan has GST invoice ' + inv.no + ': it cannot be deleted, cancelled or changed here.');
+  }
   const no = rightsClash(u, ops, old, ops); if (no) return fail(403, 'permission_denied', no);
   if (u.level === 'admin' && u.super && ops.some(o => o.col === 'ops' && (O('ops|' + o.id) || {}).role === 'super')) { // keep at least one active Super Admin
     const ids = new Set(ops.filter(o => o.col === 'ops').map(o => o.id));
@@ -853,6 +876,8 @@ async function write(u, env, request) {
     if (col === 'pay' && !bulk) { const bad = payBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'storemv' && !bulk) { let bad = storeMvBad(d);
       if (!bad && !was) bad = !(O('store|' + d.item) || ops.some(x => x.col === 'store' && !x.del && x.id === d.item)) ? 'Choose the store item' : !dateOk(d.date) ? 'Enter the date' : null; // b1.9
+      // R187: no new movement on a store item that was removed (active false)
+      if (!bad && !was) { const si = (ops.find(x => x.col === 'store' && !x.del && x.id === d.item) || {}).data || O('store|' + d.item) || {}; if (si.active === false) bad = 'This store item was removed. Choose another item.'; }
       if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'store' && !bulk) { const bad = storeBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
     if (!bulk && (col === 'po' || col === 'so')) { const bad = orderFieldsBad(d, was, (O('settings|main') || {}).facs); if (bad) return fail(400, 'invalid_argument', bad); }
@@ -863,6 +888,8 @@ async function write(u, env, request) {
       if (typeof d.img !== 'string' || d.img.length > 700000 || !EDP_IMG.test(d.img) || Object.keys(d).some(k => k !== 'img' && k !== 'at')) return fail(400, 'invalid_argument', 'The photo was not accepted. Use a smaller photo.');
       if (!rep || !Array.isArray(rep.photos) || !rep.photos.includes(slot)) return fail(400, 'invalid_argument', 'Save the report together with its photo');
     }
+    // R174: a bill / challan photo is a JPEG, PNG or WebP picture of the same size limit the app uses (700 KB), and nothing else is stored in it
+    if (col === 'att' && !EDP_ATT.test(o.id) && !bulk && (d.img == null || typeof d.img !== 'string' || d.img.length > 700000 || !EDP_IMG.test(d.img) || Object.keys(d).some(k => k !== 'img' && k !== 'at'))) return fail(400, 'invalid_argument', 'The photo was not accepted. Use a smaller photo.');
     if (!bulk && ['txnprice', 'costs', 'txns', 'po', 'so'].includes(col)) { const bad = priceBad(col, d, was); if (bad) return fail(400, 'invalid_argument', bad); } // b1.8
     // c1.6 / c1.0: these amounts are not sent to a user without "see prices", so that user's save must not wipe them.
     if (!money && was) {
@@ -915,12 +942,13 @@ async function write(u, env, request) {
       }
       if (o.col === 'po' && !money) {
         const r = {}; ((was || {}).lines || []).forEach(l => { if (l.rate != null) r[l.pid + '|' + l.size] = l.rate; });
-        d.lines.forEach(l => { if (l.rate == null) l.rate = r[l.pid + '|' + l.size] ?? buy(l.pid, l.size); });
+        d.lines.forEach(l => { l.rate = r[l.pid + '|' + l.size] ?? buy(l.pid, l.size); }); // R170: a rate sent by a user without buy prices is not kept
       }
     }
   }
   if (!bulk) { ops.forEach(o => { if (o.col === 'txns') o.was = O('txns|' + o.id); }); const sc = await stockClash(env, ops); if (sc) return fail(400, 'invalid_argument', 'no_stock: ' + sc); }
-  if (!bulk && ops.some(o => o.col === 'storemv' && !o.del)) { const st = await storeClash(env, ops, old); if (st) return fail(400, 'invalid_argument', st); } // b1.9
+  // R173: a delete too (it takes stock away when it removes an "add"): the net stock check runs for every store save
+  if (!bulk && ops.some(o => o.col === 'storemv')) { const st = await storeClash(env, ops, old); if (st) return fail(400, 'invalid_argument', st); } // b1.9
   // The checks above read the database, then the save writes it. Another device may save in between, so the same
   // checks run again inside the save itself (one transaction): if one fails, nothing is saved. json('x') fails on purpose.
   const GUARD = "json('erp_guard')";
@@ -1825,8 +1853,13 @@ async function ai(u, env, request, context) {
   let total = 0; for (const im of images) { if (!im || typeof im !== 'object') return fail(400, 'invalid_argument', 'Bad photo or file'); const n = String(im.data || '').length; total += n; if (n > 7_000_000) return fail(413, 'too_large', 'A photo or PDF is too large (max about 5 MB)'); }
   if (total > 20_000_000) return fail(413, 'too_large', 'Too many large photos in one go');
   const lim = +env.AI_PER_HOUR || 60, hr = Math.floor(Date.now() / 3600000);
-  const c = await env.DB.prepare("INSERT INTO counters (k, v) VALUES (?, 1) ON CONFLICT(k) DO UPDATE SET v = v + 1 RETURNING v").bind('ai:' + hr + ':' + u.op).first();
+  // R190: an attachment type the model cannot read is refused now (it used to be dropped while the request still counted)
+  for (const im of images) { const t = String(im.type || ''); if (!(t === 'application/pdf' || /^image\/(jpeg|png|webp|gif)$/.test(t))) return fail(400, 'invalid_argument', 'Use a JPEG, PNG, WebP, GIF or PDF file.'); }
+  const aiKey = 'ai:' + hr + ':' + u.op;
+  const c = await env.DB.prepare("INSERT INTO counters (k, v) VALUES (?, 1) ON CONFLICT(k) DO UPDATE SET v = v + 1 RETURNING v").bind(aiKey).first();
   if (c.v > lim) return fail(429, 'rate_limited', 'AI limit reached for this hour (' + lim + '). Try again later.');
+  // R190: a question that the model could not answer (upstream error) does not use up one of the hour's asks
+  const refund = () => env.DB.prepare("UPDATE counters SET v = MAX(v - 1, 0) WHERE k = ?").bind(aiKey).run().catch(() => {});
   if (c.v === 1) context.waitUntil(env.DB.prepare("DELETE FROM counters WHERE k LIKE 'ai:%' AND CAST(substr(k, 4) AS INTEGER) < ?").bind(hr - 48).run().catch(() => {}));
   const content = [];
   for (const im of images) {
@@ -1837,8 +1870,8 @@ async function ai(u, env, request, context) {
   content.push({ type: 'text', text: prompt });
   const base = env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com';
   const params = { model: env.AI_MODEL || 'claude-opus-5-5', max_tokens: 16000, thinking: { type: 'adaptive' }, stream: true, messages: [{ role: 'user', content }] };
-  let up; try { up = await fetch(base + '/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(params) }); } catch (e) { return fail(502, 'unavailable', 'AI is not reachable right now'); }
-  if (!up.ok) { const st = up.status; return fail(st === 429 ? 429 : (st === 401 || st === 403) ? 403 : 502, st === 429 ? 'rate_limited' : (st === 401 || st === 403) ? 'not_granted' : 'unavailable', 'AI is not available right now'); }
+  let up; try { up = await fetch(base + '/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(params) }); } catch (e) { await refund(); return fail(502, 'unavailable', 'AI is not reachable right now'); }
+  if (!up.ok) { const st = up.status; await refund(); return fail(st === 429 ? 429 : (st === 401 || st === 403) ? 403 : 502, st === 429 ? 'rate_limited' : (st === 401 || st === 403) ? 'not_granted' : 'unavailable', 'AI is not available right now'); }
   const { readable, writable } = new TransformStream(), w = writable.getWriter(), enc = new TextEncoder();
   const run = (async () => {
     try {
@@ -2181,7 +2214,7 @@ export async function onRequest(context) {
     if (m === 'GET' && a === 'logo') { // P15: the company logo as a picture file, cached by the browser (the link changes with the logo)
       const r = await env.DB.prepare("SELECT data FROM docs WHERE col='settings' AND id='brand' AND deleted=0").first(); const br = r ? JSON.parse(r.data) : {};
       const mt = LOGO_RE.exec(br.logo || ''); if (!mt) return fail(404, 'not_found', 'No logo');
-      const bin = Uint8Array.from(atob(br.logo.slice(mt[0].length)), c => c.charCodeAt(0));
+      let bin; try { bin = Uint8Array.from(atob(br.logo.slice(mt[0].length)), c => c.charCodeAt(0)); } catch (e) { return fail(404, 'not_found', 'No logo'); } // R189: a damaged logo is "no logo", not a server error
       return new Response(bin, { headers: { 'content-type': 'image/' + mt[1], 'cache-control': url.searchParams.get('v') ? 'public, max-age=31536000, immutable' : 'public, max-age=300', 'x-content-type-options': 'nosniff', ...SEC, 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
     }
     const u = await whoIs(request, env);
@@ -2194,7 +2227,7 @@ export async function onRequest(context) {
     return fail(500, 'unavailable', 'Server error');
   }
   async function route(u, url, parts) { // signed-in requests
-    const [a, b, c] = parts, m = request.method;
+    const [a, b, c] = parts, m = request.method === 'HEAD' ? 'GET' : request.method; // R188: a HEAD is routed as the GET it stands for (it was 404 on every signed-in route)
     if (m === 'GET' && a === 'me') return await me(u, env);
     if (m === 'GET' && a === 'sync') return await sync(u, env, url);
     if (m === 'GET' && a === 'doc' && b && c) return await getDoc(u, env, b, c);

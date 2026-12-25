@@ -9,6 +9,8 @@ function stLevels() {
   Object.values(D.storemv || {}).forEach(m => { const o = L[m.item] || (L[m.item] = { qty: 0, last: null, used30: 0 });
     const q = +m.qty || 0; o.qty += m.type === 'use' ? -q : q;
     if (m.type === 'add' && (!o.last || (m.at || 0) > (o.last.at || 0))) o.last = m;
+    // R194: the fallback rate is the latest priced buy, by its date and then the time it was entered; a zero rate is not a rate
+    if (m.type === 'add' && +m.rate > 0 && (!o.priced || (m.date || '') > (o.priced.date || '') || ((m.date || '') === (o.priced.date || '') && (m.at || 0) > (o.priced.at || 0)))) o.priced = m;
     if (m.type === 'use' && (m.date || '') >= d30) o.used30 += q; });
   return L;
 }
@@ -18,10 +20,10 @@ function stLowFrom(item, date, skip) { const by = {}; let bal = 0, low = null;
   Object.values(D.storemv || {}).forEach(m => { if (m.item !== item || m.id === skip) return; const d = m.date || ''; by[d] = (by[d] || 0) + (m.type === 'use' ? -1 : 1) * (+m.qty || 0); });
   Object.keys(by).sort().forEach(d => { if (d > date && low === null) low = bal; bal += by[d]; if (d > date) low = Math.min(low, bal); });
   return low === null ? bal : low; }
-const stRate = (it, L) => +((L[it.id] || {}).last || {}).rate || +it.rate || 0;
+const stRate = (it, L) => +((L[it.id] || {}).priced || {}).rate || +it.rate || 0;
 VIEWS.store = () => {
   const L = stLevels(), items = Object.values(D.store || {}).filter(i => i.active !== false).sort((a, b) => cmp(a.name, b.name));
-  const low = items.filter(i => (L[i.id] || { qty: 0 }).qty <= (+i.min || 0));
+  const low = items.filter(i => (+i.min || 0) > 0 && (L[i.id] || { qty: 0 }).qty <= (+i.min || 0)); /* R194: an item with no alert level is not 'running low' at 0 */
   const m0 = srvToday().slice(0, 7), usedVal = Object.values(D.storemv || {}).filter(m => m.type === 'use' && (m.date || '').startsWith(m0)).reduce((a, m) => a + (+m.qty || 0) * stRateAt(m, L), 0);
   $('stKpi').innerHTML = `<div class="kpi card c-blu"><small>Items in store</small><b>${num(items.length)}</b><span>Packaging, tape, stationery…</span></div>
     <div class="kpi card c-amb"><small>Running low</small><b>${num(low.length)}</b><span>At or below alert level</span></div>

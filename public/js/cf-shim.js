@@ -74,7 +74,8 @@
   const cacheP = cacheHint ? idbDo('readonly', st => st.get('v1')).then(c => c && c.who === cacheHint.who && c.seq === cacheHint.seq && c.me && c.cols ? c : null).catch(() => null) : Promise.resolve(null);
   window.cfLogout = async () => {
     try { await fetch('/api/logout', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: '{}' }); } catch (e) {}
-    try { ['erpOp', 'erpRemember', 'erpLastName', 'erpNotified'].forEach(k => localStorage.removeItem(k)); sessionStorage.removeItem('erpSess'); } catch (e) {} /* P48/P49 */
+    try { ['erpOp', 'erpRemember', 'erpLastName', 'erpNotified', 'erpOvF'].forEach(k => localStorage.removeItem(k)); sessionStorage.removeItem('erpSess'); // R198: the overview filters go too
+      Object.keys(localStorage).filter(k => k.startsWith('edpDraft')).forEach(k => localStorage.removeItem(k)); /* R198: unsaved EDP notes are not left on a shared device */ } catch (e) {} /* P48/P49 */
     await cacheDrop(); location.reload();
   };
 

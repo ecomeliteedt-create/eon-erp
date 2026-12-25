@@ -358,6 +358,7 @@ async function galDownload() {
   toast('Paste the photo link (https://…) in the “Image Link” column, then use ⬆ Upload links.');
 }
 $('galFile').onchange = async () => { const f = $('galFile').files[0]; $('galFile').value = ''; if (!f) return;
+  if (!canS('catalog', 'e')) return toast('You cannot change product photos.'); /* R196: the same right as the single photo link */
   try { await load('xlsx'); } catch (e) { return toast('Could not load the Excel tool.'); }
   let rows; try { const wb = XLSX.read(await f.arrayBuffer()); rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' }); } catch (e) { return toast('Could not read this file.'); }
   if (!rows.length) return toast('The file is empty.');
@@ -367,7 +368,7 @@ $('galFile').onchange = async () => { const f = $('galFile').files[0]; $('galFil
   const byCode = {}; V.prods.forEach(p => { byCode[String(p.code || '').trim().toLowerCase()] = p; });
   const ch = [], bad = [], nf = []; let empty = 0, same = 0;
   rows.forEach(r => { const c = String(r[kc]).trim(), l = String(r[kl]).trim(); if (!c) return; if (!l) { empty++; return; }
-    const p = byCode[c.toLowerCase()]; if (!p) { nf.push(c); return; } if (!webImg(l)) { bad.push(c); return; } if (p.imgUrl === l) { same++; return; } ch.push([p, l]); });
+    const p = byCode[c.toLowerCase()]; if (!p) { nf.push(c); return; } if (!webImg(l)) { bad.push(c); return; } if (p.imgUrl === l) { same++; return; } const prev = ch.findIndex(x => x[0] === p); if (prev >= 0) ch.splice(prev, 1); ch.push([p, l]); }); /* R196: one link per product, the last row wins */
   const msg = `${num(ch.length)} photo links will be saved.` + (same ? ` ${num(same)} already the same.` : '') + (empty ? ` ${num(empty)} rows left empty (skipped).` : '') + (bad.length ? ` ${num(bad.length)} bad links, must start with https:// (${bad.slice(0, 5).join(', ')}${bad.length > 5 ? '…' : ''}).` : '') + (nf.length ? ` ${num(nf.length)} codes not found (${nf.slice(0, 5).join(', ')}${nf.length > 5 ? '…' : ''}).` : '');
   if (!ch.length) return confirm2('Nothing to save', msg, 'OK');
   if (!(await confirm2('Save photo links?', msg, 'Save ' + num(ch.length)))) return;
@@ -776,8 +777,10 @@ $('bGo').onclick = async () => { let n = 0, dupSkip = 0; const todo = bulk.filte
 $('wipe').onclick = async () => { if (!(await confirm2('Delete ALL data?', 'Every product, price, challan, order, piece ID, bill photo, payment and store record will be removed for everyone. Download a backup first (Admin Panel). This cannot be undone.', 'Delete everything'))) return;
   // in big batches (200 per request), piece IDs and bill photos too
   window.cfBulk = true;
-  try { const ops = []; for (const col of ['txnprice', 'txns', 'costs', 'products', 'po', 'so', 'pay', 'tags', 'inv', 'store', 'storemv', 'returns', 'log']) Object.keys(D[col] || {}).forEach(id => ops.push([col, id, null]));
+  try { if (window.cfLoadLogs) await window.cfLoadLogs(); /* R182: the activity log is read before it is wiped (it was empty if not opened) */
+    const ops = []; for (const col of ['txnprice', 'txns', 'costs', 'products', 'po', 'so', 'pay', 'tags', 'inv', 'store', 'storemv', 'returns', 'edp', 'log']) Object.keys(D[col] || {}).forEach(id => ops.push([col, id, null]));
     Object.values(D.txns).forEach(t => { if (t.att) ops.push(['att', t.id, null]); });
+    Object.entries(D.edp || {}).forEach(([k, d]) => (d && Array.isArray(d.photos) ? d.photos : []).forEach(n => ops.push(['att', 'edp-' + k + '-' + n, null]))); /* R182: EDP report photos too */
     for (let i = 0; i < ops.length; i += 400) { await putMany(ops.slice(i, i + 400)); toast(`Deleting… ${Math.min(i + 400, ops.length)} of ${ops.length}`); }
     logIt('Deleted all data'); toast('All data deleted'); } catch (e) { toast(failMsg(e)); } finally { window.cfBulk = false; } };
 
@@ -913,7 +916,7 @@ function qrLabel(code, size, px = 8, rack = '') { const q = qrCanvas(code, px), 
   if (rack) { const t3 = 'RACK ' + rack; fit(t3, f3, 1); x.fillText(t3, W / 2, top + (t1 ? f1 : 0) + f2 * 1.15 + f3 * 1.25); } return c; }
 /* barcode with the rack printed under it (PNG and preview) */
 function barLabel(code, rack = '') { const b = barCanvas(code); if (!rack) return b; const f = 30, c = document.createElement('canvas'); c.width = b.width; c.height = b.height + f + 12; const x = c.getContext('2d');
-  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(b, 0, 0); x.fillStyle = '#000'; x.textAlign = 'center'; x.font = `bold ${f}px sans-serif`; x.fillText('RACK ' + rack, c.width / 2, b.height + f); return c; }
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(b, 0, 0); x.fillStyle = '#000'; x.textAlign = 'center'; let rf = f; x.font = `bold ${rf}px sans-serif`; while (rf > 8 && x.measureText('RACK ' + rack).width > c.width - 12) { rf--; x.font = `bold ${rf}px sans-serif`; } /* R211: a long rack name fits the sticker */ x.fillText('RACK ' + rack, c.width / 2, b.height + f); return c; }
 async function codeLibs(kind) { await load(kind === 'qr' ? 'qr' : 'bc'); if (kind === 'both') await load('qr'); }
 /* ---------- labels: pick one of 6 designs, set how many of each chosen SKU, then print or download ---------- */
 const LBL_MAX = 3000;

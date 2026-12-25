@@ -221,7 +221,8 @@ async function edpSave() {
 async function edpDelete() {
   const W = EDP.W; if (!W || !admin || W.isNew) return;
   if (!confirm(`Delete the ${EDP_KIND[W.kind].toLowerCase()} of ${fD(W.date)} and its photos? This cannot be undone.`)) return;
-  try { await del('edp', W.key); if (local) W.d.photos.forEach(n => putAtt(edpPhId(W.key, n), null).catch(() => {})); } catch (e) { return toast(failMsg(e)); }
+  try { if (local) { await del('edp', W.key); W.d.photos.forEach(n => putAtt(edpPhId(W.key, n), null).catch(() => {})); }
+    else await putMany([['edp', W.key, null]].concat([1, 2, 3, 4, 5, 6].map(n => ['att', edpPhId(W.key, n), null]))); /* R191: the photos in the cloud are deleted with the report */ } catch (e) { return toast(failMsg(e)); }
   edpDraftDrop(W.key); logIt(`Deleted EDP ${EDP_KIND[W.kind].toLowerCase()} for ${fD(W.date)}`); toast('Deleted'); EDP.W = null; EDP.sig = ''; renderTab();
 }
 

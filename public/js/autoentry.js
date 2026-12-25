@@ -21,9 +21,11 @@ function shrink(src, max = 1600) { return new Promise((ok, no) => { const img = 
 async function pdfPages(file, left) {
   await load('pdfjs'); const lib = window.pdfjsLib; lib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
   const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise, out = [];
+  try { /* R212: the PDF is released when its pages are done (its buffers were kept until a reload) */
   for (let i = 1; i <= Math.min(doc.numPages, left); i++) { const pg = await doc.getPage(i), v0 = pg.getViewport({ scale: 1 }), sc = Math.min(2.5, 1800 / Math.max(v0.width, v0.height)), v = pg.getViewport({ scale: sc });
     const c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
     await pg.render({ canvasContext: x, viewport: v }).promise; out.push(await new Promise(r => c.toBlob(r, 'image/jpeg', .88))); }
+  } finally { await doc.destroy().catch(() => {}); }
   return out; }
 async function addAiFiles(files) {
   $('aiErr').textContent = ''; $('aiMsg').textContent = 'Preparing pages…';
