@@ -466,7 +466,7 @@ function drawPSizes() {
   const src = pid || pFrom, p = D.products[src], code = $('pCode').value.trim() || 'CODE';
   $('pHead').innerHTML = `<tr><th>Size</th><th>SKU code</th>${seeMoney ? '<th class="n">Buy price ₹</th>' : ''}<th class="n">Sale price ₹</th><th class="n">MRP ₹</th><th>Rack</th><th class="n">${pid ? 'Stock' : 'Opening stock'}</th></tr>`;
   $('pSizes').innerHTML = pSizes().map(s => { const c = cur[s] || { buy: p ? buyOf(src, s) || '' : '', sale: p ? saleOf(src, s) || '' : '', mrp: p && p.mrp ? p.mrp[s] || '' : '', rack: p && p.binS ? p.binS[s] || '' : '', open: '' };
-    return `<tr data-s="${esc(s)}"><td><span class="chip ch-size">${esc(s)}</span></td><td class="code">${esc((pid && p && p.skuS && p.skuS[s]) /* a copy gets NEWCODE_size, not the source's marketplace SKU */ || code + '_' + s)}</td>${seeMoney ? `<td><input type="number" min="0" step="0.01" data-f="buy" value="${esc(c.buy)}" aria-label="Buy price ${esc(s)}"></td>` : ''}<td><input type="number" min="0" step="0.01" data-f="sale" value="${esc(c.sale)}" aria-label="Sale price ${esc(s)}"></td><td><input type="number" min="0" step="0.01" data-f="mrp" value="${esc(c.mrp)}" aria-label="MRP ${esc(s)}"></td><td><input data-f="rack" value="${esc(c.rack || '')}" placeholder="${esc($('pBin').value.trim() || 'Same')}" maxlength="24" aria-label="Rack ${esc(s)}" style="max-width:90px"></td>
+    return `<tr data-s="${esc(s)}"><td><span class="chip ch-size">${esc(s)}</span></td><td class="code">${esc((pid && p && p.skuS && p.skuS[s]) /* a copy gets NEWCODE_size, not the source's marketplace SKU */ || code + '_' + s)}</td>${seeMoney ? `<td><input type="number" min="0" step="0.01" data-f="buy" value="${esc(c.buy)}" aria-label="Buy price ${esc(s)}"></td>` : ''}<td><input type="number" min="0" step="0.01" data-f="sale" value="${esc(c.sale)}"${seeMoney ? '' : ' disabled placeholder="hidden"'} aria-label="Sale price ${esc(s)}"></td><td><input type="number" min="0" step="0.01" data-f="mrp" value="${esc(c.mrp)}"${seeMoney ? '' : ' disabled placeholder="hidden"'} aria-label="MRP ${esc(s)}"></td><td><input data-f="rack" value="${esc(c.rack || '')}" placeholder="${esc($('pBin').value.trim() || 'Same')}" maxlength="24" aria-label="Rack ${esc(s)}" style="max-width:90px"></td>
       <td class="n">${pid && p && (p.sizes || []).includes(s) ? num(V.vt[pid + '|' + s] || 0) : `<input type="number" min="0" data-f="open" value="${esc(c.open)}" aria-label="Opening stock ${esc(s)}" style="max-width:90px">`}</td></tr>`; }).join('');
 }
 function drawPImg() { const u = safeImg(pImg) || webImg($('pImgUrl').value.trim()); $('pImgP').hidden = !u; if (u) { $('pImgP').referrerPolicy = 'no-referrer'; $('pImgP').src = u; } }
@@ -481,7 +481,7 @@ function openProduct(id, from) {
   $('pGst').value = p && p.gst != null ? p.gst : ''; $('pGst').placeholder = String(SET().gst ?? 5);
   $('pRe').value = p ? p.reorder ?? '' : ''; $('pActive').checked = !p || p.active !== false;
   $('pImg').value = ''; pImg = p && !from ? p.img || '' : ''; drawPImg();
-  $('pAllBuy').value = ''; $('pAllSale').value = ''; $('pAllMrp').value = '';
+  $('pAllBuy').value = ''; $('pAllSale').value = ''; $('pAllMrp').value = ''; $('pNoPrice').hidden = seeMoney;
   const set = p ? p.sizes.join(',') : 'M,L,XL,XXL', has = [...$('pSet').options].some(o => o.value === set);
   $('pSet').value = has ? set : 'custom'; $('pCust').value = has ? '' : p.sizes.join(', ');
   pChV = p ? chOf(p) : 'live'; drawPCh();
@@ -725,7 +725,7 @@ function planBulk() {
   $('bErr').textContent = [errs.length ? `${errs.length} row(s) skipped: ` + errs.slice(0, 4).join(' ') : '', warns.length ? warns.slice(0, 4).join(' ') : ''].filter(Boolean).join(' ');
   const go = bulk.filter(g => g.act !== 'skip').length; $('bGo').disabled = !go; $('bGo').textContent = go ? `Import ${go} product${go > 1 ? 's' : ''}` : 'Import';
 }
-function openBulk() { picRelease(); bRows = null; bFileName = ''; bPics = new Map(); $('bFileN').textContent = ''; $('bPhN').textContent = ''; $('bUpd').checked = false; bulk = []; planBulk(); $('bDlg').showModal(); }
+function openBulk() { $('bNoPrice').hidden = seeMoney; picRelease(); bRows = null; bFileName = ''; bPics = new Map(); $('bFileN').textContent = ''; $('bPhN').textContent = ''; $('bUpd').checked = false; bulk = []; planBulk(); $('bDlg').showModal(); }
 $('catTpl').onclick = downloadTpl; $('bTpl').onclick = downloadTpl;
 $('catBulk').onclick = openBulk;
 $('catUni').onclick = () => { openBulk(); $('bUpd').checked = V.prods.length > 0; planBulk(); $('catFile').click(); }; $('bPick').onclick = () => $('catFile').click(); $('bPhotos').onclick = () => $('bImgs').click();
@@ -757,6 +757,7 @@ $('bGo').onclick = async () => { let n = 0, dupSkip = 0; const todo = bulk.filte
       const part = todo.slice(c, c + 40), grps = [], opn = []; // one group per product: the product, its prices and its opening stock
       for (const g of part) { const ops = []; grps.push(ops); let img = ''; if (g.pic) img = await toThumb(g.pic).catch(() => '');
         const { buy, open, ex, act, pic, row, imgFile, photoOnly, rk, ...rest } = g;
+        if (!seeMoney) { rest.sale = {}; rest.mrp = {}; } // only users who see prices set them (the server enforces it)
         if (act === 'new') { const id = uid('p');
           if (V.styleBy[String(rest.code).trim().toLowerCase()]) { dupSkip++; n++; continue; } // added meanwhile (other tab / device)
           ops.push(['products', id, { ...rest, binS: rest.binS || {}, active: true, img, created: d, updated: Date.now() }]);
@@ -1153,7 +1154,7 @@ async function mergeProds(keepId, dropIds) {
   const ops = []; let moved = 0;
   [['txns', D.txns], ['po', D.po || {}], ['so', D.so || {}], ['tags', D.tags || {}]].forEach(([col, m]) => Object.values(m).forEach(t => { if ((t.lines || []).some(l => dropSet.has(l.pid) || dropSet.has(l.tpid))) { ops.push([col, t.id, { ...strip(t), lines: t.lines.map(l => { let x = dropSet.has(l.pid) ? { ...l, pid: keepId } : l; if (dropSet.has(l.tpid)) x = { ...x, tpid: keepId }; return x; }) }]); if (col !== 'tags') moved++; } }));
   // R251: Returns Tracker records that point at a merged-away product now point at the kept one
-  Object.entries(D.returns || {}).forEach(([rid, r]) => { if (r && dropSet.has(r.pid)) ops.push(['returns', rid, { ...strip(r), pid: keepId }]); });
+  Object.entries(D.returns || {}).forEach(([rid, r]) => { if (r && dropSet.has(r.pid) && canS('returns', 'e')) ops.push(['returns', rid, { ...strip(r), pid: keepId }]); });
   // 2. prices, the extra products removed, the kept one saved: all in one request (all of it is saved, or none of it)
   if (seeMoney) ops.push(['costs', keepId, { ...(D.costs[keepId] ? strip(D.costs[keepId]) : {}), buy }]);
   drops.forEach(P => { ops.push(['products', P.id, null]); if (seeMoney && D.costs[P.id]) ops.push(['costs', P.id, null]); });

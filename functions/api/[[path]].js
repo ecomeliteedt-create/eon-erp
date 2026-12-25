@@ -120,7 +120,12 @@ function rightsOf(o, rd) {
   const write = Object.entries(R).some(([k, v]) => /[aed]/.test(v || '') && (k !== 'chat' || chatSet));
   return { R, X, write };
 }
-const has = (u, k, a) => u.level === 'admin' || !!(u.R && (u.R[k] || '').includes(a));
+// Store and Returns became rights of their own later. A role (or built-in default) with no entry for them keeps what its users had
+// before: see, add and edit when the role can enter anything at all, see only when it cannot. '' saved on a role = no access.
+// The entry is not filled into R itself, so it does not change the "can write" and company rules. Same rule in js/core.js (freeRight).
+const FREE_SCR = new Set(['store', 'returns']);
+const freeCol = col => col === 'store' || col === 'storemv' ? 'store' : col === 'returns' ? 'returns' : '';
+const has = (u, k, a) => u.level === 'admin' || !!(u.R && (u.R[k] ?? (FREE_SCR.has(k) ? (u.level === 'view' ? 'v' : 'vae') : '')).includes(a));
 // ---- companies: EON, EDP, Chat, Tasks (Admin = the admin level). Same rule in js/core.js (coSet): keep both in step.
 // A user's companies: the list saved on the user record (ops.cos) when there is one; else derived from the role's rights,
 // so every user who exists today keeps today's access. New users are given ['chat','tasks'] by the app.
@@ -148,7 +153,7 @@ const coOk = (u, c) => !c || u.level === 'admin' || (!!u.co && u.co.has(c));
 const SHARED_COLS = new Set(['settings', 'team', 'ops', 'roles', 'seen']);
 const coOfRec = (col, id) => col === 'edp' || (col === 'att' && EDP_ATT.test(String(id || ''))) ? 'edp' : SHARED_COLS.has(col) ? '' : 'eon';
 // The level string changes when what the user may read changes; the app reloads on a change.
-const lvOf = u => u.level + (u.level === 'admin' ? (u.super ? '+s' : '') : (u.X.money ? '+m' : '') + (has(u, 'po', 'v') ? '+po' : '') + (has(u, 'finance', 'v') ? '+f' : '') + (has(u, 'edp', 'v') ? (edpOnly(u) ? '+eo' : '+e') : '') + '+c' + opNum([...(u.co || [])].sort().join('|')) + (u.facs ? '+L' + opNum(u.facs.slice().sort().join('|')) : '')); // +L: the facility list (a change must reload the device copy, which holds only those facilities' challans)
+const lvOf = u => u.level + (u.level === 'admin' ? (u.super ? '+s' : '') : (u.X.money ? '+m' : '') + (has(u, 'po', 'v') ? '+po' : '') + (has(u, 'finance', 'v') ? '+f' : '') + (has(u, 'edp', 'v') ? (edpOnly(u) ? '+eo' : '+e') : '') + '+c' + opNum([...(u.co || [])].sort().join('|')) + (u.facs ? '+L' + opNum(u.facs.slice().sort().join('|')) : '') + (has(u, 'store', 'v') ? '' : '-st') + (has(u, 'returns', 'v') ? '' : '-rt')); // -st / -rt: Store / Returns taken away: the device copy is loaded again. +L: the facility list (a change must reload the device copy, which holds only those facilities' challans)
 
 /* ---------- sessions: signed cookie {o: user id, p: part of PIN hash, j: session id, i: signed in at, l: last seen, k: keep signed in} ---------- */
 async function readSess(request, env) { // the cookie, if its signature is right
@@ -250,7 +255,7 @@ async function logout(env, request, url) {
 // (The chat right does not change this: chat has its own routes and tables, and gives no stock or sales data.)
 const edpOnly = u => u.level !== 'admin' && !!u.co && u.co.has('edp') && !u.co.has('eon'); // EDP company and not EON (see cosOf)
 const EDP_ONLY_READ = new Set(['settings', 'team', 'ops', 'roles', 'edp', 'att']), EDP_ONLY_WRITE = new Set(['edp', 'att']);
-const canRead = (u, col, id) => coOk(u, coOfRec(col, id)) && (edpOnly(u) ? EDP_ONLY_READ.has(col) : u.level === 'admin' || !ADMIN_ONLY.has(col)
+const canRead = (u, col, id) => coOk(u, coOfRec(col, id)) && (!freeCol(col) || has(u, freeCol(col), 'v')) && (edpOnly(u) ? EDP_ONLY_READ.has(col) : u.level === 'admin' || !ADMIN_ONLY.has(col)
   || ((col === 'costs' || col === 'txnprice') && !!u.X.money) || (col === 'po' && has(u, 'po', 'v')) || (col === 'pay' && has(u, 'finance', 'v')) || (col === 'edp' && has(u, 'edp', 'v')));
 // First check, by collection; write() then checks each record against the screen rights.
 const RIGHT_COLS = new Set(['txns', 'products', 'costs', 'txnprice', 'so', 'po', 'pay', 'tags']);
@@ -446,6 +451,7 @@ function rightsClash(u, ops, old, allOps) {
   const scrOf = (col, d) => col === 'txns' ? (d && d.type) : col === 'products' || col === 'costs' ? 'catalog' : col === 'pay' ? 'finance' : col === 'tags' ? 'aging' : col;
   for (const o of ops) {
     const col = String(o.col), was = O(col + '|' + o.id);
+    if (freeCol(col) && !has(u, freeCol(col), 'v')) return 'Not allowed: ' + (freeCol(col) === 'store' ? 'Store' : 'Returns'); // no See right: nothing of it, not even an unchanged resend
     if (o.same) continue; // b1.3: the user's own record sent again unchanged (the first answer was lost): nothing changes
     if (col === 'txnprice') { if (!u.X.money) return 'Not allowed: prices'; const tw = O('txns|' + o.id), t = (allOps.find(x => x.col === 'txns' && String(x.id) === String(o.id) && !x.del) || {}).data || tw;
       // b1.5: "add" alone changed the buy prices of any existing challan: now only of a new one or the user's own (as for the bill photo).
@@ -460,10 +466,17 @@ function rightsClash(u, ops, old, allOps) {
     if (col === 'store') {
       if (o.del) return 'Only an admin can delete store items';
       if (o.data && o.data.active === false && (!was || was.active !== false)) return 'Only an admin can remove store items';
+      if (!has(u, 'store', was ? 'e' : 'a')) return 'Not allowed: Store (' + (was ? 'edit' : 'add') + ')';
       continue;
     }
-    if (col === 'storemv') { if (o.del || was) return 'Only an admin can change or delete a store entry'; continue; }
-    if (col === 'returns') { if (o.del) return 'Only an admin can delete a return entry'; continue; } // staff add and correct, admin deletes
+    if (col === 'storemv') { if (o.del || was) return 'Only an admin can change or delete a store entry'; if (!has(u, 'store', 'a')) return 'Not allowed: Store (add)'; continue; }
+    if (col === 'returns') { // add and correct by the role's rights, only an admin deletes
+      if (o.del) return 'Only an admin can delete a return entry';
+      // Scanning a piece back writes the return, then the stock entry, then the link between them: the link is part of adding
+      const link = was && !was.txn && o.data && o.data.txn && was.by === u.id && sameRec(was, (({ txn, ...x }) => x)(o.data));
+      if (!has(u, 'returns', was && !link ? 'e' : 'a')) return 'Not allowed: Returns (' + (was && !link ? 'edit' : 'add') + ')';
+      continue;
+    }
     if (col === 'edp') { // EDP reports: add a new day, edit a saved one; only an admin deletes
       if (o.del) return 'Only an admin can delete an EDP report';
       if (!has(u, 'edp', was ? 'e' : 'a')) return 'Not allowed: EDP (' + (was ? 'edit' : 'add') + ')';
@@ -800,13 +813,12 @@ async function write(u, env, request) {
   { const { results } = await env.DB.prepare("SELECT d.col, d.id, d.data, d.deleted, d.at FROM json_each(?) k JOIN docs d ON d.col = substr(k.value, 1, instr(k.value, '|') - 1) AND d.id = substr(k.value, instr(k.value, '|') + 1)").bind(JSON.stringify([...keys])).all();
     results.forEach(r => old[r.col + '|' + r.id] = { d: r.data ? JSON.parse(r.data) : null, deleted: !!r.deleted, at: r.at || 0 }); }
   const O = k => (old[k] && !old[k].deleted ? old[k].d : null);
-  // A user without "see prices" is not sent sale prices (products, dispatch lines, sales orders), so that user's save came back
-  // without them and wiped them. Now a product keeps its sale price and MRP, a line keeps the rate it had (same item and size,
-  // in order), and a new line without a rate takes the product's sale price.
+  // A user without "see prices" is not sent sale prices (products, dispatch lines, sales orders) and may not set or change a
+  // product's sale price or MRP (owner rule, R170 / R222): whatever the device sends, a saved product keeps the stored ones and a
+  // new product gets none. A line keeps the rate it had (same item and size, in order); a new line takes the product's sale price.
   if (!money) for (const o of ops) {
     if (o.del) continue; const d = o.data, w = O(o.col + '|' + o.id);
-    if (o.col === 'products' && w) ['sale', 'mrp'].forEach(k => { if (w[k] == null) return; if (typeof w[k] !== 'object' || !d[k] || typeof d[k] !== 'object') { d[k] = w[k]; return; }
-      const m = { ...w[k] }; Object.keys(d[k]).forEach(z => { if (+d[k][z] > 0) m[z] = d[k][z]; }); /* a price this user typed is kept; an empty box keeps the saved price */ if (Array.isArray(d.sizes)) Object.keys(m).forEach(z => { if (!d.sizes.some(x => String(x) === z)) delete m[z]; }); d[k] = m; });
+    if (o.col === 'products') ['sale', 'mrp'].forEach(k => { if (w && w[k] != null) d[k] = w[k]; else if (w) delete d[k]; else d[k] = {}; });
     if (((o.col === 'txns' && (d.type === 'out' || d.type === 'sret')) || o.col === 'so') && Array.isArray(d.lines)) { // sret: this user's device has no sale rates, so its return was saved at rate 0 (sales value not reduced, profit too high)
       const q = {}; if (w && (o.col === 'so' || w.type === d.type)) (w.lines || []).forEach(l => { if (l) (q[l.pid + '|' + l.size] = q[l.pid + '|' + l.size] || []).push(l.rate); });
       d.lines.forEach(l => { const a = q[l.pid + '|' + l.size], had = a && a.length ? a.shift() : undefined;

@@ -80,9 +80,9 @@ await test('money: a product saved by a user without "see prices" keeps its sale
   const r = await a.write([{ col: 'products', id: 'p2', data: { ...g.body.data, name: 'Renamed' } }], 'pk');
   eq(r.status, 200);
   eq(a.doc('products', 'p2').sale, { M: 500, L: 520 }); eq(a.doc('products', 'p2').mrp, { M: 999, L: 999 }); eq(a.doc('products', 'p2').name, 'Renamed');
-  // what the app sends: empty price boxes are 0; a price this user typed is kept
+  // owner rule (R170 / R222): a price this user sends is not accepted, the saved one stays
   const r2 = await a.write([{ col: 'products', id: 'p2', data: { ...g.body.data, sale: { M: 0, L: 600 }, mrp: { M: 0, L: 0 } } }], 'pk');
-  eq(r2.status, 200); eq(a.doc('products', 'p2').sale, { M: 500, L: 600 }); eq(a.doc('products', 'p2').mrp, { M: 999, L: 999 });
+  eq(r2.status, 200); eq(a.doc('products', 'p2').sale, { M: 500, L: 520 }); eq(a.doc('products', 'p2').mrp, { M: 999, L: 999 });
 });
 
 await test('money: a dispatch edited by a user without "see prices" keeps its sale rates', async () => {

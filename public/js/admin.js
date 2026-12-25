@@ -391,13 +391,13 @@ const roleSel = r => { const k = r.role || 'staff'; if (['admin', 'super'].inclu
 const opSelf = r => !!(opNow() && sess && sess.id === r.id);
 const admLock = r => !isSuper && ['admin', 'super'].includes(r.role) && !opSelf(r); // c1.5
 const lastSuper = r => r.role === 'super' && Object.values(D.ops).filter(o => o.role === 'super' && o.active !== false && !o.removed).length <= 1;
-function rightsTxt(o) { const rf = rightsFor(o); if (!rf) return 'Everything'; const n = SCR.filter(([k]) => (rf.R[k] || '').includes('v')).length, w = SCR.filter(([k]) => /[aed]/.test(rf.R[k] || '')).length;
+function rightsTxt(o) { const rf = rightsFor(o); if (!rf) return 'Everything'; const R = withFree(rf.R, rf.write), n = SCR.filter(([k]) => (R[k] || '').includes('v')).length, w = SCR.filter(([k]) => /[aed]/.test(R[k] || '')).length;
   const ex = opExtra(o); return `${n} screens · can enter or change on ${w}${rf.X.money ? ' · ₹' : ''}${ex ? ' · extra: ' + ex : ''}`; } /* N48: says what the number is */
 const opExtra = o => o && (o.role || 'staff') === 'staff' && o.perms ? [o.perms.edit ? 'edit entries' : '', o.perms.cancel ? 'cancel entries' : ''].filter(Boolean).join(', ') : '';
 let rlSel = 'staff', rlDraft = null, rlBusy = false;
 const rlCan = () => isSuper;
 function rlLoad(id) { rlSel = id; const fx = id === 'super' || id === 'admin', d = D.roles[id], base = rightsFor({ role: id });
-  rlDraft = fx ? null : { name: d ? d.name : roleName(id), desc: d ? d.desc || '' : id === 'staff' ? 'Day-to-day entries, no buy prices' : id === 'viewer' ? 'Can only look' : '', rights: { ...base.R }, money: base.X.money, export: base.X.export }; }
+  rlDraft = fx ? null : { name: d ? d.name : roleName(id), desc: d ? d.desc || '' : id === 'staff' ? 'Day-to-day entries, no buy prices' : id === 'viewer' ? 'Can only look' : '', rights: withFree(base.R, base.write), /* Store / Returns show what the users have today */ money: base.X.money, export: base.X.export }; }
 function drawRoles() {
   if (rlSel !== '__new' && !D.roles[rlSel] && !ROLE_FIX[rlSel]) { rlSel = 'staff'; rlDraft = null; }
   if (!rlDraft && rlSel !== 'super' && rlSel !== 'admin') rlLoad(rlSel);
@@ -428,8 +428,8 @@ function drawRoles() {
   if (eTxt && eFor && $('rlErr')) $('rlErr').textContent = eTxt;
   if (fId && eFor && $(fId) && !$(fId).disabled) { const x = $(fId); x.focus(); try { x.setSelectionRange(fS[0], fS[1]); } catch (e) {} }
 }
-async function saveRole(id, r) { await put('roles', id, { name: r.name, desc: r.desc || '', rights: r.rights, money: !!r.money, export: r.export !== false, at: Date.now(), by: opNow() ? opNow().name : '' }); }
-$('rlNew').onclick = () => { if (!rlCan()) return; rlSel = '__new'; rlDraft = { name: '', desc: '', rights: { dashboard: 'v', chat: 'v' }, money: false, export: true }; drawRoles(); setTimeout(() => $('rlName') && $('rlName').focus(), 30); };
+async function saveRole(id, r) { await put('roles', id, { name: r.name, desc: r.desc || '', rights: { store: '', returns: '', ...r.rights }, /* a role saved from now on says so: no entry = an older role, which keeps its old access */ money: !!r.money, export: r.export !== false, at: Date.now(), by: opNow() ? opNow().name : '' }); }
+$('rlNew').onclick = () => { if (!rlCan()) return; rlSel = '__new'; rlDraft = { name: '', desc: '', rights: { dashboard: 'v', chat: 'v', store: '', returns: '' }, money: false, export: true }; drawRoles(); setTimeout(() => $('rlName') && $('rlName').focus(), 30); };
 $('v-admin').addEventListener('click', async e => {
   const t = e.target;
   const c = t.closest('[data-rl]'); if (c) { rlLoad(c.dataset.rl); return drawRoles(); }
@@ -467,15 +467,15 @@ function drawCheck() {
   const ops = Object.values(D.ops).filter(o => !o.removed).sort((a, b) => cmp(a.name, b.name)), w = $('ckWho'), cur = w.dataset.v || w.value || (ops[0] || {}).id;
   w.innerHTML = ops.map(o => `<option value="${esc(o.id)}"${o.id === cur ? ' selected' : ''}>${esc(o.name)} · ${esc(roleName(o.role || 'staff'))}${o.active === false ? ' (paused)' : ''}</option>`).join(''); delete w.dataset.v;
   const o = D.ops[w.value]; if (!o) { $('ckOne').innerHTML = '<p class="note">No users yet.</p>'; } else {
-    const rf = rightsFor(o), R = rf ? rf.R : null, yes = (k, a) => !R || (R[k] || '').includes(a);
+    const rf = rightsFor(o), R = rf ? withFree(rf.R, rf.write) : null, yes = (k, a) => !R || (R[k] || '').includes(a);
     const mark = (k, a, ok) => !ok ? '<td class="c na">—</td>' : yes(k, a) ? '<td class="c"><span class="ckok">✓</span></td>' : '<td class="c"><span class="ckno">✕</span></td>';
     const nOpen = SCR.filter(([k]) => yes(k, 'v')).length;
     $('ckOne').innerHTML = `<div class="ckcard"><div class="it"><span class="av op">${esc(String(o.name).slice(0, 1).toUpperCase())}</span><div><b>${esc(o.name)}</b><small>${esc(ROLE_ICON[o.role] || '◆')} ${esc(roleName(o.role || 'staff'))} · ${o.active === false ? '<span class="neg">Paused: cannot sign in</span>' : 'Active'} · Facilities: ${esc(o.facs && o.facs.length && R ? o.facs.join(', ') : 'all')}</small></div></div>
-      <div class="ckk"><span><b>${num(nOpen)}</b> of ${SCR.length} screens (plus Store, which every user can open)</span><span>${!R || rf.X.money ? '<b class="pos">Sees</b>' : '<b class="neg">Does not see</b>'} buy price &amp; profit</span><span>${!R || rf.X.export ? '<b class="pos">Can</b>' : '<b class="neg">Cannot</b>'} download Excel / PDF</span><span>${!R ? '<b class="pos">Admin Panel</b>' : '<b class="neg">No Admin Panel</b>'}</span><span>Companies: <b>${esc(!R ? 'all' : coList(o).map(c => CO_NAME[c]).join(', ') || 'none')}</b> · Chat and Tasks always</span></div>${opExtra(o) ? `<p class="note">⚠ Besides the ${esc(roleName(o.role || 'staff'))} role, this user was given extra rights of their own: <b>${esc(opExtra(o))}</b> on Inward, Outward, returns, Transfer, Damage and Adjustment. That is why this list shows more than Roles &amp; rights. <button class="xs" data-rmextra="${esc(o.id)}">Remove the extra rights</button></p>` : ''}</div> <!-- N47 -->
+      <div class="ckk"><span><b>${num(nOpen)}</b> of ${SCR.length} screens</span><span>${!R || rf.X.money ? '<b class="pos">Sees</b>' : '<b class="neg">Does not see</b>'} buy price &amp; profit</span><span>${!R || rf.X.export ? '<b class="pos">Can</b>' : '<b class="neg">Cannot</b>'} download Excel / PDF</span><span>${!R ? '<b class="pos">Admin Panel</b>' : '<b class="neg">No Admin Panel</b>'}</span><span>Companies: <b>${esc(!R ? 'all' : coList(o).map(c => CO_NAME[c]).join(', ') || 'none')}</b> · Chat and Tasks always</span></div>${opExtra(o) ? `<p class="note">⚠ Besides the ${esc(roleName(o.role || 'staff'))} role, this user was given extra rights of their own: <b>${esc(opExtra(o))}</b> on Inward, Outward, returns, Transfer, Damage and Adjustment. That is why this list shows more than Roles &amp; rights. <button class="xs" data-rmextra="${esc(o.id)}">Remove the extra rights</button></p>` : ''}</div> <!-- N47 -->
       <div class="scroll" tabindex="0"><table class="rlm"><thead><tr><th>Screen</th>${ACTS.map(([, l]) => `<th class="c">${l}</th>`).join('')}</tr></thead><tbody>${SCR.map(([k, l, , acts]) => `<tr class="${yes(k, 'v') ? '' : 'off'}"><td>${esc(l)}</td>${ACTS.map(([a]) => mark(k, a, acts.includes(a))).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   const ids = allRoleIds();
-  $('ckAll').innerHTML = `<thead><tr><th>Screen</th>${ids.map(k => `<th class="c">${esc(roleName(k))}<br><small class="note">${num(roleUsers(k).length)} user(s)</small></th>`).join('')}</tr></thead><tbody>${SCR.map(([k, l, , acts]) => `<tr><td>${esc(l)}</td>${ids.map(id => { const rf = rightsFor({ role: id }), v = rf ? rf.R[k] || '' : acts;
+  $('ckAll').innerHTML = `<thead><tr><th>Screen</th>${ids.map(k => `<th class="c">${esc(roleName(k))}<br><small class="note">${num(roleUsers(k).length)} user(s)</small></th>`).join('')}</tr></thead><tbody>${SCR.map(([k, l, , acts]) => `<tr><td>${esc(l)}</td>${ids.map(id => { const rf = rightsFor({ role: id }), v = rf ? freeRight(rf.R, k, rf.write) : acts;
     return `<td class="c">${v ? v.toUpperCase().split('').map(x => `<b class="lt lt-${x}">${x}</b>`).join('') : '<span class="na">—</span>'}</td>`; }).join('')}</tr>`).join('')}
     <tr><td>₹ Money</td>${ids.map(id => { const rf = rightsFor({ role: id }); return `<td class="c">${!rf || rf.X.money ? '<b class="lt lt-m">₹</b>' : '<span class="na">—</span>'}</td>`; }).join('')}</tr></tbody>`;
 }

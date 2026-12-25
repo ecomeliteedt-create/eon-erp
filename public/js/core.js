@@ -423,6 +423,7 @@ const SCR = [
   ['in', 'Inward', 'Stock', 'vaed'], ['out', 'Outward / dispatch', 'Stock', 'vaed'], ['sret', 'Sales return', 'Stock', 'vaed'], ['pret', 'Purchase return', 'Stock', 'vaed'],
   ['tr', 'Transfer', 'Stock', 'vaed'], ['dmg', 'Damage', 'Stock', 'vaed'], ['adj', 'Adjustment', 'Stock', 'vaed'], ['conv', 'SKU change (style to style)', 'Stock', 'vaed'], ['count', 'Physical count', 'Stock', 'va'],
   ['ledger', 'Stock ledger', 'Stock', 'v'], ['aging', 'Aging (piece IDs, interest)', 'Stock', 've'], ['catalog', 'Products', 'Stock', 'vaed'],
+  ['store', 'Store (packaging & office supplies)', 'Stock', 'vae'], ['returns', 'Returns (returned parcels)', 'Stock', 'vae'], /* only an admin deletes */
   ['so', 'Sales orders', 'Orders', 'vaed'], ['po', 'Purchase orders', 'Orders', 'vaed'], ['reports', 'Reports', 'Main', 'v'], ['finance', 'Finance (vendor payments)', 'Main', 'vaed'],
   ['edp', 'EDP Reporting (morning check, daily report)', 'EDP', 'vae'], /* EDP: its own unit; a report is deleted by an admin only */
   ['chat', 'Team chat (messages, photos, groups)', 'Chat', 'v']]; /* on for every role until unticked; who is in a chat decides who reads it, not this right */
@@ -445,12 +446,18 @@ function rightsFor(o) {
   if (id === 'viewer') Object.keys(R).forEach(k => R[k] = R[k].replace(/[aed]/g, ''));
   return { R, X, write: Object.values(R).some(v => /[aed]/.test(v || '')) };
 }
-const canS = (k, a = 'v') => admin || !!(myR && (myR[k] || '').includes(a));
+/* Store and Returns: a role with no entry keeps what its users had before (the same rule as has() on the server): see, add and
+   edit when the role can enter anything, else see only. '' saved on the role = no access. */
+const FREE_SCR = ['store', 'returns'];
+const freeRight = (R, k, write) => R[k] ?? (FREE_SCR.includes(k) ? (write ? 'vae' : 'v') : '');
+const withFree = (R, write) => ({ ...R, ...Object.fromEntries(FREE_SCR.map(k => [k, freeRight(R, k, write)])) });
+let myWrite = true;
+const canS = (k, a = 'v') => admin || !!(myR && freeRight(myR, k, myWrite).includes(a));
 const canAny = k => ['a', 'e', 'd'].some(a => canS(k, a));
 // main tab → can this user open it
 const COMPANY_OF = { edp: 'edp', yamuna: 'yamuna', fabtex: 'fabtex', teaching: 'teaching', elite: 'elite', etnowear: 'etnowear', chat: 'chat', tasks: 'tasks', admin: 'admin' }; // every other screen is in the EON company
 const tabOK = t => admin || (coOK(COMPANY_OF[t] || 'eon') && ({ dashboard: canS('dashboard'), scan: canS('scan'), overview: canS('overview'), inward: canS('in'), outward: canS('out'), ops: ['sret', 'pret', 'tr', 'dmg', 'adj', 'count', 'conv'].some(k => canS(k)),
-  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), yamuna: true, fabtex: true, teaching: true, elite: true, etnowear: true, chat: canS('chat'), tasks: true, store: true, returns: true, admin: false })[t]);
+  orders: canS('so') || canS('po'), catalog: canS('catalog'), reports: canS('reports'), ledger: canS('ledger'), aging: canS('aging'), finance: canS('finance'), edp: canS('edp'), yamuna: true, fabtex: true, teaching: true, elite: true, etnowear: true, chat: canS('chat'), tasks: true, store: canS('store'), returns: canS('returns'), admin: false })[t]);
 // A user whose role has the EDP right and nothing else: sees only the EDP screen (the server sends that user no stock data).
 /* Companies (UI 1 + Companies): EON, EDP, Chat, Tasks, Admin. Same rule as the server (cosOf in functions/api/[[path]].js): the list saved on the user (cos) when there is one,
    else derived from the role's rights, so today's users keep today's access. A company is a gate on top of the role's rights. Admin = the admin role. */
@@ -482,7 +489,7 @@ function computeRole() {
   role = r; admin = r === 'admin'; canWrite = (r === 'admin' || r === 'staff') && shareWrite;
   const rf = admin ? null : prof && sess && sess.k === 'op' ? rightsFor(prof) : rightsFor({ role: r === 'viewer' ? 'viewer' : 'staff', perms: prof && prof.perms });
   myRole = prof && sess && sess.k === 'op' ? prof.role || 'staff' : r === 'viewer' ? 'viewer' : r;
-  myR = rf ? rf.R : null; myCo = admin ? new Set([...COS, 'admin']) : coSet(prof, myR); seeMoney = admin || !!(rf && rf.X.money);
+  myWrite = rf ? rf.write : true; myR = rf ? rf.R : null; myCo = admin ? new Set([...COS, 'admin']) : coSet(prof, myR); seeMoney = admin || !!(rf && rf.X.money);
   isSuper = admin && (myRole === 'super' || !hasSuperNow() || local);
   myFacs = r !== 'admin' && prof && prof.facs && prof.facs.length ? prof.facs : null;
   myPerms = { export: admin || !!(rf && rf.X.export), cancel: false, edit: false };

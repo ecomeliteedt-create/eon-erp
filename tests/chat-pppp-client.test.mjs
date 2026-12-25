@@ -113,7 +113,7 @@ await test('R270: duplicate piece ID clean-up is refused without the aging edit 
 
 // ---- R271: returns form (returns.js) ----
 await test('R271: returns form checks write right, lock date, back days, amount and paid claim', () => {
-  ok(has('returns.js', "if (!canWrite) return $('rtErr').textContent = 'You have view-only access.'"), 'write right');
+  ok(has('returns.js', "if (!rtMay('e')) return $('rtErr').textContent = 'You have view-only access.'"), 'write right');
   ok(has('returns.js', 'if (locked(doc.date) || (had && locked(r.date)))'), 'lock date');
   ok(has('returns.js', "if (!admin && +SET().backDays > 0 && doc.date < addDays("), 'back days');
   ok(has('returns.js', 'if (!(+a >= 0) || +a > 1e7)'), 'amount range');
