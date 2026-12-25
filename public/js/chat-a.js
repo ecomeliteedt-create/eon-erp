@@ -6,7 +6,7 @@
    Uses the hooks of js/chat.js (TC_KIND, TC_BTN). Loaded after chat.js. */
 const TCA = { max: 3000000, vmax: 1000000, secs: 120, ext: ['pdf', 'xlsx', 'xls', 'csv', 'docx', 'doc', 'pptx', 'ppt', 'txt', 'rtf', 'odt', 'ods', 'odp', 'zip', 'jpg', 'jpeg', 'png', 'webp'],
   urls: {}, audio: null, playing: 0, rec: null, busy: {} };
-const tcaSize = n => n >= 1048576 ? (Math.round(n / 104857.6) / 10) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : (n || 0) + ' B';
+const tcaSize = n => n >= 1e6 ? (Math.round(n / 1e5) / 10) + ' MB' : n >= 1000 ? Math.round(n / 1000) + ' KB' : (n || 0) + ' B'; // 1 MB = 1,000,000 bytes, the unit of the 3 MB limit
 const tcaTime = s => { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ':' + pad(s % 60); };
 const tcaB64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
 const tcaBlob = async (id, type) => { const r = await window.cfApi('chat/file/' + id); return new Blob([await r.arrayBuffer()], { type: type || 'application/octet-stream' }); };
@@ -47,7 +47,9 @@ $('tcMsgs').addEventListener('click', async e => {
 function tcaAudio() {
   const a = new Audio(); a.preload = 'auto';
   // while it plays only the bar and the time are touched (the list is not drawn again)
-  a.addEventListener('timeupdate', () => { const b = $('tcMsgs').querySelector(`[data-tcapl="${TCA.playing}"]`), v = b && b.closest('.tca_voice'); if (!v) return; const S = TC.M[TC.open], m = S && S.list.find(x => x.id === TCA.playing), d = (m && m.meta && m.meta.dur) || a.duration || 0;
+  a.addEventListener('timeupdate', () => { const S = TC.M[TC.open], m = TCA.playing && tab === 'chat' && S ? S.list.find(x => x.id === TCA.playing) : null;
+    if (TCA.playing && (!m || m.del)) { a.pause(); TCA.playing = 0; TC.sigM = ''; if (tab === 'chat') tcDraw(); return; } // its chat or the Chat screen was left (or it was deleted): nothing on screen could stop it any more
+    const b = $('tcMsgs').querySelector(`[data-tcapl="${TCA.playing}"]`), v = b && b.closest('.tca_voice'); if (!v) return; const d = (m && m.meta && m.meta.dur) || a.duration || 0;
     v.querySelector('.tca_bar i').style.width = (d ? Math.min(100, a.currentTime / d * 100) : 0) + '%'; v.querySelector('.tca_t').textContent = tcaTime(a.currentTime) + ' / ' + tcaTime(d); });
   const end = () => { TCA.playing = 0; TC.sigM = ''; tcDraw(); }; a.addEventListener('ended', end); a.addEventListener('error', () => { if (TCA.playing) { end(); toast('This device cannot play this voice note.'); } });
   return a;
@@ -59,7 +61,7 @@ function tcaAudio() {
     const f = inp.files[0], c = TC.chats[TC.open]; inp.value = ''; if (!f || !c) return;
     const ext = ((f.name.match(/\.([A-Za-z0-9]{1,5})$/) || [])[1] || '').toLowerCase();
     if (!TCA.ext.includes(ext)) return toast('This kind of file cannot be sent. Allowed: PDF, Excel, CSV, Word, PowerPoint, text, ZIP and photos.');
-    if (f.size > TCA.max) return toast('The file is too large (3 MB at most). This one is ' + tcaSize(f.size) + '.');
+    if (f.size > TCA.max) return toast('The file is too large (3 MB at most). This one is ' + (Math.ceil(f.size / 1e4) / 100) + ' MB.'); // rounded up: a file just over the limit must not read "3 MB" or less
     if (!f.size) return toast('This file is empty.');
     try { const data = await tcaB64(f); if (TC.open !== c.id) return;
       const text = $('tcIn').value.replace(/\r\n?/g, '\n').trim().slice(0, 4000), re = TC.re; $('tcIn').value = ''; delete TC.draft[c.id]; TC.re = null; if (typeof tcGrow === 'function') tcGrow();

@@ -1,0 +1,4 @@
+Browser checks of the chat bug hunt (g). Made-up data only.
+They need a local rig: wrangler dev on port 8811 with a clean local D1 (schema.sql + schema-chat-all.sql, the demo users asha, bala, chitra, admin, esha, gita)
+plus seed-hunt.sql, and Playwright. Then: node hunt.js   (ends with "ALL PASS" or "<n> FAILED").
+Not run by the tests/*.test.mjs loop. Never point it at a live database.
