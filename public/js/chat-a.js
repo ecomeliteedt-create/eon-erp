@@ -40,7 +40,8 @@ $('tcMsgs').addEventListener('click', async e => {
   a.pause(); TCA.playing = 0;
   try {
     if (!TCA.urls[id]) { TCA.busy[id] = 1; TC.sigM = ''; tcDraw(); try { TCA.urls[id] = URL.createObjectURL(await tcaBlob(id, (m.meta && m.meta.mime) || 'audio/webm')); } finally { delete TCA.busy[id]; } }
-    a.src = TCA.urls[id]; TCA.playing = id; await a.play();
+    if (TCA.cur !== id) { a.src = TCA.urls[id]; TCA.cur = id; } // CT37: the same note resumes from its place; only another note is loaded again
+    TCA.playing = id; await a.play();
   } catch (x) { TCA.playing = 0; toast(x && x.code === 'not_found' ? 'This voice note is no longer there.' : x && x.code ? failMsg(x) : 'This device cannot play this voice note.'); }
   TC.sigM = ''; tcDraw();
 }, true);

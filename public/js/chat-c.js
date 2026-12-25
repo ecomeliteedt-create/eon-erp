@@ -18,7 +18,7 @@ function tccPut(msg, fresh) {
 const tccFail = e => { toast(failMsg(e)); if (e && e.code === 'not_found') tcNow(); };
 
 /* ----- the cards ----- */
-const tccLate = t => t.st === 'open' && !!t.due && t.due < today();
+const tccLate = t => t.st === 'open' && !!t.due && t.due < srvToday(); // CT38
 const tccDue = t => t.due ? `<span class="tccdue${tccLate(t) ? ' late' : ''}"><span>${tccLate(t) ? 'Overdue' : 'Finish by'}</span> ${esc(fD(t.due))}</span>` : '';
 const tccChk = (done, can, id) => can ? `<button type="button" class="tccchk${done ? ' on' : ''}" data-tcc="${done ? 'open' : 'done'}"${id ? ` data-id="${esc(id)}"` : ''} aria-pressed="${done}" aria-label="${done ? 'Mark as not done' : 'Mark as done'}" title="${done ? 'Mark as not done' : 'Mark as done'}"></button>` : `<span class="tccchk ro${done ? ' on' : ''}" aria-hidden="true"></span>`;
 TC_KIND.task = {
@@ -50,7 +50,7 @@ async function tccVote(c, m, i) {
   let mine = tccCount(p).mine.slice(); mine = p.multi ? (mine.includes(i) ? mine.filter(x => x !== i) : [...mine, i]) : mine.includes(i) ? [] : [i];
   const old = p.votes || {}, now = { ...old }; if (mine.length) now[TC.me] = mine; else delete now[TC.me];
   m.meta = { ...p, votes: now }; TCC.voting.add(m.id); tcDraw(); // shown at once; the server's answer puts the true state
-  try { tccPut((await tcApi('vote', { id: m.id, opts: mine })).msg); } catch (e) { m.meta = { ...m.meta, votes: old }; tcDraw(); tccFail(e); } finally { TCC.voting.delete(m.id); }
+  try { tccPut((await tcApi('vote', { id: m.id, opts: mine })).msg); } catch (e) { const back = { ...((m.meta && m.meta.votes) || {}) }; if (old[TC.me]) back[TC.me] = old[TC.me]; else delete back[TC.me]; m.meta = { ...m.meta, votes: back }; tcDraw(); tccFail(e); } finally { TCC.voting.delete(m.id); } // CT39: only my own vote is put back
 }
 function tccDrawVotes(c, m) {
   const p = m.meta; if (!p || m.del) { TCC.vid = 0; return $('tccVotesDlg').close(); }
@@ -76,7 +76,7 @@ TC_ACT.push({ id: 'cpx', label: () => 'Close poll', show: (c, m) => m.kind === '
 
 /* ----- the window that makes a task or a poll (and changes a task) ----- */
 $('v-chat').insertAdjacentHTML('beforeend', `<dialog id="tccDlg" class="sm"><div class="dlg"><h2 id="tccH">New task</h2><div class="seg" id="tccSeg"><button type="button" data-k="task">☑ Task</button><button type="button" data-k="poll">📊 Poll</button></div>
-<div class="tccform" id="tccTaskBox"><label>What is to be done<input id="tccTitle" maxlength="${TCC_TITLE}" autocomplete="off" enterkeyhint="done"></label><p class="note tccsrc" id="tccSrc" hidden></p><label>Who does it<select id="tccTo"></select></label><label>Finish by (optional)<input type="date" id="tccDue"></label></div>
+<div class="tccform" id="tccTaskBox"><label>What is to be done<input id="tccTitle" maxlength="${TCC_TITLE}" autocomplete="off" enterkeyhint="done"></label><p class="note tccsrc" id="tccSrc" hidden></p><label>Who does it<select id="tccTo"></select></label><label>Finish by (optional)<input type="date" id="tccDue" min="2020-01-01" max="2099-12-31"></label></div>
 <div class="tccform" id="tccPollBox" hidden><label>Question<input id="tccQ" maxlength="${TCC_Q}" autocomplete="off"></label><div class="tccform" id="tccOpts"></div><button type="button" id="tccOptAdd">+ Add option</button><label class="tccmul"><input type="checkbox" id="tccMulti"><span>People can choose more than one</span></label></div>
 <p class="err" id="tccErr" role="alert"></p><div class="foot"><button type="button" id="tccX">Cancel</button><button type="button" class="b-ind" id="tccGo">Create task</button></div></div></dialog>
 <dialog id="tccVotesDlg" class="sm"><div class="dlg"><h2>Who voted</h2><div class="tcctl" id="tccVotesBody"></div><div class="foot"><button type="button" id="tccVotesX">Close</button></div></div></dialog>
@@ -94,7 +94,7 @@ function tccDrawForm() {
 function tccForm(o) {
   const c = TC.chats[o.c]; if (!c) return;
   TCC.f = { k: o.k, c: c.id, edit: o.edit || 0, re: o.re || null, cid: uid('m'), opts: ['', ''] };
-  $('tccTitle').value = o.title || ''; $('tccDue').value = o.due || ''; $('tccDue').min = o.due && o.due < today() ? o.due : today(); $('tccQ').value = ''; $('tccMulti').checked = false;
+  $('tccTitle').value = o.title || ''; $('tccDue').value = o.due || ''; $('tccDue').min = o.due && o.due < srvToday() ? o.due : srvToday(); $('tccQ').value = ''; $('tccMulti').checked = false;
   const others = tcOthers(c), pick = o.to || (c.kind === 'g' ? '' : (others[0] || {}).id || '');
   $('tccTo').innerHTML = (c.kind === 'g' && !o.to ? '<option value="">Choose a person</option>' : '') + `<option value="${esc(TC.me)}">Me</option>` + others.slice().sort((a, b) => cmp(a.name, b.name)).map(m => `<option value="${esc(m.id)}" data-noi18n>${esc(m.name)}</option>`).join('')
     + (o.to && o.to !== TC.me && !others.some(m => m.id === o.to) ? `<option value="${esc(o.to)}" data-noi18n>${esc(tcWho(c, o.to))}</option>` : ''); // the present assignee who has left the chat stays shown until changed
@@ -117,7 +117,8 @@ $('tccGo').onclick = async () => {
     const title = tccOne($('tccTitle').value), to = $('tccTo').value, due = $('tccDue').value;
     if (!title) return say('Write what is to be done.', $('tccTitle'));
     if (!to) return say('Choose who does the task.', $('tccTo'));
-    if (!F.edit && due && due < today()) return say('The date to finish by cannot be before today.', $('tccDue'));
+    if (!F.edit && due && due < srvToday()) return say('The date to finish by cannot be before today.', $('tccDue'));
+    if (due && (due < '2020-01-01' || due > '2099-12-31')) return say('Choose a date between 2020 and 2099.', $('tccDue')); // CT50: the same range the server accepts
     path = F.edit ? 'taskset' : 'task'; body = F.edit ? { id: F.edit, do: 'edit', title, to, due } : { c: F.c, title, to, due, re: F.re ? F.re.id : null, cid: F.cid };
   } else {
     const q = tccOne($('tccQ').value), opts = F.opts.map(tccOne).filter(Boolean);

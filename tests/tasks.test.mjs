@@ -39,7 +39,7 @@ await test('create: a task with people, a checklist, and its first activity rows
   eq(t.assignees, [{ uid: 'ub', name: 'Bala Demo' }, { uid: 'uc', name: 'Chitra Demo' }]);
   eq(t.items.map(i => i.text), ['Empty the bins', 'Photo of the shelves']); eq(t.items_total, 2); eq(t.done_count, 0); eq(t.comment_count, 0);
   eq(await a.acts(t.id), ['created', 'assigned to Bala Demo', 'assigned to Chitra Demo'], 'the activity of a new task');
-  const c = await a.make('ub', { title: 'Chat note', source: 'chat' }); eq(c.source, 'chat');
+  const c = await a.make('ub', { title: 'Chat note', source: 'chat' }); eq(c.source, 'manual', 'CT16: the server sets the source; a client cannot make a task look as if it came from a chat');
   eq((await a.T('ua', 'create', { title: 'Plain', assignees: [] })).body.task.assignees, [], 'nobody given is fine');
 });
 
@@ -132,11 +132,11 @@ await test('repeat: a weekly task makes its next occurrence when done; a daily o
   eq(next.done_at, null);
   eq((await a.T('ub', 'status', { id: w.id, status: 'done' })).body.task.status, 'done', 'done again changes nothing');
   eq((await a.G('list?view=all', 'ua')).body.tasks.filter(t => t.title === 'Weekly stock count').length, 2, 'still two: no extra one');
-  const dl = await a.make('ua', { title: 'Daily check', assignees: ['ub'], repeat: 'daily' });
-  await a.T('ub', 'status', { id: dl.id, status: 'done' });
-  const tomorrow = new Date(today() + 'T00:00:00Z'); tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  const dl = await a.make('ua', { title: 'Daily check', assignees: ['ub'], due: '2099-12-01', repeat: 'daily' });
+  const dd = await a.T('ub', 'status', { id: dl.id, status: 'done' });
+  eq(dd.body.next_task && dd.body.next_task.due, '2099-12-02', 'CT46: the next one is returned, due the day after');
   const dn = (await a.G('list?view=mine', 'ub')).body.tasks.find(t => t.title === 'Daily check');
-  eq(dn.due, tomorrow.toISOString().slice(0, 10), 'a daily task with no date: tomorrow');
+  eq(dn.due, '2099-12-02', 'a daily task: the next day');
   const nr = await a.make('ua', { title: 'Once only', assignees: ['ub'], due: '2099-12-01' });
   await a.T('ub', 'status', { id: nr.id, status: 'done' });
   eq((await a.G('list?view=mine', 'ub')).body.tasks.filter(t => t.title === 'Once only').length, 0, 'a task that does not repeat makes no next one');

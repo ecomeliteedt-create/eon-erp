@@ -1,6 +1,6 @@
 // Team chat: tests for the bugs found and fixed on the base (group f). Made-up data only. Run: node --no-warnings tests/chat-f.test.mjs
 import { makeApp, test, eq, ok, done } from './harness.mjs';
-const PIC = 'data:image/jpeg;base64,' + 'A'.repeat(400);
+const PIC = 'data:image/jpeg;base64,/9j/4AAA' + 'A'.repeat(392); // made-up picture that starts with the JPEG signature (CT2)
 async function chatApp() {
   const a = await makeApp();
   a.seed('settings', 'main', { facs: ['Main'] });

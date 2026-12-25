@@ -31,12 +31,12 @@ function tkCounts() { const a = TK.all, me = tkMe(); return { all: a.length, min
   overdue: a.filter(tkOver).length, waiting: a.filter(t => t.status === 'waiting').length, done: a.filter(t => t.status === 'done').length }; }
 /* the tasks on screen: the chip's list (server view), searched, and the waiting chip filtered here */
 function tkVis() { let L = TK.chip === 'waiting' ? TK.all.filter(t => t.status === 'waiting') : TK.list; const q = TK.q.trim().toLowerCase();
-  if (q) L = L.filter(t => [t.title, t.project_name, ...(t.assignees || []).map(a => a.name)].some(x => String(x || '').toLowerCase().includes(q)));
+  if (q) L = L.filter(t => [t.title, t.project_name, t.description, t.due, TKP[t.priority], ...(t.items || []).map(i => i.text), ...(t.assignees || []).map(a => a.name)].some(x => String(x || '').toLowerCase().includes(q))); // CT44
   return L; }
 
 /* ---------- loading ---------- */
 async function tkLoad(silent) {
-  if (TK.busy) { TK.again = true; return; } TK.busy = true;
+  if (TK.busy) { TK.again = true; return; } TK.busy = true; TK.who = tkMe();
   const q = TK.proj ? '&project=' + encodeURIComponent(TK.proj) : '', cv = { mine: 'mine', given: 'given', overdue: 'overdue', done: 'done' }[TK.chip];
   try {
     const reqs = [tkGet('list?view=all' + q), tkGet('projects')]; if (cv) reqs.push(tkGet('list?view=' + cv + q));
@@ -49,7 +49,7 @@ async function tkLoad(silent) {
   tkDraw();
   if (window.lnDraw) lnDraw(); // the desktop launcher's Tasks count and panel (launcher.js)
 }
-async function tkOpen(id) { TK.open = id; TK.det = null; tkDraw(); try { TK.det = await tkGet('get?id=' + encodeURIComponent(id)); } catch (e) { TK.open = ''; toast(tkErr(e)); } tkDraw(); }
+async function tkOpen(id) { TK.open = id; TK.det = null; tkDraw(); try { const d = await tkGet('get?id=' + encodeURIComponent(id)); if (TK.open !== id) return; TK.det = d; } catch (e) { if (TK.open !== id) return; TK.open = ''; toast(tkErr(e)); } tkDraw(); } // CT19
 function tkMerge(t) { if (!t) return; const i = TK.all.findIndex(x => x.id === t.id); if (i >= 0) TK.all[i] = t; else TK.all.push(t); if (TK.det && TK.det.task && TK.det.task.id === t.id) TK.det.task = t; }
 /* one change: send it, show the server's task, then reload the lists quietly */
 async function tkMut(p, body, ok) {
@@ -91,6 +91,8 @@ function tkRail(C) {
   $('tkProjSel').innerHTML = `<option value="">All projects</option>` + TK.projects.map(p => `<option value="${esc(p.id)}"${TK.proj === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
 }
 function tkDraw() {
+  if (TK.who && tkMe() && TK.who !== tkMe()) { // CT1: another person is signed in on this tab: the last person's tasks are not shown to them
+    TK.all = []; TK.list = []; TK.projects = []; TK.people = null; TK.peopleAt = 0; TK.det = null; TK.open = ''; TK.ready = false; TK.err = ''; TK.nw = null; TK.who = ''; TK.shown = ''; tkLoad(true); }
   if (tab !== 'tasks') return;
   const C = tkCounts(); tkRail(C);
   $('tkChips').innerHTML = TKCHIP.map(([k, n]) => `<button type="button" class="chip${TK.chip === k ? ' on' : ''}" data-ch="${k}" aria-pressed="${TK.chip === k}">${esc(n)}<span class="c">${C[k]}</span></button>`).join('');
@@ -103,8 +105,11 @@ function tkDraw() {
   const root = $('v-tasks'), open = !!(TK.open && TK.det);
   root.querySelector('.tk').classList.toggle('has-det', open);
   $('tkDet').hidden = !open;
-  if (open) tkDetail();
+  if (open) { const keep = tkKeepDraft(); tkDetail(); tkRestoreDraft(keep); }
 }
+// CT41: the draft comment, the new checklist item and the focus are kept over a redraw of the same task
+function tkKeepDraft() { const same = TK.shown === TK.det.task.id; return { id: TK.det.task.id, cm: same && $('tkCmT') ? $('tkCmT').value : '', it: same && $('tkNewItem') ? $('tkNewItem').value : '', focus: same && document.activeElement ? document.activeElement.id : '' }; }
+function tkRestoreDraft(k) { TK.shown = k.id; if (k.cm && $('tkCmT')) $('tkCmT').value = k.cm; if (k.it && $('tkNewItem')) $('tkNewItem').value = k.it; if (k.focus && $(k.focus) && $('tkDet').contains($(k.focus))) $(k.focus).focus(); }
 function tkDetail() {
   const d = TK.det, t = d.task, me = tkMe(), can = admin || (t.by_uid && t.by_uid === me), done = t.items_total ? Math.round(t.done_count / t.items_total * 100) : 0;
   const items = t.items || [];
@@ -128,7 +133,7 @@ function tkDetail() {
 }
 
 /* ---------- people sheet (checkboxes, 44 px rows) ---------- */
-async function tkPeople() { if (!TK.people) { const j = await (await cfApi('chat/people')).json(); TK.people = (j.people || []).map(p => ({ uid: p.id, name: p.name })).sort((a, b) => cmp(a.name, b.name)); } return TK.people; }
+async function tkPeople() { if (!TK.people || Date.now() - (TK.peopleAt || 0) > 60000) { const j = await (await cfApi('chat/people')).json(); TK.people = (j.people || []).map(p => ({ uid: p.id, name: p.name })).sort((a, b) => cmp(a.name, b.name)); TK.peopleAt = Date.now(); } return TK.people; } // CT42: read again after a minute
 async function tkPplSheet(sel, cb) { let list; try { list = await tkPeople(); } catch (e) { return toast(tkErr(e)); }
   TK.pplList = list; TK.pplCb = cb; const on = new Set(sel.map(s => s.uid));
   $('tkPplList').innerHTML = list.length ? list.map(p => `<label class="tk-pr"><input type="checkbox" value="${esc(p.uid)}"${on.has(p.uid) ? ' checked' : ''}><span>${esc(p.name)}</span></label>`).join('')
@@ -141,7 +146,7 @@ function tkNewDraw() { const n = TK.nw; if (!n) return;
   $('tkNAss').innerHTML = n.ass.map(a => `<span class="tk-chip">${tkAv(a)} ${esc(a.name)} <button type="button" data-nrma="${esc(a.uid)}" aria-label="Remove ${esc(a.name)}">✕</button></span>`).join('') || '<span class="muted">No one yet</span>';
   $('tkNPri').innerHTML = Object.keys(TKP).map(p => `<button type="button" class="${n.pri === p ? 'on' : ''}" data-npr="${p}" aria-pressed="${n.pri === p}">${esc(TKP[p])}</button>`).join('');
   $('tkNItems').innerHTML = n.items.map((x, i) => `<li><span>${esc(x)}</span><button type="button" class="tk-x" data-nrmi="${i}" aria-label="Remove item">✕</button></li>`).join('');
-  $('tkNPj').innerHTML = `<option value="">No project</option>` + TK.projects.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  $('tkNPj').innerHTML = `<option value="">No project</option>` + TK.projects.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join(''); $('tkNPj').value = n.proj || ''; // CT18: kept in the form's state
   $('tkNRep').innerHTML = Object.keys(TKR).map(r => `<option value="${r}">${esc(TKR[r])}</option>`).join(''); $('tkNRep').value = n.rep; }
 async function tkNewSave(e) { e.preventDefault(); const n = TK.nw, title = $('tkNT').value.trim();
   if (!title) { $('tkNErr').textContent = 'Enter a title for the task.'; return $('tkNT').focus(); }
@@ -172,7 +177,7 @@ function tkDetOp(el) { /* detail changes: a single field each */
     if (t.dataset.ch) { TK.chip = t.dataset.ch; return tkLoad(true); }
     if (t.hasAttribute('data-pj')) { TK.proj = t.dataset.pj; return tkLoad(true); }
     if (t.dataset.vw) { TK.v = t.dataset.vw; return tkDraw(); }
-    if (t.dataset.cm) { TK.calM = tkShiftM(TK.calM || tkToday().slice(0, 7), +t.dataset.cm); return tkDraw(); }
+    if (t.dataset.cm) { TK.calM = tkShiftM(TK.calM || tkToday().slice(0, 7), +t.dataset.cm); TK.calDay = ''; return tkDraw(); } // CT43
     if (t.dataset.cal) { TK.calDay = t.dataset.cal; return tkDraw(); }
     if (t.dataset.new) return tkNewOpen();
     if (t.id === 'tkNew') return tkNewOpen();
@@ -202,6 +207,7 @@ function tkDetOp(el) { /* detail changes: a single field each */
   root.addEventListener('keydown', e => { if (e.key !== 'Enter') return; if (e.target.id === 'tkCmT') { e.preventDefault(); $('tkCmS').click(); } if (e.target.id === 'tkNewItem') { e.preventDefault(); $('tkAddI').click(); } if (e.target.id === 'tkNIt') { e.preventDefault(); $('tkNAddI').click(); } });
   root.addEventListener('input', e => { if (e.target.id === 'tkQ') { TK.q = e.target.value; tkDraw(); } });
   $('tkNewForm').addEventListener('submit', tkNewSave);
+  $('tkNewDlg').addEventListener('change', e => { if (e.target.id === 'tkNPj' && TK.nw) TK.nw.proj = e.target.value; }); // CT18
   for (const id of ['tkNCancel', 'tkNCancelX']) $(id).onclick = () => { $('tkNewDlg').close(); TK.nw = null; };
   $('tkPplOk').onclick = () => { const uids = [...$('tkPplList').querySelectorAll('input:checked')].map(i => i.value); const objs = uids.map(u => TK.pplList.find(p => p.uid === u)).filter(Boolean); $('tkPplDlg').close(); if (TK.pplCb) TK.pplCb(objs); };
   $('tkPplCancel').onclick = () => $('tkPplDlg').close();
