@@ -84,11 +84,12 @@ function tceExpiry() { // when the next timed mute ends, the badge counts that c
     const id = e.chat.id, prev = TC.chats[id], pl = prev && prev.last ? prev.last.id : 0;
     TCE.pend = null; const r = b0(e, x);
     if (TCE.pend === id) (x.epend = x.epend || {})[id] = pl; TCE.pend = null; // a pop-up was held back because the chat is muted
-    delete TCE.mute[id]; delete TCE.men[id]; delete TCE.menN[id]; // the 'emute' event of the same answer says it again when the chat is (still) muted
+    (x.echats = x.echats || []).push(id); // CT116: its mute state is put again by the 'emute' note of the same answer, and only by that (an answer without one changes nothing)
     const l = e.chat.last, t = TCE.typ[id]; if (l && t && l.id !== pl) delete t[l.u]; // their message is here: they are no longer typing it
     return r; }; }
 { const b0 = tcNotify; TCE.pop = b0; tcNotify = function (c) { if (tceMuted(c)) { TCE.pend = c.id; return; } return b0(c); }; }
 TC_EV.emute = (e, x) => {
+  for (const id of x.echats || []) { delete TCE.mute[id]; delete TCE.men[id]; delete TCE.menN[id]; }
   for (const id in e.m || {}) if (TC.chats[id]) TCE.mute[id] = e.m[id];
   for (const id in e.at || {}) TCE.men[id] = e.at[id];
   for (const id in e.n || {}) TCE.menN[id] = e.n[id];
@@ -119,10 +120,12 @@ addEventListener('pagehide', () => tceStop());
 document.addEventListener('visibilitychange', () => { if (document.hidden) tceStop(); });
 
 /* ----- message info ----- */
-TC_ACT.push({ id: 'einfo', label: () => 'ⓘ Info', show: (c, m) => m.u === TC.me && !m.pend && !m.del, run: (c, m) => { TCE.info = { c: c.id, m, at: {}, sig: null }; $('tceInfoErr').textContent = ''; tceInfoDraw(); $('tceInfoDlg').showModal(); } });
+TC_ACT.push({ id: 'einfo', label: () => 'ⓘ Info', show: (c, m) => (m.u === TC.me || (admin && !!c.ann)) && !m.pend && !m.del, // CT80: an admin sees who has read any announcement
+  run: (c, m) => { TCE.info = { c: c.id, m, at: {}, sig: null }; $('tceInfoErr').textContent = ''; tceInfoDraw(); $('tceInfoDlg').showModal(); } });
 function tceInfoDraw() {
   const I = TCE.info, c = I && TC.chats[I.c]; if (!c) { if ($('tceInfoDlg').open) $('tceInfoDlg').close(); return; }
-  const o = tcOthers(c).filter(x => !x.off || x.seen >= I.m.id), rd = o.filter(x => x.seen >= I.m.id), no = o.filter(x => !(x.seen >= I.m.id)), sig = rd.map(x => x.id).join('|');
+  const o = (I.m.u === TC.me ? tcOthers(c) : c.members.filter(x => x.id !== I.m.u)).filter(x => !x.off || x.seen >= I.m.id), // CT80: of another admin's announcement: everyone but its sender
+    rd = o.filter(x => x.seen >= I.m.id), no = o.filter(x => !(x.seen >= I.m.id)), sig = rd.map(x => x.id).join('|');
   if (sig !== I.sig) { I.sig = sig; // someone new has read it (or the window has just opened): ask for the times
     tcApi('einfo/' + I.m.id).then(j => { if (TCE.info !== I) return; I.at = {}; (j.who || []).forEach(w => { if (w.at) I.at[w.id] = w.at; }); $('tceInfoErr').textContent = ''; tceInfoDraw(); },
       e => { if (TCE.info === I) $('tceInfoErr').textContent = e && e.code === 'unavailable' ? 'No connection: the times will show when it is back.' : failMsg(e); }); }

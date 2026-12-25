@@ -15,6 +15,8 @@ function tccPut(msg, fresh) {
   if (tcShown()) tcDraw();
   tcNow();
 }
+// CT7: who may put someone else's card in order (the server's rule): in a group, an admin, or the person who looks after it (announcement chat: admins only)
+const tccBoss = c => !!c && c.kind === 'g' && (admin || (c.by === TC.me && !c.ann));
 const tccFail = e => { toast(failMsg(e)); if (e && e.code === 'not_found') tcNow(); };
 
 /* ----- the cards ----- */
@@ -25,7 +27,7 @@ TC_KIND.task = {
   prev: m => '☑ ' + (m.t || 'Task'),
   html(c, m) {
     const t = m.meta || {}, done = t.st === 'done', x = t.st === 'x';
-    return `<div class="tccard tcct${done ? ' done' : ''}${x ? ' x' : ''}">${tccChk(done, !x && !m.pend && (m.u === TC.me || t.to === TC.me))}<div class="tccb"><small class="tcck">${x ? 'Task cancelled' : done ? 'Task done' : 'Task'}</small><b class="tcctt" data-noi18n>${esc(t.title || m.t)}</b>`
+    return `<div class="tccard tcct${done ? ' done' : ''}${x ? ' x' : ''}">${tccChk(done, !x && !m.pend && (m.u === TC.me || t.to === TC.me || tccBoss(c)))}<div class="tccb"><small class="tcck">${x ? 'Task cancelled' : done ? 'Task done' : 'Task'}</small><b class="tcctt" data-noi18n>${esc(t.title || m.t)}</b>`
       + `<small class="tccm"><span>For</span> ${tccName(c, t.to)}${t.due && !x ? ' · ' + tccDue(t) : ''}</small>${done && t.db ? `<small class="tccm"><span>Done by</span> ${tccName(c, t.db)}</small>` : ''}</div></div>`;
   }
 };
@@ -69,9 +71,9 @@ $('tcMsgs').addEventListener('click', e => {
   else if (k === 'votes') { TCC.vid = m.id; $('tccVotesBody').innerHTML = ''; tccDrawVotes(c, m); $('tccVotesDlg').showModal(); }
 }, true);
 TC_ACT.push({ id: 'cmk', label: () => '☑ Make a task', show: (c, m) => !m.pend && !m.del && (m.kind || 'text') === 'text' && !!(m.t || m.img), run: (c, m) => tccForm({ k: 'task', c: c.id, re: m, title: tccOne(m.t).slice(0, TCC_TITLE) }) });
-TC_ACT.push({ id: 'cted', label: () => 'Change task', show: (c, m) => m.kind === 'task' && m.u === TC.me && !!m.meta && m.meta.st === 'open', run: (c, m) => tccForm({ k: 'task', c: c.id, edit: m.id, title: m.meta.title, to: m.meta.to, due: m.meta.due || '' }) });
-TC_ACT.push({ id: 'ctx', label: () => 'Cancel task', show: (c, m) => m.kind === 'task' && m.u === TC.me && !!m.meta && m.meta.st !== 'x', run: async (c, m) => { if (await confirm2('Cancel this task?', 'It stays in the chat, marked as cancelled, and goes off everyone’s task list.', 'Cancel task')) tccSet(m.id, { do: 'cancel' }); } });
-TC_ACT.push({ id: 'cpx', label: () => 'Close poll', show: (c, m) => m.kind === 'poll' && m.u === TC.me && !!m.meta && !m.meta.closed, run: async (c, m) => { if (!(await confirm2('Close this poll?', 'No one can vote or change their vote after this. The result stays in the chat.', 'Close poll'))) return;
+TC_ACT.push({ id: 'cted', label: () => 'Change task', show: (c, m) => m.kind === 'task' && (m.u === TC.me || tccBoss(c)) && !m.pend && !!m.meta && m.meta.st === 'open', run: (c, m) => tccForm({ k: 'task', c: c.id, edit: m.id, title: m.meta.title, to: m.meta.to, due: m.meta.due || '' }) });
+TC_ACT.push({ id: 'ctx', label: () => 'Cancel task', show: (c, m) => m.kind === 'task' && (m.u === TC.me || tccBoss(c)) && !m.pend && !!m.meta && m.meta.st !== 'x', run: async (c, m) => { if (await confirm2('Cancel this task?', 'It stays in the chat, marked as cancelled, and goes off everyone’s task list.', 'Cancel task')) tccSet(m.id, { do: 'cancel' }); } });
+TC_ACT.push({ id: 'cpx', label: () => 'Close poll', show: (c, m) => m.kind === 'poll' && (m.u === TC.me || tccBoss(c)) && !m.pend && !!m.meta && !m.meta.closed, run: async (c, m) => { if (!(await confirm2('Close this poll?', 'No one can vote or change their vote after this. The result stays in the chat.', 'Close poll'))) return;
   try { tccPut((await tcApi('pollclose', { id: m.id })).msg); } catch (e) { tccFail(e); } } });
 
 /* ----- the window that makes a task or a poll (and changes a task) ----- */
@@ -138,7 +140,7 @@ TC_BTN.push({ id: 'cnew', icon: '☑', title: 'New task or poll', show: () => tr
 $('tcNew').insertAdjacentHTML('afterend', '<button type="button" id="tccTasks">Tasks<b class="tcn" id="tccN" hidden></b></button>');
 function tccBadge() { const el = $('tccN'), n = tcOn() ? TCC.n : 0; el.textContent = n > 99 ? '99+' : String(n); el.hidden = !n; $('tccTasks').setAttribute('aria-label', n ? 'Tasks, ' + n + ' open' : 'Tasks'); }
 async function tccLoad() {
-  try { TCC.tasks = (await tcApi('tasks')).tasks; TCC.err = ''; } catch (e) { TCC.err = e && e.code === 'unavailable' ? 'No connection. Tasks will load when it is back.' : failMsg(e); }
+  try { const j = await tcApi('tasks'); TCC.tasks = j.tasks; TCC.more = !!j.more; TCC.err = ''; } catch (e) { TCC.err = e && e.code === 'unavailable' ? 'No connection. Tasks will load when it is back.' : failMsg(e); }
   tccDrawTasks();
 }
 function tccDrawTasks() {
@@ -153,6 +155,7 @@ function tccDrawTasks() {
     h = `<h3>For me <span class="chip rt-ch">${mine.length}</span>${late ? ` <span class="chip st-out">${late} overdue</span>` : ''}</h3>${mine.map(row).join('') || '<p class="note">No open tasks for you.</p>'}`
       + `<h3>Given to others <span class="chip rt-ch">${gave.length}</span></h3>${gave.map(row).join('') || '<p class="note">No open tasks given to others.</p>'}`
       + (done.length ? `<details class="tccdn"${TCC.doneOpen ? ' open' : ''}><summary>Done <span class="chip rt-ch">${done.length}</span></summary>${done.map(row).join('')}</details>` : '')
+      + (TCC.more ? '<p class="note">This list is long: the oldest tasks are not shown here. Finish or cancel some, or find them in their chat.</p>' : '')
       + (!L.length ? '<p class="note">To give a task, open a chat and press ☑ beside the message box, or tap a message and choose “Make a task”.</p>' : '');
   }
   if (TCC.sigT !== h) { TCC.sigT = h; const top = box.scrollTop; box.innerHTML = h; box.scrollTop = top; }

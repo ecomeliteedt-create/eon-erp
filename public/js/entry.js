@@ -53,7 +53,7 @@ function openEntry(type, id, pre) {
 }
 function fillLink() {
   const type = E.type, kind = type === 'in' ? 'po' : type === 'out' ? 'so' : null; if (!kind) return;
-  $('eLinkL').firstChild.textContent = kind === 'po' ? 'Against purchase order' : 'Against sales order';
+  { const L = $('eLinkL'), tx = kind === 'po' ? 'Against purchase order' : 'Against sales order'; if (L && L.firstChild && L.firstChild.nodeType === 3) L.firstChild.textContent = tx; } /* T98: only when the label starts with its text */
   const open = Object.values(D[kind]).filter(o => o.status === 'open' || o.id === E.link).sort((a, b) => dcmp(b.date, a.date));
   $('eLink').innerHTML = '<option value="">— none —</option>' + open.map(o => { const s = V.orderState[o.id] || {}; return `<option value="${esc(o.id)}"${o.id === E.link ? ' selected' : ''}>${esc(o.no)} · ${esc(o.party || '')} · ${num((s.want || 0) - (s.got || 0))} pending</option>`; }).join('');
 }
@@ -229,7 +229,11 @@ async function saveEntry(src) {
   if (String(src.note || '').length > 200) return 'The note is too long (max 200 characters).'; /* P143 */
   if (ord && src.due && src.due < src.date) return 'The due date cannot be before the order date.'; /* N27 */
   if (src.bstate && !stateOk(src.bstate)) return 'Choose the customer state from the list.';
-  if (src.bgst) { src.bgst = String(src.bgst).toUpperCase().replace(/\s+/g, ''); if (!gstinOk(src.bgst)) return 'The customer GSTIN is not valid. It has 15 characters, like 24ABCDE1234F1Z5.'; } /* N93 */
+  if (src.bgst) { src.bgst = String(src.bgst).toUpperCase().replace(/\s+/g, ''); if (!gstinOk(src.bgst)) return 'The customer GSTIN is not valid. It has 15 characters, like 24ABCDE1234F1Z5.';
+    // R272: the first two digits of a GSTIN are the state code: they must fit the customer state (a wrong state gives the wrong CGST+SGST / IGST split)
+    if (!old || String(old.bgst || '') !== src.bgst || String(old.bstate || '') !== String(src.bstate || '')) { const st = Object.keys(GST_ST).find(k => k.toLowerCase() === String(src.bstate || '').trim().toLowerCase()), byCode = Object.keys(GST_ST).find(k => GST_ST[k] === src.bgst.slice(0, 2));
+      if (!String(src.bstate || '').trim()) return `Choose the customer state${byCode ? ' (this GSTIN is for ' + byCode + ')' : ''}.`;
+      if (st && GST_ST[st] !== src.bgst.slice(0, 2)) return `This GSTIN is for state code ${src.bgst.slice(0, 2)}${byCode ? ' (' + byCode + ')' : ''}, but the customer state is ${st} (${GST_ST[st]}). Check the state or the GSTIN.`; } } /* N93 */
   { const bd = +SET().backDays || 0; if (!ord && !admin && bd > 0 && src.date < addDays(srvToday(), -bd) && (!old || old.date !== src.date)) return `You can enter dates up to ${bd} day(s) back only. Ask an admin for older entries.`; }
   // T69: the same number in another case or with stray spaces is the same number (the server checks the same way)
   const noKey = x => String(x || '').trim().toLowerCase();
@@ -249,6 +253,9 @@ async function saveEntry(src) {
   const nowS = Date.now() - (window.cfClockOff || 0); // the server-corrected clock, as for the date: entries of one day are ordered by this time
   const id = src.id || uid(ord ? 'o' : 't'), base = { ...(old && old._at ? { _at: old._at } : {}), no: src.no, date: src.date || srvToday(), party: src.party || '', ref: src.ref || '', note: src.note || '', lines: out, by: old ? old.by || me : me, op: old ? old.op || null : (opNow() ? sess.id : null), at: old ? old.at : nowS, ...(old ? { editedBy: me, editedAt: nowS } : {}) };
   if (ord) {
+    // T116: an order cannot go below what is already received / dispatched against it (the server checks the same)
+    if (old) { const dn = (V.orderState[old.id] || {}).done || {}, now = {}; out.forEach(l => { const k = l.pid + '|' + l.size; now[k] = (now[k] || 0) + l.qty; });
+      const low = Object.keys(dn).find(k => dn[k] > 0 && (now[k] || 0) < dn[k]); if (low) { const [pid, sz] = low.split('|'); return `${skuCode(D.products[pid], sz)}: ${num(dn[low])} ${type === 'po' ? 'already received' : 'already dispatched'} on this order. The ordered quantity cannot be less than that.`; } }
     if (type === 'po' && !seeMoney) out.forEach(l => { delete l.rate; });
     await put(type, id, { ...base, due: src.due || '', status: old ? old.status : 'open' });
     if (old) logIt(`Edited ${cfg.n.toLowerCase()} ${src.no}`);
@@ -440,6 +447,8 @@ async function taxInvoice(t) {
   // Seller state = the state of the facility the line left from, else the company state: the same rule as the GST summary report.
   const sst = l => facInfo(l.loc).state || S.state || '', sameOf = l => !t.bstate || !sst(l) || t.bstate.trim().toLowerCase() === sst(l).trim().toLowerCase();
   const locs = [...new Set((t.lines || []).map(l => l.loc))], F = locs.length === 1 ? facInfo(locs[0]) : {}, selSt = F.state || S.state || '', ownG = !!(F.state && F.gstin); // all lines from one facility with its own GSTIN: print that one
+  // R177: one invoice has one seller GSTIN and one tax split. Lines sent from facilities in different states cannot be on one invoice.
+  { const sts = [...new Set((t.lines || []).map(l => sst(l).trim().toLowerCase()))]; if (sts.length > 1) return toast('This dispatch has lines from facilities in different states. One GST invoice cannot mix them: make one dispatch per state. No invoice number was used.'); }
   if (!seeMoney) return toast('The GST invoice needs the “see prices” right: sale rates are not on this device.'); // was: every line printed at Rs. 0 and an invoice number was used up
   let no; try { no = await invNoOf(t); } catch (e) { return toast(e.code ? failMsg(e) : 'Could not make the invoice number. Try again.'); }
   let tot = { tx: 0, c: 0, s: 0, i: 0, amt: 0 }; const rows = (t.lines || []).map((l, i) => { const same = sameOf(l), p = D.products[l.pid] || {}, g = gstOf(p, +l.rate || 0, incl), amt = (+l.rate || 0) * l.qty, tx0 = incl ? amt / (1 + g / 100) : amt, tax0 = tx0 * g / 100;

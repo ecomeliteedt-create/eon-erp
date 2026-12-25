@@ -80,7 +80,7 @@ function tcUserChanged() {
   TCC.tasks = null; TCC.vid = 0; TCE.on = {}; TCE.typ = {}; TCE.men = {};
 }
 function tcTake(j, since) {
-  if (j.reset) { TC.v = 0; TC.chats = {}; TC.M = {}; TC.first = true; TC.fails = 0; TC.open = ''; TC.sel = 0; TC.mark = -1; TC.sigL = ''; TC.sigM = null; return; } // the server's numbers started again: load everything again on the next ask (CT84: the open chat, the selection and the caches go too; no back-off delay)
+  if (j.reset) { TC.v = 0; TC.chats = {}; TC.M = {}; TC.first = true; TC.fails = 0; TC.open = ''; TC.sel = 0; TC.mark = -1; TC.sigL = ''; TC.sigM = null; TC.re = null; TC.ph = ''; TC_DR.re = {}; TC_DR.ph = {}; if (tcShown()) tcDraw(); return; } // the server's numbers started again: load everything again on the next ask (CT84: the open chat, the selection and the caches go too; no back-off delay)
   if (j.me && TC.me && j.me !== TC.me) tcUserChanged();
   if (j.me) TC.me = j.me;
   const x = { since, c: j.c || '', msgs: [] }; let chg = false;
@@ -141,7 +141,7 @@ const tcTick = (c, m) => { if (m.pend) return m.fail ? '<i class="tck bad" title
 function tcMsgHtml(c, m, showWho, by) {
   const mine = m.u === TC.me, sel = TC.sel === m.id, re = m.re && by && by.get(m.re.id) && by.get(m.re.id).del ? { ...m.re, del: 1, t: '', img: 0 } : m.re; // a quoted message that was deleted since shows as deleted
   const q = re && !m.del ? `<button type="button" class="tcq" data-q="${re.id}" data-noi18n><b>${esc(tcWho(c, re.u))}</b><span>${esc(tcPrev(c, re))}</span></button>` : '';
-  const src = m.img ? (m.local || TC.imgs[m.id] || '') : '', pic = m.img ? `<button type="button" class="tcpic" data-pic="${esc(m.id)}" aria-label="Open photo"><img alt="Photo"${typeof src === 'string' && src ? ` src="${esc(src)}"` : ''}></button>` : '';
+  const src = m.img ? (m.local || TC.imgs[m.id] || '') : '', pic = m.img ? `<button type="button" class="tcpic${TC.imgs[m.id] === '' ? ' gone' : ''}" data-pic="${esc(m.id)}" aria-label="Open photo"><img alt="Photo"${typeof src === 'string' && src ? ` src="${esc(src)}"` : ''}></button>` : '';
   const K = m.kind && m.kind !== 'text' ? TC_KIND[m.kind] : null;
   const body = m.del ? '<div class="tctx tcdel">🚫 Message deleted</div>' : K && K.html ? K.html(c, m) : m.kind && m.kind !== 'text' && !m.t ? '<div class="tctx tcdel">This kind of message needs the newest version of the app. Reload the page.</div>' : (m.t ? `<div class="tctx" data-noi18n>${tcText(m.t)}</div>` : '');
   const acts = sel && !m.del ? `<div class="tca">${m.pend ? (m.fail ? '<button type="button" data-ma="retry">Try again</button><button type="button" data-ma="drop">Remove</button>' : '') : `<button type="button" data-ma="reply">↩ Reply</button>${m.t ? '<button type="button" data-ma="copy">Copy</button>' : ''}${TC_ACT.filter(a => a.show(c, m)).map(a => `<button type="button" data-ma="x:${esc(a.id)}">${esc(a.label(c, m))}</button>`).join('')}${mine ? '<button type="button" data-ma="del" class="tcdanger">Delete</button>' : ''}`}</div>` : '';
@@ -193,11 +193,17 @@ function tcPics() {
   // CT66: a photo that is refused is marked 'gone' (and so not asked for again on every redraw). CT95: a network error is asked again in a few seconds, not left broken until reload
   $('tcMsgs').querySelectorAll('.tcpic:not(.gone) img:not([src])').forEach(async im => {
     const id = +im.closest('[data-pic]').dataset.pic; if (!id) return;
-    try { const p = TC.imgs[id] && typeof TC.imgs[id] !== 'string' ? TC.imgs[id] : (TC.imgs[id] = tcApi('img/' + id).then(j => safeImg(j.img) || '')); const src = await p; TC.imgs[id] = src;
+    if (TC.imgs[id] === '') return im.closest('.tcpic').classList.add('gone'); // '' = asked before and refused: not asked again (CT66)
+    try { const p = TC.imgs[id] && typeof TC.imgs[id] !== 'string' ? TC.imgs[id] : (TC.imgs[id] = tcApi('img/' + id).then(j => safeImg(j.img) || '')); const src = await p; TC.imgs[id] = src; tcImgTrim();
       const el = $('tcMsgs').querySelector(`[data-pic="${id}"] img`); if (el && src) el.src = src; else if (el) el.closest('.tcpic').classList.add('gone'); }
-    catch (e) { delete TC.imgs[id]; if (e && e.code === 'unavailable') setTimeout(() => { if (TC.open && $('tcMsgs')) tcPics(); }, 4000); else im.closest('.tcpic').classList.add('gone'); }
+    catch (e) { const again = e && (e.code === 'unavailable' || e.code === 'rate_limited'); if (again) delete TC.imgs[id]; else TC.imgs[id] = ''; // a photo the server will not give stays "not available" until the page is loaded again
+      if (again) setTimeout(() => { if (TC.open && $('tcMsgs')) tcPics(); }, e.code === 'unavailable' ? 4000 : 15000); else im.closest('.tcpic').classList.add('gone'); }
   });
 }
+// CT36: the photos kept in memory are those on screen and the newest 60 besides (was: every photo ever shown, until the page was loaded again)
+const TC_IMG_KEEP = 60;
+function tcImgTrim() { const ks = Object.keys(TC.imgs); if (ks.length <= TC_IMG_KEEP) return; let over = ks.length - TC_IMG_KEEP;
+  for (const k of ks) { if (over <= 0) break; if (typeof TC.imgs[k] !== 'string' || $('tcMsgs').querySelector(`[data-pic="${k}"]`)) continue; delete TC.imgs[k]; over--; } }
 // The chat box fills the screen under the menu; on a phone an open chat takes the whole visible screen (above the keyboard).
 function tcSize() {
   document.body.classList.toggle('tcfull', tcShown() && !!TC.chats[TC.open] && tcPhone());
@@ -210,6 +216,7 @@ addEventListener('resize', tcSize);
 if (window.visualViewport) { visualViewport.addEventListener('resize', tcSize); visualViewport.addEventListener('scroll', tcSize); }
 
 /* ----- opening a chat, sending ----- */
+const tcPrevMeta = x => ({ name: x.name ?? null, dur: x.dur ?? null, t: x.t ?? null, ty: x.ty ?? null, n: x.n ?? null }); // CT112: what a one-line preview needs of a message's meta (the same five the server sends)
 const TC_DR = { re: {}, ph: {} }; // CT35: the reply quote and the photo of each chat's draft
 function tcOpen(id) {
   if (TC.open && $('tcIn')) { TC.draft[TC.open] = $('tcIn').value; TC_DR.re[TC.open] = TC.re; TC_DR.ph[TC.open] = TC.ph; }
@@ -233,7 +240,7 @@ async function tcPost1(c, m) {
     const j = await tcApi('send', { c, text: m.t, img: m.local || null, re: m.re ? m.re.id : null, cid: m.cid, ...(m.kind && m.kind !== 'text' ? { kind: m.kind, meta: m.meta } : m.meta ? { meta: m.meta } : {}) });
     const S = TC.M[c]; if (j.msg.img && m.local) TC.imgs[j.msg.id] = m.local;
     if (S) { S.list = S.list.filter(x => x !== m && x.id !== m.id); tcMerge(S, [j.msg]); }
-    const s = TC.chats[c]; if (s && (!s.last || s.last.id < j.msg.id)) s.last = { id: j.msg.id, u: j.msg.u, at: j.msg.at, kind: j.msg.kind, t: j.msg.t, img: j.msg.img, del: 0 };
+    const s = TC.chats[c]; if (s && (!s.last || s.last.id < j.msg.id)) s.last = { id: j.msg.id, u: j.msg.u, at: j.msg.at, kind: j.msg.kind, t: j.msg.t, img: j.msg.img, del: 0, ...(j.msg.meta && typeof j.msg.meta === 'object' ? { meta: tcPrevMeta(j.msg.meta) } : {}) };
   } catch (e) { m.fail = true; m.net = !!(e && e.code === 'unavailable'); if (e && e.code !== 'unavailable') { toast(failMsg(e)); if (e.code === 'not_found') tcPoll(); } }
   if (tcShown()) tcDraw();
 }
@@ -249,7 +256,7 @@ addEventListener('online', () => { tcResend(); tcPoll(); });
 function tcPush(cid0, f) {
   const c = TC.chats[cid0]; if (!c) return null;
   const S = TC.M[c.id] = TC.M[c.id] || { list: [], more: false, loaded: false, busy: false }; // may be sent while the older messages are still loading
-  const cid = uid('m'), r = f.re, m = { id: 'p' + cid, cid, pend: true, c: c.id, u: TC.me, at: Date.now(), kind: f.kind || 'text', meta: f.meta ?? null, t: f.text || '', img: f.img ? 1 : 0, local: f.img || '', re: r ? { id: r.id, u: r.u, kind: r.kind, t: r.t, img: r.img, del: r.del } : null, del: 0 };
+  const cid = uid('m'), r = f.re, m = { id: 'p' + cid, cid, pend: true, c: c.id, u: TC.me, at: Date.now(), kind: f.kind || 'text', meta: f.meta ?? null, t: f.text || '', img: f.img ? 1 : 0, local: f.img || '', re: r ? { id: r.id, u: r.u, kind: r.kind, t: r.t, img: r.img, del: r.del, ...(r.meta && typeof r.meta === 'object' ? { meta: tcPrevMeta(r.meta) } : {}) } : null, del: 0 };
   S.list.push(m); if (c.id === TC.open) { TC.sel = 0; TC.mark = -1; TC.jump = true; }
   tcPost(c.id, m); return m;
 }
@@ -336,9 +343,10 @@ $('tcNewGo').onclick = async () => {
 /* ----- group info: name, members, leave ----- */
 function tcDrawInfo() {
   const c = TC.chats[TC.open]; if (!c || c.kind !== 'g') { if ($('tcInfoDlg').open) $('tcInfoDlg').close(); return; }
-  const boss = c.by === TC.me || admin, I = TC.info, here = new Set(c.members.map(m => m.id));
+  const boss = admin || (c.by === TC.me && !c.ann), I = TC.info, // CT105: an announcement chat is changed by admins only
+    here = new Set(c.members.map(m => m.id));
   $('tcIName').value = document.activeElement === $('tcIName') ? $('tcIName').value : c.name; $('tcIName').readOnly = !boss; $('tcISave').hidden = !boss; $('tcIAdd').hidden = !boss || I.add;
-  $('tcINote').textContent = boss ? 'You can rename this group and add or remove people.' : 'Only ' + tcWho(c, c.by) + ' (who looks after this group) or an admin in it can change it.';
+  $('tcINote').textContent = boss ? 'You can rename this group and add or remove people.' : c.ann ? 'Only an admin can change an announcement chat.' : 'Only ' + tcWho(c, c.by) + ' (who looks after this group) or an admin in it can change it.';
   $('tcIMem').innerHTML = `<b>${c.members.length} member${c.members.length === 1 ? '' : 's'}</b>` + c.members.map(m => `<div class="tcp"><span class="tcav" style="--h:${tcHue(m.name)}" aria-hidden="true" data-noi18n>${esc(tcIni(m.name))}</span><b data-noi18n>${esc(m.id === TC.me ? m.name + ' (you)' : m.name)}</b>${m.id === c.by ? '<span class="chip rt-ch">Group admin</span>' : ''}${boss && m.id !== TC.me ? `<button type="button" class="xs tcdanger" data-rm="${esc(m.id)}" aria-label="Remove ${esc(m.name)}">Remove</button>` : ''}</div>`).join('');
   const can = TC.people.filter(p => !here.has(p.id));
   $('tcIHist').checked = !!I.hist; // "Show them the earlier messages": not ticked unless the person adding ticks it (one choice for everyone added in this step)

@@ -90,7 +90,7 @@ await test('CT19: an answer for a task tapped earlier does not replace the task 
 
 await test('CT42: the people for the assignee picker are read again after a minute', async () => {
   let calls = 0; const TK = { people: null, peopleAt: 0 };
-  const ctx = { TK, cfApi: async () => { calls++; return { json: async () => ({ people: [{ id: 'ua', name: 'Asha Test' }] }) }; }, cmp: (a, b) => (a < b ? -1 : a > b ? 1 : 0), Date };
+  const ctx = { TK, tkMe: () => 'ua', tkGet: async p => { calls++; eq(p, 'people', 'R81: read from tasks/people'); return { people: [{ id: 'ua', name: 'Asha Test' }] }; }, cmp: (a, b) => (a < b ? -1 : a > b ? 1 : 0), Date };
   const api = run([['tasks.js', 'async function tkPeople(']], ['tkPeople'], ctx);
   await api.tkPeople(); await api.tkPeople(); eq(calls, 1, 'a second ask within the minute uses the list');
   TK.peopleAt = Date.now() - 61000; await api.tkPeople(); eq(calls, 2, 'after a minute it is read again');
@@ -118,7 +118,7 @@ await test('CT18: the project chosen in the new-task form stays chosen when the 
 await test('CT41: a draft comment, a new checklist item and the focus survive a redraw of the same task', () => {
   const els = {}; const el = id => (els[id] = els[id] || { id, value: '' });
   const keep = { cm: '', it: '' };
-  const ctx = { TK: { shown: 't1', det: { task: { id: 't1' } } }, $: id => (els[id] || null), document: { activeElement: { id: 'tkCmT' } }, toast() {} };
+  const ctx = { TK: { shown: 't1', det: { task: { id: 't1' } } }, $: id => (els[id] || null), document: { activeElement: { id: 'tkCmT' } }, toast() {}, tkCmGrow() {} };
   Object.assign(els, { tkCmT: { id: 'tkCmT', value: 'half written' }, tkNewItem: { id: 'tkNewItem', value: 'Label' }, tkDet: { contains: () => true } });
   const api = run([['tasks.js', 'function tkKeepDraft()'], ['tasks.js', 'function tkRestoreDraft(']], ['tkKeepDraft', 'tkRestoreDraft'], ctx);
   const k = api.tkKeepDraft();
