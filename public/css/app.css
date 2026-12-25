@@ -1194,7 +1194,7 @@ html{background:var(--bg);min-height:100%}
 /* chat, narrow screen: the actions of a held or tapped message are a menu list under it (as in phone messengers); the other messages fade */
 @media(max-width:1000px){
  #tcMsgs.tcxsel .tcb:not(.sel){opacity:.3}
- #tcMsgs .tcb.sel .tca{display:grid;gap:0;width:min(260px,82vw);margin:6px 0;padding:0;border:1px solid var(--line);border-radius:14px;background:var(--solid);box-shadow:0 10px 30px rgba(15,23,42,.25);overflow:hidden}
+ #tcMsgs .tcb.sel .tca{display:grid;grid-template-columns:1fr;justify-content:stretch;justify-items:stretch;gap:0;width:min(260px,82vw);margin:6px 0;padding:0;border:1px solid var(--line);border-radius:14px;background:var(--solid);box-shadow:0 10px 30px rgba(15,23,42,.25);overflow:hidden}
  #tcMsgs .tcb.me.sel .tca{margin-left:auto}
  #tcMsgs .tcb.sel .tca button{display:flex;align-items:center;justify-content:flex-start;width:100%;min-height:48px;margin:0;padding:0 16px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;font-size:16px;font-weight:500;text-align:left;color:var(--ink)}
  #tcMsgs .tcb.sel .tca button:last-child{border-bottom:0}#tcMsgs .tcb.sel .tca button[data-ma="del"]{color:var(--red)}
