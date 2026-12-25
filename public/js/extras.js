@@ -46,8 +46,8 @@ function drawPal() {
   if (q) {
     const seeSku = admin || ['overview', 'scan', 'catalog', 'ledger'].some(k => canS(k)); // search shows only what the role may view (it showed every challan, order and SKU)
     if (seeSku) { const pn = pcNum(q), pc = pn && V.pc[pn]; if (pc) H.push({ ic: '🏷', t: pcCode(pn), s: `${(D.products[pc.pid] || {}).name || ''} · ${pc.size} · ${pcStTxt(pc)}`, go: () => openPiece(pn) }); }
-    const SK = !seeSku ? [] : V.skus.filter(o => (o.code + ' ' + o.p.name + ' ' + (o.p.color || '') + ' ' + (o.p.mkt || '')).toLowerCase().includes(q)); if (SK.length > 8) H.push({ ic: '⋯', t: `${num(SK.length)} SKUs match: showing 8`, s: 'Open them all in Stock Overview', go: () => { location.hash = 'overview'; setTimeout(() => { $('ovQ').value = $('palQ').value; renderTab(); }, 0); } }); /* N36 */ SK.slice(0, 8).forEach(o => H.push({ ic: '▦', t: o.code, s: `${o.p.name} · stock ${num(V.vt[o.k] || 0)}${o.on ? '' : ' · archived'}`, go: () => openHist(o.pid, o.s, '') }));
-    V.txns.filter(t => canS(t.type) && [t.no, t.party, t.ref].join(' ').toLowerCase().includes(q)).slice(-8).reverse().forEach(t => H.push({ ic: '▤', t: `${TYPE[t.type].n} ${t.no}`, s: `${fD(t.date)} · ${t.party || ''}${t.status && t.status !== 'ok' ? ' · ' + t.status : ''}`, go: () => openView(t.id) }));
+    const SK = !seeSku ? [] : V.skus.filter(o => (o.code + ' ' + o.p.name + ' ' + (o.p.color || '') + ' ' + (o.p.mkt || '') + ' ' + (o.p.brand || '') + ' ' + (o.p.cat || '') + ' ' + ((o.p.skuS || {})[o.s] || '') + ' ' + Object.keys(o.p.alias || {}).filter(c => (o.p.alias || {})[c] === o.s).join(' ')).toLowerCase().includes(q)); /* R221: brand, custom marketplace SKU and old codes too */ if (SK.length > 8) H.push({ ic: '⋯', t: `${num(SK.length)} SKUs match: showing 8`, s: 'Open them all in Stock Overview', go: () => { location.hash = 'overview'; setTimeout(() => { $('ovQ').value = $('palQ').value; renderTab(); }, 0); } }); /* N36 */ SK.slice(0, 8).forEach(o => H.push({ ic: '▦', t: o.code, s: `${o.p.name} · stock ${num(vtOf(o.k) || 0)}${o.on ? '' : ' · archived'}`, go: () => openHist(o.pid, o.s, '') }));
+    V.txns.filter(t => canS(t.type) && (!myFacs || (t.lines || []).some(l => myFacs.includes(l.loc) || myFacs.includes(l.to))) && [t.no, t.party, t.ref].join(' ').toLowerCase().includes(q)).slice(-8).reverse().forEach(t => H.push({ ic: '▤', t: `${TYPE[t.type].n} ${t.no}`, s: `${fD(t.date)} · ${t.party || ''}${t.status && t.status !== 'ok' ? ' · ' + t.status : ''}`, go: () => openView(t.id) }));
     ['so', 'po'].filter(k => canS(k)).forEach(k => Object.values(D[k]).filter(o => [o.no, o.party].join(' ').toLowerCase().includes(q)).slice(0, 4).forEach(o => H.push({ ic: '◫', t: `${TYPE[k].n} ${o.no}`, s: `${o.party || ''} · ${o.status}`, go: () => openView(o.id, k) })));
     V.parties.filter(p => p.toLowerCase().includes(q) && tabOK(V.vendors.includes(p) ? 'inward' : 'outward')).slice(0, 4).forEach(p => H.push({ ic: '☺', t: p, s: 'Show challans for this party', go: () => { const isV = V.vendors.includes(p); location.hash = isV ? 'inward' : 'outward'; setTimeout(() => { $(isV ? 'inQ' : 'outQ').value = p; renderTab(); }, 0); } }));
   }
@@ -63,7 +63,7 @@ $('searchBtn').onclick = openPal;
 
 /* ---------- notifications ---------- */
 function notes() {
-  const N = [], act = V.skus.filter(o => o.on && V.active.has(o.k)), low = act.filter(o => status(o) === 'low').length, out = act.filter(o => status(o) === 'out').length;
+  const N = [], act = V.skus.filter(o => o.on && V.active.has(o.k)), stOf = o => myFacs ? ((vtOf(o.k) || 0) <= 0 ? 'out' : (vtOf(o.k) || 0) <= reorderOf(o.p) ? 'low' : 'ok') : status(o), low = tabOK('overview') ? act.filter(o => stOf(o) === 'low').length : 0, out = tabOK('overview') ? act.filter(o => stOf(o) === 'out').length : 0; /* R336: stock alerts only for overview viewers, on the staff member's own facilities */
   if (admin) { const p = V.txns.filter(t => t.status === 'pending'); if (p.length) N.push({ c: 'st-low', t: `${p.length} entr${p.length > 1 ? 'ies' : 'y'} waiting for your approval`, go: () => { location.hash = 'ops/pending'; } });
     const r = typeof window.cfSerial === 'function' ? 0 : Object.keys(D.seen).filter(i => !D.team[i]).length; if (r) N.push({ c: 'st-low', t: `${r} access request${r > 1 ? 's' : ''}`, go: () => { location.hash = 'admin'; } }); }
   else { const mine = V.txns.filter(t => t.by === me && t.status === 'cancelled' && t.cancelledBy !== me && (t.cancelledAt || 0) > Date.now() - 7 * 864e5); mine.forEach(t => N.push({ c: 'st-out', t: `${TYPE[t.type].n} ${t.no} was ${/^Rejected/.test(t.cancelReason || '') ? 'rejected' : 'cancelled'}: ${t.cancelReason || ''}`, go: () => openView(t.id) })); }
@@ -72,8 +72,8 @@ function notes() {
   const ordLate = o => { const s = V.orderState[o.id] || { want: 0, got: 0 }; return o.status === 'open' && o.due && o.due < srvToday() && s.want - s.got > 0; }; /* same test as the Orders screen: server date, and nothing pending is not late */
   const lateSO = !canS('so') ? 0 /* not for a role that may not open sales orders */ : Object.values(D.so).filter(ordLate).length; if (lateSO) N.push({ c: 'st-out', t: `${lateSO} sales order${lateSO > 1 ? 's are' : ' is'} overdue`, go: () => { ordSeg = 'so'; location.hash = 'orders'; } });
   if (admin) { const lp = Object.values(D.po).filter(ordLate).length; if (lp) N.push({ c: 'st-low', t: `${lp} purchase order${lp > 1 ? 's' : ''} past due date`, go: () => { ordSeg = 'po'; location.hash = 'orders'; } }); }
-  const seen = lsGet('erpSeenAt', 0), fresh = V.txns.filter(t => (t.at || 0) > seen && t.by !== me && !(sess && sess.k === 'op' && t.op === sess.id));
-  if (seen && fresh.length) N.push({ c: 'st-ok', t: `${fresh.length} new entr${fresh.length > 1 ? 'ies' : 'y'} by your team since you last looked`, go: () => { if (admin) { location.hash = 'admin/act'; } else location.hash = fresh.some(t => t.type === 'in') && tabOK('inward') ? 'inward' : fresh.some(t => t.type === 'out') && tabOK('outward') ? 'outward' : 'ops'; } }); // staff cannot open the admin page
+  const seen = lsGet('erpSeenAt', 0), fresh = V.txns.filter(t => (t.at || 0) > seen && t.by !== me && !(sess && sess.k === 'op' && t.op === sess.id) && live(t) && canS(t.type) && (!myFacs || (t.lines || []).some(l => myFacs.includes(l.loc) || myFacs.includes(l.to)))); /* R337: live entries in the staff member's facilities only */
+  if (seen && fresh.length) N.push({ c: 'st-ok', t: `${fresh.length} new entr${fresh.length > 1 ? 'ies' : 'y'} by your team since you last looked`, go: () => { if (admin) { location.hash = 'admin/act'; } else location.hash = fresh.some(t => t.type === 'in') && tabOK('inward') ? 'inward' : fresh.some(t => t.type === 'out') && tabOK('outward') ? 'outward' : tabOK('ops') ? 'ops' : 'dashboard'; } }); // staff cannot open the admin page
   return N;
 }
 let NN = [];
@@ -232,7 +232,7 @@ async function drawNt() {
   // Phone / browser
   const wb = $('ntWeb'), wx = $('ntWebX'), hasN = 'Notification' in window, p = hasN ? Notification.permission : 'none';
   wb.hidden = !hasN || p !== 'default';
-  wx.textContent = p === 'granted' ? '✓ Browser pop-ups are on.' : p === 'denied' ? 'This browser blocks pop-ups here. In the Claude app, alerts show inside the app with vibration while it is open.'
+  wx.textContent = p === 'granted' ? '✓ Browser pop-ups are on.' : p === 'denied' ? 'This browser blocks pop-ups here. In EON ERP, alerts show inside the app with vibration while it is open.'
     : hasN ? 'Click Allow for browser pop-ups.' : 'On phone, alerts show inside the app with vibration while it is open.';
 }
 $('ntSeg').onclick = e => { const b = e.target.closest('[data-nt]'); if (b) ntSet(b.dataset.nt === 'on'); };
@@ -271,7 +271,7 @@ function skuFind(q) {
   q = q.trim().toLowerCase(); if (!q) return [];
   const words = q.split(/\s+/), out = [];
   for (const o of V.skus) { if (!o.on) continue;
-    const c = o.code.toLowerCase(), hay = (c + ' ' + o.p.name + ' ' + (o.p.color || '') + ' ' + (o.p.brand || '') + ' ' + o.s).toLowerCase();
+    const c = o.code.toLowerCase(), hay = (c + ' ' + o.p.name + ' ' + (o.p.color || '') + ' ' + (o.p.brand || '') + ' ' + (o.p.cat || '') + ' ' + (o.p.mkt || '') + ' ' + ((o.p.skuS || {})[o.s] || '') + ' ' + Object.keys(o.p.alias || {}).filter(a => (o.p.alias || {})[a] === o.s).join(' ') + ' ' + o.s).toLowerCase(); /* R254: marketplace SKU, old codes, style id, category */
     if (!words.every(w => hay.includes(w))) continue;
     out.push([c === q ? 0 : c.startsWith(q) ? 1 : c.includes(q) ? 2 : 3, o]); }
   return out.sort((a, b) => a[0] - b[0] || cmp(a[1].code, b[1].code)).slice(0, 40).map(x => x[1]);

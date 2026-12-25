@@ -134,10 +134,10 @@ function rMoves(type) {
   if (isIn) { const zb = $('inZero'), zn = seeMoney ? zeroCount() : 0; if (!seeMoney) inZero = false;
     zb.hidden = !seeMoney; zb.classList.toggle('on', inZero); zb.classList.toggle('has', zn > 0); zb.innerHTML = `0${zn ? `<i>${num(zn)}</i>` : ''}`;
     zb.title = inZero ? 'Showing entries with price 0 (all dates). Click again to show all.' : zn ? `${num(zn)} inward entr${zn === 1 ? 'y has' : 'ies have'} buy price 0. Click to show them.` : 'No inward entry with price 0.'; $('inDate').disabled = inZero; }
-  const qty = lr.reduce((a, r) => a + r.qty, 0), skus = new Set(lr.map(r => r.l.pid + '|' + r.s)).size, pend = list.filter(t => t.status === 'pending').length;
+  const qty = lr.reduce((a, r) => a + r.qty, 0), skus = new Set(lr.map(r => r.l.pid + '|' + r.s)).size, pend = list.filter(t => t.status === 'pending').length, fac0 = $(p + 'Fac').value, scoped = fac0 ? liveL.filter(t => (t.lines || []).some(l => l.loc === fac0 || l.to === fac0)) : liveL; /* R237 */
   $(p + 'Sub').innerHTML = isIn
     ? inCards()
-    : `<div class="kpi card c-org"><span class="ico">≋</span><div><small>DISPATCH TRANSACTIONS</small><b>${num(liveL.length)} <span>challans (${num(lr.length)} ${lr.length === 1 ? 'item' : 'items'})${pend ? ` · ${pend} pending` : ''}</span></b></div></div><div class="kpi card c-red"><span class="ico">↗</span><div><small>TOTAL UNITS DISPATCHED</small><b>${num(qty)} <span>units</span></b></div></div>${seeMoney ? `<div class="kpi card c-grn"><span class="ico">₹</span><div><small>SALE VALUE · PROFIT (NET OF RETURNS)</small><b>${inr0(outNet(liveL).v)} <span>· ${inr0(outNet(liveL).p)} profit${outNet(liveL).r ? ' · returns ' + inr0(outNet(liveL).r) : ''}</span></b></div></div>` : ''}`;
+    : `<div class="kpi card c-org"><span class="ico">≋</span><div><small>DISPATCH TRANSACTIONS</small><b>${num(scoped.length)} <span>challans (${num(lr.length)} ${lr.length === 1 ? 'item' : 'items'})${pend ? ` · ${pend} pending` : ''}</span></b></div></div><div class="kpi card c-red"><span class="ico">↗</span><div><small>TOTAL UNITS DISPATCHED</small><b>${num(qty)} <span>units</span></b></div></div>${seeMoney ? `<div class="kpi card c-grn"><span class="ico">₹</span><div><small>SALE VALUE · PROFIT (NET OF RETURNS)</small><b>${inr0(outNet(scoped).v)} <span>· ${inr0(outNet(scoped).p)} profit${outNet(scoped).r ? ' · returns ' + inr0(outNet(scoped).r) : ''}</span></b></div></div>` : ''}`;
   $(p + 'Seg').innerHTML = `<button data-m="challan" class="${segM[type] === 'challan' ? 'on' : ''}" title="Challan wise">Challans <i>${num(list.length)}</i></button><button data-m="sku" class="${segM[type] === 'sku' ? 'on' : ''}" title="Individual SKUs">SKU lines <i>${num(lr.length)}</i></button>`;
   const id = isIn ? 'tIn' : 'tOut', srch = $(p + 'Q').value.trim() || $(p + 'Fac').value || $(p + 'St').value !== 'all', emp = isIn ? (inZero ? 'No inward entry with price 0. 👍' : srch ? 'No challan matches your search / filters.' : 'No inward challans yet. Click “+ Add”.') : srch ? 'No dispatch matches your search / filters.' : 'No dispatch yet. Click “+ Add”.', sv = seeMoney || !isIn;
   if (segM[type] === 'challan') {
@@ -433,7 +433,7 @@ async function delSkus(keys) {
   // Delete needs the Delete right; removing only some sizes of a product is saved as an edit. Checked first, so a refusal cannot leave half of the selection deleted.
   if (!canS('catalog', 'd')) return toast('You do not have permission to delete products.');
   { const cnt = {}; keys.forEach(k => { const p = k.split('|')[0]; cnt[p] = (cnt[p] || 0) + 1; }); if (!canS('catalog', 'e') && Object.entries(cnt).some(([p, n]) => D.products[p] && n < (D.products[p].sizes || []).length)) return toast('Removing only some sizes of a product needs the Products: Edit right. Select all its sizes to delete the product.'); }
-  const used = keys.filter(k => (V.vt[k] || 0) !== 0 || (V.dmg[k] || 0) !== 0);
+  const used = keys.filter(k => V.fac.some(f => (V.stock[k + '|' + f] || 0) !== 0) || (V.vt[k] || 0) !== 0 || (V.dmg[k] || 0) !== 0); /* R227: every facility counts, so +5 and -5 in two places do not cancel */
   if (used.length) return toast(`${used.length} SKU(s) still have stock. Dispatch or adjust it first, or Archive instead.`);
   const inOrd = keys.filter(k => (V.reserved[k] || 0) > 0 || (V.poPend[k] || 0) > 0);
   if (inOrd.length) return toast(`${inOrd.length} SKU(s) are on an open sales / purchase order. Close or change the order first, or Archive instead.`);
@@ -509,12 +509,13 @@ function openGoLive(id) { const p = D.products[id]; if (!p) return; if (!canS('c
   glPid = id; $('glT').textContent = `🚀 Go live: ${p.name}${p.color ? ' · ' + p.color : ''}`; $('glOld').value = p.code; $('glOldB').textContent = p.code;
   $('glNew').value = ''; $('glMkt').value = p.mkt || ''; $('glErr').textContent = ''; $('glPrint').checked = true; glDraw(); $('glDlg').showModal(); $('glNew').focus(); }
 function glDraw() { const p = D.products[glPid]; if (!p) return; const n = $('glNew').value.trim() || '…'; let pcs = 0;
-  $('glMap').innerHTML = p.sizes.slice().sort(sizeSort).map(s => { const q = Math.max(0, V.vt[p.id + '|' + s] || 0); pcs += q;
+  $('glMap').innerHTML = p.sizes.slice().sort(sizeSort).map(s => { const q = Math.max(0, vtOf(p.id + '|' + s) || 0); /* R250: own facilities only for staff */ pcs += q;
     return `<tr><td class="mono">${esc(skuCode(p, s))}</td><td class="ar">→</td><td class="mono"><b>${esc(n)}_${esc(s)}</b></td><td class="n">${num(q)}</td><td class="ok">still scans ✔</td></tr>`; }).join('');
   $('glPcs').textContent = `(${num(pcs)} pcs in stock)`; }
 $('glNew').oninput = glDraw; $('glCancel').onclick = () => $('glDlg').close();
 $('glForm').onsubmit = async e => {
   e.preventDefault(); const p = D.products[glPid], code = $('glNew').value.trim(), err = $('glErr'); err.textContent = ''; if (!p) return;
+  if (!canS('catalog', 'e')) return err.textContent = 'You do not have permission to change product codes.'; /* R226 */
   if (!code) return err.textContent = 'Type the new Myntra / Uniware code.';
   if (/[_\s]/.test(code)) return err.textContent = 'The code cannot contain spaces or “_” (the size is added after “_”).';
   if (code.toLowerCase() === String(p.code).toLowerCase()) return err.textContent = 'This is the current code. Type the new Myntra / Uniware code.';
@@ -648,7 +649,7 @@ const numS = v => String(v ?? '').replace(/[,₹%\s]|Rs\.?|INR/gi, '');
 const MK_SIZE = /^(XXS|XS|S|M|L|XL|XXL|XXXL|[2-9]XL|FS|FREE|FREESIZE|\d{2})$/i;
 function fromMarket(rows) {
   if (!rows.length) return null;
-  const keys = Object.keys(rows[0]).map(k => k.toLowerCase().replace(/[^a-z]/g, ''));
+  const keys = [...new Set(rows.slice(0, 5).flatMap(r => Object.keys(r)))].map(k => k.toLowerCase().replace(/[^a-z]/g, '')); /* R248: headers from the first rows, not only row 1 */
   if (keys.includes('itemcode') || !['skucode', 'sellersku', 'sellerskuid', 'sku'].some(k => keys.includes(k))) return null;
   const src = keys.includes('skutype') || keys.includes('batchgroup') ? 'Unicommerce' : keys.includes('fsn') || keys.includes('listingid') ? 'Flipkart' : keys.includes('styleid') ? 'Myntra' : 'Marketplace';
   const cap = s => String(s || '').toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
@@ -659,7 +660,7 @@ function fromMarket(rows) {
     const m = sku.match(/^(.+?)[_\-]([A-Za-z0-9]+)$/);
     if (!size && m && MK_SIZE.test(m[2])) size = m[2].toUpperCase();
     if (!size) { skipped++; return; }
-    let base = sku; const sfx = new RegExp('[_\\-\\s]' + size.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i'); /* escaped, not stripped */ if (sfx.test(sku)) base = sku.replace(sfx, '');
+    let base = sku; const sizeRe = size.split('').map(c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s_-]*'); const sfx = new RegExp('[_\\-\\s]' + sizeRe + '$', 'i'); /* R248: “FREE SIZE” matches FREESIZE too */ if (sfx.test(sku)) base = sku.replace(sfx, '');
     const code = base.replace(/[_\s]+/g, '-');
     const nm = pick(r, 'itemname', 'productname', 'name', 'title'), plain = !/\d/.test(nm) && nm.split(/\s+/).length <= 4 && nm.toLowerCase() !== 'default';
     let cat = pick(r, 'category', 'articletype', 'producttype'); if (cat.toLowerCase() === 'default') cat = '';
@@ -675,19 +676,21 @@ function fromMarket(rows) {
 }
 function parseBulk(rows) {
   const G = {}, errs = [], warns = [];
+  const canonFac = s => (V.fac || []).find(f => f.toLowerCase() === String(s || '').trim().toLowerCase()) || String(s || '').trim(); // R223: the saved spelling of a facility
   rows.forEach((r, i) => { const code = pick(r, 'itemcode', 'code', 'skuprefix'), name = pick(r, 'itemname', 'name', 'item') || code; if (!code && !name) return;
     let sizes = pick(r, 'size', 'sizes', 'sizevariants').split(/[,|]/).map(s => s.trim()).filter(Boolean); // "S/M" or "L/XL" is one size: only , and | separate sizes (was: / too, which made two sizes and dropped the opening stock)
     if (!code || !sizes.length) return errs.push(`Row ${i + 2}: item code and size are needed.`);
     { const neg = [['buyprice', 'buyrate', 'cost'], ['saleprice', 'sellingprice'], ['mrp']].map(k => [k[0], numS(pick(r, ...k))]).find(([, v]) => v !== '' && !isNaN(+v) && +v < 0); if (neg) return errs.push(`Row ${i + 2}: a price cannot be negative (${neg[0]}).`); } // was: accepted
     { const gv = numS(pick(r, 'gst', 'gstrate')); if (gv !== '' && !(+gv >= 0 && +gv <= 28)) return errs.push(`Row ${i + 2}: GST “${gv}” must be between 0 and 28.`); } // was: accepted
     if (/[_\s]/.test(code)) return errs.push(`Row ${i + 2}: item code “${code}” has a space or “_”.`);
-    { const lc = String(pick(r, 'facility', 'location', 'storagefacility') || '').trim(); if (lc && !facAll().some(f => f.toLowerCase() === lc.toLowerCase())) return errs.push(`Row ${i + 2}: facility “${lc}” is not in your facility list.`); } // was: stock went to the first facility without a word
+    { const lc = String(pick(r, 'facility', 'location', 'storagefacility') || '').trim(); if (lc && !myFacList().some(f => f.toLowerCase() === lc.toLowerCase())) return errs.push(`Row ${i + 2}: facility “${lc}” is not in your facility list.`); } // was: stock went to the first facility without a word
     if (sizes.length > 1 && parseInt(numS(pick(r, 'openingstock', 'opening', 'qty'))) > 0) warns.push(`Row ${i + 2}: opening stock is not added on a row with several sizes. Put one size on each row to add it.`); // was: dropped without a word
     const key = code.toLowerCase(), link = pick(r, 'imagelink', 'imageurl', 'image', 'photolink', 'photourl', 'photo', 'img');
-    const g = G[key] = G[key] || { name, code, cat: pick(r, 'category'), color: pick(r, 'color', 'colour'), brand: pick(r, 'brand', 'vendor', 'vendorbrand'), loc: pick(r, 'facility', 'location', 'storagefacility'),
+    const g = G[key] = G[key] || { name, code, cat: pick(r, 'category'), color: pick(r, 'color', 'colour'), brand: pick(r, 'brand', 'vendor', 'vendorbrand'), loc: canonFac(pick(r, 'facility', 'location', 'storagefacility')),
       hsn: pick(r, 'hsn', 'hsncode'), gst: numS(pick(r, 'gst', 'gstrate')) === '' ? null : +numS(pick(r, 'gst', 'gstrate')), season: pick(r, 'season'), fabric: pick(r, 'fabric'), mkt: pick(r, 'styleid', 'mktstyleid', 'marketplacestyleid'), bin: pick(r, 'rack', 'bin', 'rackbin'),
       reorder: pick(r, 'reorderlevel', 'reorder', 'minstock') === '' ? null : Math.max(0, parseInt(pick(r, 'reorderlevel', 'reorder', 'minstock')) || 0),
       imgUrl: '', imgFile: pick(r, 'imagefile', 'photofile', 'imagename', 'filename'), sizes: [], buy: {}, sale: {}, mrp: {}, open: {}, binS: {}, rk: {}, skuS: {}, row: i + 2 };
+    { const fill = (f, v) => { if ((g[f] === '' || g[f] == null || (Array.isArray(g[f]) && !g[f].length)) && v) g[f] = v; }; /* R247: a later row fills blanks, the first row's values stay */ fill('cat', pick(r, 'category')); fill('color', pick(r, 'color', 'colour')); fill('brand', pick(r, 'brand', 'vendor', 'vendorbrand')); fill('hsn', pick(r, 'hsn', 'hsncode')); fill('season', pick(r, 'season')); fill('fabric', pick(r, 'fabric')); fill('mkt', pick(r, 'styleid', 'mktstyleid', 'marketplacestyleid')); if (g.gst == null && numS(pick(r, 'gst', 'gstrate')) !== '') g.gst = +numS(pick(r, 'gst', 'gstrate')); }
     sizes = sizes.map(s => g.sizes.find(x => x.toLowerCase() === s.toLowerCase()) || s).filter((s, n, a) => a.findIndex(x => x.toLowerCase() === s.toLowerCase()) === n); // "m" after "M" is the same size (the server refuses a size listed twice)
     if (/^https:\/\/\S+$/i.test(link) && !g.imgUrl) g.imgUrl = link; else if (/^http:\/\//i.test(link) && !g.imgUrl) warns.push(`Row ${i + 2}: the photo link is http://, not https://. It was not imported: use the https:// link.`); // was: silently rewritten to https
     if (!g.imgFile) g.imgFile = pick(r, 'imagefile', 'photofile', 'imagename', 'filename');
@@ -695,7 +698,7 @@ function parseBulk(rows) {
     const nb = k => { const v = numS(pick(r, ...k)); if (v !== '' && isNaN(+v)) errs.push(`Row ${i + 2}: “${pick(r, ...k)}” is not a price.`); return +v || 0; };
     const b = nb(['buyprice', 'buyrate', 'cost']), sp = nb(['saleprice', 'sellingprice']), m = nb(['mrp']), op = numS(pick(r, 'openingstock', 'opening', 'qty')), rk = pick(r, 'rack', 'bin', 'rackbin');
     const msku = sizes.length === 1 ? pick(r, 'sku', 'skucode', 'sellersku', 'marketplacesku') : ''; if (msku && msku.toLowerCase() !== (code + '_' + sizes[0]).toLowerCase()) g.skuS[sizes[0]] = msku;
-    sizes.forEach(s => { if (!g.sizes.includes(s)) g.sizes.push(s); if (b) g.buy[s] = b; if (sp) g.sale[s] = sp; if (m) g.mrp[s] = m; if (rk) g.rk[s] = rk; if (rk && rk !== g.bin) g.binS[s] = rk; if (sizes.length === 1 && parseInt(op) > 0) g.open[s] = parseInt(op); }); });
+    sizes.forEach(s => { if (!g.sizes.includes(s)) g.sizes.push(s); if (b) g.buy[s] = b; if (sp) g.sale[s] = sp; if (m) g.mrp[s] = m; if (rk) g.rk[s] = rk; if (rk && rk !== g.bin) g.binS[s] = rk; if (sizes.length === 1 && parseInt(op) > 0) { if (g.open[s]) warns.push(`Row ${i + 2}: size ${s} of ${code} is listed twice with opening stock. Both quantities are added: check the file.`); g.open[s] = (g.open[s] || 0) + parseInt(op); } }); });
   return { groups: Object.values(G), errs, warns };
 }
 // A size typed in another case ("xl" for the saved "XL") is that size: use the saved spelling (was: added as a second size, and the server stopped the whole batch).
@@ -756,7 +759,7 @@ $('bGo').onclick = async () => { let n = 0, dupSkip = 0; const todo = bulk.filte
           if (lines.length) opn.push([lines, lines.map(l => buy[l.size] || 0), ops]);
         } else { const p = strip(ex), np = { ...p, updated: Date.now() };
           if (!photoOnly) { ['name', 'cat', 'color', 'brand', 'loc', 'hsn', 'season', 'fabric', 'mkt', 'imgUrl'].forEach(k => { if (rest[k]) np[k] = rest[k]; }); if (rest.gst != null && !isNaN(rest.gst)) np.gst = rest.gst; if (rest.reorder != null) np.reorder = rest.reorder;
-            np.sizes = [...p.sizes, ...rest.sizes.filter(s => !p.sizes.includes(s))]; np.sale = { ...(p.sale || {}), ...rest.sale }; np.mrp = { ...(p.mrp || {}), ...rest.mrp }; if (Object.keys(rest.skuS || {}).length) np.skuS = { ...(p.skuS || {}), ...rest.skuS }; np.binS = { ...(p.binS || {}) }; if (!np.bin && rest.bin) np.bin = rest.bin; Object.entries(rk || {}).forEach(([sz, v]) => { if (v === np.bin) delete np.binS[sz]; else np.binS[sz] = v; });
+            np.sizes = [...p.sizes, ...rest.sizes.filter(s => !p.sizes.includes(s))]; if (seeMoney) { np.sale = { ...(p.sale || {}), ...rest.sale }; np.mrp = { ...(p.mrp || {}), ...rest.mrp }; } /* R222: selling price and MRP need money rights */ if (Object.keys(rest.skuS || {}).length) np.skuS = { ...(p.skuS || {}), ...rest.skuS }; np.binS = { ...(p.binS || {}) }; if (!np.bin && rest.bin) np.bin = rest.bin; Object.entries(rk || {}).forEach(([sz, v]) => { if (v === np.bin) delete np.binS[sz]; else np.binS[sz] = v; });
             if (Object.keys(buy).length && seeMoney) ops.push(['costs', ex.id, { ...(D.costs[ex.id] ? strip(D.costs[ex.id]) : {}), buy: { ...buyMap(ex.id), ...buy } }]);
             const newS = Object.entries(open).filter(([s]) => !p.sizes.includes(s));
             if (newS.length) { const lines = newS.map(([size, qty]) => ({ pid: ex.id, size, qty, loc: facOf(np.loc) })); opn.push([lines, lines.map(l => buy[l.size] || buyOf(ex.id, l.size) || 0), ops]); } }
@@ -814,7 +817,7 @@ let H = {};
 function histRows() {
   let bal = 0; const r = [], all = $('hAll').checked;
   V.txns.forEach(t => { if (!live(t)) return; const rates = t.type === 'in' || t.type === 'pret' ? lineRates(t) : null; (t.lines || []).forEach((l, i) => { const mine = l.pid === H.pid && l.size === H.s, into = t.type === 'conv' && l.tpid === H.pid && l.tsize === H.s; if (!mine && !into) return;
-    eff(t, l).forEach(([loc, q, sk]) => { if (sk ? !into : !mine) return; if (all ? loc === DMG : loc !== H.loc) return; if (myFacs && loc !== DMG && !myFacs.includes(loc)) return; /* limited staff: their facilities only, as in the ledger list */ bal += q; r.push({ t, l, loc, q, bal, rate: rates ? rates[i] || 0 : +l.rate || 0 }); }); }); });
+    eff(t, l).forEach(([loc, q, sk]) => { if (sk ? !into : !mine) return; if (!all && loc !== H.loc) return; /* R245: all facilities includes Damaged */ if (myFacs && loc !== DMG && !myFacs.includes(loc)) return; /* limited staff: their facilities only, as in the ledger list */ bal += q; r.push({ t, l, loc, q, bal, rate: rates ? rates[i] || 0 : +l.rate || 0 }); }); }); });
   return r;
 }
 function openHist(p, s, loc) { if (!D.products[p]) return toast('This SKU was deleted from the catalog. Its challans are in Inward / Outward.'); H = { pid: p, s, loc: loc || '' }; $('hAll').checked = !loc; drawHist(); if (!$('hDlg').open) $('hDlg').showModal(); }
@@ -823,7 +826,7 @@ function drawHist() {
   $('hHead').innerHTML = `<div class="it">${thumb(p)}<div><h2>${esc(skuCode(p, H.s))} · Stock ledger ${chBadge(p)}</h2>${(p.codeHist || []).length ? `<p class="note">Old codes: ${p.codeHist.map(h => `<b class="mono">${esc(h.code)}_${esc(H.s)}</b> (${esc(CH[h.ch] || '')}${h.from ? ', ' + fD(h.from) : ''} → ${fD(h.to)}${h.by ? ', by ' + esc(nameOf(h.by)) : ''})`).join(' · ')}</p>` : ''}<p class="note">${esc(p.name)} · ${esc(p.brand || '')} · Size ${esc(H.s)} · ${$('hAll').checked ? (myFacs ? 'My facilities' : 'All sellable facilities') : esc(H.loc)} · Balance <b>${num(rows.length ? rows[rows.length - 1].bal : 0)}</b>${V.reserved[k] ? ` · Reserved <b>${num(V.reserved[k])}</b>` : ''}${V.dmg[k] ? ` · Damaged <b>${num(V.dmg[k])}</b>` : ''}${seeMoney ? ` · Unit cost <b>${inr(unitCost(H.pid, H.s))}</b>` : ''}</p></div></div>`;
   const tb = $('tHist'); tb.tHead.innerHTML = `<tr><th>Date & time</th><th>Type</th><th>Challan</th><th>Party</th><th>Facility</th><th class="n">In</th><th class="n">Out</th><th class="n">Balance</th>${seeMoney ? '<th class="n">Rate</th>' : ''}<th>By</th></tr>`;
   tb.tBodies[0].innerHTML = rows.length ? rows.map(r => `<tr><td><b>${esc(fD(r.t.date))}</b><small class="small">${esc(fT(r.t.at))}</small></td><td>${r.q > 0 ? `<span class="pos">${esc(TYPE[r.t.type].n)}</span>` : r.q < 0 ? `<span class="neg">${esc(TYPE[r.t.type].n)}</span>` : esc(TYPE[r.t.type].n)}</td><td><button class="chip ${r.q >= 0 ? 'ch-cin' : 'ch-cout'}" data-view="${esc(r.t.id)}">${esc(r.t.no || '—')}</button></td><td>${esc(r.t.party || r.t.reason || '—')}</td><td>${esc(r.loc)}</td><td class="n pos">${r.q > 0 ? num(r.q) : ''}</td><td class="n neg">${r.q < 0 ? num(-r.q) : ''}</td><td class="n"><b>${num(r.bal)}</b></td>${seeMoney ? `<td class="n">${r.rate ? inr(r.rate) : ''}</td>` : ''}<td>${esc(whoTxt(r.t))}</td></tr>`).join('')
-    : `<tr><td colspan="10" class="empty">No entries for this SKU yet.</td></tr>`;
+    : `<tr><td colspan="${seeMoney ? 10 : 9}" class="empty">No entries for this SKU yet.</td></tr>`;
 }
 $('hAll').onchange = drawHist; $('hClose').onclick = () => $('hDlg').close();
 $('hPdf').onclick = () => { if (!can('export')) return toast('You do not have permission to download.'); /* this button was not covered by the export right */ const p = D.products[H.pid]; if (!p) return; doPdf({ title: 'Stock Ledger ' + skuCode(p, H.s) + ($('hAll').checked ? '' : ' at ' + H.loc), h: ['Date', 'Type', 'Challan', 'Party', 'Facility', 'In', 'Out', 'Balance'].concat(seeMoney ? ['Rate'] : []),
@@ -847,7 +850,7 @@ const pdfDec = x => x.h.map((_, c) => [...x.rows, x.foot || []].some(r => typeof
 function printHtml(x, head, o = {}) {
   const dec = pdfDec(x), cell = (v, c) => esc(typeof v === 'number' ? (dec[c] ? NF2 : NF0).format(v) : v ?? '');
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(x.title)}</title><style>@page{size:${o.portrait ? 'A4 portrait' : 'A4 landscape'};margin:12mm}body{font:12px 'Noto Sans','Noto Sans Devanagari','Noto Sans Gujarati',system-ui,sans-serif;color:#111}h1{font-size:18px;margin:0 0 6px}p{margin:2px 0}table{border-collapse:collapse;width:100%;margin-top:8px}th,td{border:1px solid #bbb;padding:4px 6px;text-align:left}th{background:#4f46e5;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}tr.tot td{background:#eef0ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}.sg{display:flex;justify-content:space-between;margin-top:50px}.sg span{border-top:1px solid #333;padding-top:4px;width:40%}</style></head><body>
-    <h1>${esc(x.title)}</h1>${(head || [`${SET().company || ''}  Generated ${fD(today())}`]).map(l => `<p>${esc(l)}</p>`).join('')}
+    <h1>${esc(x.title)}</h1>${(head || [`${SET().company || ''}  Generated ${fD(srvToday())}`]).map(l => `<p>${esc(l)}</p>`).join('')}
     <table><thead><tr>${x.h.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${x.rows.map(r => `<tr>${r.map((v, c) => `<td>${cell(v, c)}</td>`).join('')}</tr>`).join('')}${x.foot ? /* the total is the last row, printed once (a tfoot repeats on every page); headings keep their colour in print */ `<tr class="tot">${x.foot.map((v, c) => `<td>${cell(v, c)}</td>`).join('')}</tr>` : ''}</tbody></table>
     ${(o.tail || []).map(l => `<p>${esc(l)}</p>`).join('')}${o.sign ? '<div class="sg"><span>Prepared by</span><span>Received / authorised signatory</span></div>' : ''}</body></html>`;
   const w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups for this site to print.');
@@ -858,10 +861,10 @@ async function doPdf(x, head, o = {}) {
   try { await load('pdf'); await load('at'); } catch (e) { return toast('Could not load the PDF tool. Check the connection.'); }
   const doc = new window.jspdf.jsPDF({ orientation: o.portrait ? 'portrait' : 'landscape' }), W = doc.internal.pageSize.getWidth();
   doc.setFontSize(14); doc.setFont(undefined, 'bold'); doc.text(pdfTxt(x.title), 14, 14); doc.setFont(undefined, 'normal'); doc.setFontSize(9); let y = 20;
-  (head || [`${SET().company || ''}  Generated ${fD(today())}${seeMoney ? '' : ' (cost hidden)'}. Amounts in Rs.`]).forEach(l => { doc.text(pdfTxt(l), 14, y); y += 5; });
+  (head || [`${SET().company || ''}  Generated ${fD(srvToday())}${seeMoney ? '' : ' (cost hidden)'}. Amounts in Rs.`]).forEach(l => { doc.text(pdfTxt(l), 14, y); y += 5; });
   const dec = pdfDec(x), pc = (v, c) => typeof v === 'number' ? (dec[c] ? NF2 : NF0).format(v) : pdfTxt(v);
   const body = x.rows.length ? x.rows.map(r => r.map(pc)) : [[{ content: pdfTxt(x.empty || 'Nothing to show.'), colSpan: x.h.length }]]; /* N66 */
-  doc.autoTable({ head: [x.h.map(pdfTxt)], body, showFoot: 'lastPage', /* N63: total once, at the end */ didDrawPage: () => { doc.setFontSize(8); doc.text('Page ' + doc.internal.getNumberOfPages() + ' of {pages}', W - 14, doc.internal.pageSize.getHeight() - 6, { align: 'right' }); }, /* N67 */ foot: x.foot ? [x.foot.map(pc)] : undefined, startY: y + 1, styles: { fontSize: 8 }, headStyles: { fillColor: [79, 70, 229] }, footStyles: { fillColor: [238, 240, 255], textColor: 20 } });
+  doc.autoTable({ head: [x.h.map(pdfTxt)], body, showFoot: 'lastPage', /* N63: total once, at the end */ didDrawPage: () => { doc.setFontSize(8); doc.text('Page ' + doc.internal.getNumberOfPages() + ' of {pages}', W - 14, doc.internal.pageSize.getHeight() - 6, { align: 'right' }); }, /* N67 */ foot: x.foot && x.rows.length ? [x.foot.map(pc)] : undefined, /* R256: no total row under 'Nothing to show.' */ startY: y + 1, styles: { fontSize: 8 }, headStyles: { fillColor: [79, 70, 229] }, footStyles: { fillColor: [238, 240, 255], textColor: 20 } });
   if (typeof doc.putTotalPages === 'function') doc.putTotalPages('{pages}');
   y = doc.lastAutoTable.finalY + 8;
   (o.tail || []).forEach(l => { if (y > doc.internal.pageSize.getHeight() - 16) { doc.addPage(); y = 20; } doc.text(pdfTxt(l), 14, y); y += 5; });
@@ -871,7 +874,7 @@ async function doPdf(x, head, o = {}) {
 async function doXlsx(x) {
   try { await load('xlsx'); } catch (e) { return toast('Could not load the Excel tool. Check the connection.'); }
   const rows = x.rows.length ? x.rows : [[x.empty || 'Nothing to show.']]; /* N6 */
-  const safe = r => r.map(v => typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? "'" + v : v); // text starting with = + - @ is not read as a formula
+  const safe = r => r; // R246: cells are stored as text, so no apostrophe is needed (it showed in Excel)
   const ws = XLSX.utils.aoa_to_sheet([x.h, ...rows.map(safe)].concat(x.foot && x.rows.length ? [x.foot] : [])); ws['!cols'] = x.h.map((h, i) => ({ wch: Math.min(50, Math.max(10, String(h).length + 2, ...rows.slice(0, 300).map(r => String(r[i] ?? '').length + 2))) })); /* N5: columns as wide as their text */
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, String(x.sheet || x.title).replace(/[\\/?*[\]:]/g, '-').replace(/\s+/g, ' ').trim().replace(/^'+|'+$/g, '').trim().slice(0, 31) || 'Sheet1'); /* N4; T85: no leading or trailing apostrophe, never empty */ await save(fname(x.title) + '.xlsx', XLSX.write(wb, { bookType: 'xlsx', type: 'array' }));
 }
@@ -940,7 +943,7 @@ const lblCtx = document.createElement('canvas').getContext('2d');
 // shrink the font until the text fits the width (same size in preview, print and PDF)
 function fitPt(s, pt, w, b) { lblCtx.font = `${b ? 'bold ' : ''}20px Arial, Helvetica, sans-serif`; const mm = lblCtx.measureText(s).width / 20 * pt * .3528; return mm > w * .97 ? Math.max(3.5, pt * w * .97 / mm) : pt; }
 function lblData(k) { const [pid, s] = k.split('|'), p = D.products[pid]; if (!p) return null;
-  return { p, s, code: kCode(k), name: p.name || '', brand: p.brand || '', color: p.color || '', mrp: (p.mrp || {})[s] || 0, sale: saleOf(pid, s), rack: rackOf(p, s), co: (SET().company || '') }; }
+  return { p, s, code: kCode(k), name: p.name || '', brand: p.brand || '', color: p.color || '', mrp: seeMoney ? (p.mrp || {})[s] || 0 : 0, sale: seeMoney ? saleOf(pid, s) : 0, rack: rackOf(p, s), co: (SET().company || '') }; }
 // One label as drawing steps in mm: shared by the design cards, preview, print and PDF
 function lblOps(k, L, F, t, extra) {
   const d = lblData(k); if (!d) return [];
@@ -988,7 +991,7 @@ async function lblPrint(list, fmt, t, F, extra) {
   const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(f);
   f.contentDocument.open(); f.contentDocument.write(html); f.contentDocument.close();
   await new Promise(r => { const imgs = [...f.contentDocument.images]; let n = imgs.length; if (!n) return r(); imgs.forEach(im => im.complete ? --n || r() : (im.onload = im.onerror = () => --n || r())); setTimeout(r, 3000); });
-  f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.parentNode && f.parentNode.removeChild(f), 60000);
+  f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.parentNode && f.parentNode.removeChild(f), 600000); /* R255: time to pick the printer and paper */
 }
 async function labels(list, fmt, t, F, extra) {
   if (!list.length) return;
@@ -1017,7 +1020,7 @@ async function openCodes(keys) {
   if (ks.length > 50 && ks[0].split('|').length < 3 && !await confirm2(`${num(ks.length)} ${ks.length === 1 ? 'SKU is' : 'SKUs are'} ticked`, `Labels will be made for all ${num(ks.length)} ticked SKUs. To print only a few, press Cancel, clear the ticks and tick only those.`, `Yes, all ${num(ks.length)}`)) return;
   QK = ks; LS = lblLoad(); QQ = {}; QK.forEach(k => QQ[k] = 1);
   $('qkOut').value = LS.out; $('qkTxt').value = LS.extra || '';
-  $('qkF').innerHTML = LF.map(([k, l]) => `<label class="ck"><input type="checkbox" data-lf="${k}"${LS.F[k] ? ' checked' : ''}> ${esc(l)}</label>`).join('');
+  $('qkF').innerHTML = LF.filter(([k]) => seeMoney || (k !== 'mrp' && k !== 'price')).map(([k, l]) => /* R229: prices only for money staff */ `<label class="ck"><input type="checkbox" data-lf="${k}"${LS.F[k] ? ' checked' : ''}> ${esc(l)}</label>`).join('');
   lblMode(false); $('qkPrev').innerHTML = '<span class="note">Preview…</span>';
   drawQty(); drawLay(); $('qkDlg').showModal();
   try { await load('bc'); await load('qr'); } catch (e) { $('qkPrev').innerHTML = '<span class="neg">Could not load the barcode tool. Check the connection.</span>'; return; }
@@ -1141,6 +1144,8 @@ async function mergeProds(keepId, dropIds) {
   // 1. every challan / order line, and every piece ID (Aging), points to the kept product
   const ops = []; let moved = 0;
   [['txns', D.txns], ['po', D.po || {}], ['so', D.so || {}], ['tags', D.tags || {}]].forEach(([col, m]) => Object.values(m).forEach(t => { if ((t.lines || []).some(l => dropSet.has(l.pid) || dropSet.has(l.tpid))) { ops.push([col, t.id, { ...strip(t), lines: t.lines.map(l => { let x = dropSet.has(l.pid) ? { ...l, pid: keepId } : l; if (dropSet.has(l.tpid)) x = { ...x, tpid: keepId }; return x; }) }]); if (col !== 'tags') moved++; } }));
+  // R251: Returns Tracker records that point at a merged-away product now point at the kept one
+  Object.entries(D.returns || {}).forEach(([rid, r]) => { if (r && dropSet.has(r.pid)) ops.push(['returns', rid, { ...strip(r), pid: keepId }]); });
   // 2. prices, the extra products removed, the kept one saved: all in one request (all of it is saved, or none of it)
   if (seeMoney) ops.push(['costs', keepId, { ...(D.costs[keepId] ? strip(D.costs[keepId]) : {}), buy }]);
   drops.forEach(P => { ops.push(['products', P.id, null]); if (seeMoney && D.costs[P.id]) ops.push(['costs', P.id, null]); });

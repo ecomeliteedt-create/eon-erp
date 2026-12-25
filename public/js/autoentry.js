@@ -27,9 +27,10 @@ async function pdfPages(file, left) {
   return out; }
 async function addAiFiles(files) {
   $('aiErr').textContent = ''; $('aiMsg').textContent = 'Preparing pages…';
-  for (const f of files) { const left = 6 - AI.pages.length; if (left <= 0) break;
+  let capped = false; for (const f of files) { const left = 6 - AI.pages.length; if (left <= 0) { capped = true; break; }
     try { if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) AI.pages.push(...await pdfPages(f, left)); else if (/^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|gif)$/i.test(f.name)) AI.pages.push(await shrink(f)); }
     catch (x) { $('aiErr').textContent = `Could not read ${f.name}.`; } }
+  if (capped) $('aiErr').textContent = 'Only 6 pages can be read at once. The other pages were not added: read them in a second batch.'; /* R262 */
   (AI.urls || []).forEach(u => URL.revokeObjectURL(u)); AI.urls = AI.pages.map(b => URL.createObjectURL(b)); // one preview per page, freed when the pages change
   $('aiPages').innerHTML = AI.urls.map((u, i) => `<img src="${u}" alt="Page ${i + 1}">`).join('');
   $('aiRead').disabled = !AI.pages.length || !aiCanUse(); $('aiMsg').textContent = AI.pages.length ? `${AI.pages.length} page${AI.pages.length > 1 ? 's' : ''} ready. Press “Read with AI”.` + (aiCanUse() ? '' : ' AI reading is not available for your user.') : '';
@@ -44,7 +45,7 @@ ${known || '(no products yet)'}
 
 Read every item line and return ONLY JSON, no other text:
 {"party":"vendor or customer name, or empty","doc_no":"challan or bill number, or empty","date":"YYYY-MM-DD or empty","lines":[{"sku":"ITEMCODE_SIZE if you can tell, else empty","item_code":"","size":"","item":"name or description as written","qty":0,"rate":0}],"notes":"anything unclear, short"}
-Rules: one line per size. If a line lists several sizes (e.g. "A-433 M-5 L-6 XL-4" or a size grid), split it into one line per size with its own qty. qty = number of pieces (integer). rate = price per piece before tax if shown, else 0. Match item codes to the list above when they clearly match (ignore spaces, dots and case; "A 433" = "A-433"). Do not invent lines. Skip totals, tax and freight lines.`;
+Rules: one line per size. If a line lists several sizes (e.g. "A-433 M-5 L-6 XL-4" or a size grid), split it into one line per size with its own qty. qty = number of pieces (integer). rate = ${SET().incl !== false ? 'price per piece INCLUDING GST, exactly as printed (do not remove GST)' : 'price per piece before tax if shown'}, else 0. Match item codes to the list above when they clearly match (ignore spaces, dots and case; "A 433" = "A-433"). Do not invent lines. Skip totals, tax and freight lines.`;
 }
 function aiMatch(l) {
   const norm = s => String(s || '').toLowerCase().replace(/[\s.]+/g, '').replace(/[–—]/g, '-');
@@ -58,13 +59,13 @@ function aiMatch(l) {
 function drawAiRows() {
   $('aiRows').innerHTML = AI.rows.map((r, i) => { const o = V.skuBy[String(r.code).trim().toLowerCase()];
     return `<tr><td class="ac"><input list="dlSku" data-ai="${i}" data-f="code" value="${esc(r.code)}" placeholder="A-433_XL" aria-label="SKU code"></td><td class="rd">${esc([r.raw.item, r.raw.item_code, r.raw.size].filter(Boolean).join(' · ') || r.raw.sku || '')}</td>
-      <td class="n aq"><input type="number" min="0" inputmode="numeric" placeholder="Qty" data-ai="${i}" data-f="qty" value="${esc(r.qty)}" aria-label="Qty"></td><td class="n ar"><input type="number" min="0" step="0.01" inputmode="decimal" placeholder="Rate ₹" data-ai="${i}" data-f="rate" value="${esc(r.rate || '')}" aria-label="Rate"></td>
+      <td class="n aq"><input type="number" min="0" inputmode="numeric" placeholder="Qty" data-ai="${i}" data-f="qty" value="${esc(r.qty)}" aria-label="Qty"></td><td class="n ar">${seeMoney ? `<input type="number" min="0" step="0.01" inputmode="decimal" placeholder="Rate ₹" data-ai="${i}" data-f="rate" value="${esc(r.rate || '')}" aria-label="Rate">` : '<span class="note">—</span>'}</td>
       <td>${o ? '<span class="pos">✓ Found</span>' : '<span class="neg">Not in catalog</span>'}</td><td><button type="button" class="xs" data-airm="${i}" aria-label="Remove">✕</button></td></tr>`; }).join('') || '<tr><td colspan="6" class="note">No item lines were found on these pages.</td></tr>';
   const ok = AI.rows.filter(r => V.skuBy[String(r.code).trim().toLowerCase()] && +r.qty > 0), pcs = ok.reduce((a, r) => a + (+r.qty || 0), 0);
   $('aiSum').textContent = `${ok.length} of ${AI.rows.length} lines ready · ${num(pcs)} pcs. Fix a red SKU code (pick from the list) or remove the line. Lines not found are left out.`;
   $('aiUse').hidden = false; $('aiUse').disabled = !ok.length; $('aiUse').textContent = AI.into ? `Add ${ok.length} lines to entry` : `Fill ${TYPE[AI.type].n.toLowerCase()} entry (${ok.length} lines)`;
 }
-$('aiRows').addEventListener('change', e => { const t = e.target, i = t.dataset.ai; if (i == null) return; AI.rows[i][t.dataset.f] = t.dataset.f === 'qty' ? Math.max(0, parseInt(t.value) || 0) : t.value; drawAiRows(); }); // pieces are whole numbers (5.5 would be refused at save)
+$('aiRows').addEventListener('change', e => { const t = e.target, i = t.dataset.ai; if (i == null) return; AI.rows[i][t.dataset.f] = t.dataset.f === 'qty' ? Math.max(0, parseInt(t.value) || 0) : t.dataset.f === 'rate' ? Math.max(0, parseFloat(t.value) || 0) : t.value; drawAiRows(); }); /* R225: a rate is never negative */ // pieces are whole numbers (5.5 would be refused at save)
 $('aiRows').addEventListener('click', e => { const b = e.target.closest('[data-airm]'); if (b) { AI.rows.splice(+b.dataset.airm, 1); drawAiRows(); } });
 // The JSON object in the AI answer: the fenced json block if there is one, else the first balanced { ... } that parses (was a greedy regex, which failed on any extra braces).
 function aiJson(txt) {
@@ -99,8 +100,8 @@ $('aiUse').onclick = () => {
   E.lines = E.lines.filter(l => l.pid || l.code);
   ok.forEach(r => { const o = V.skuBy[String(r.code).trim().toLowerCase()], ex = E.lines.find(l => l.pid === o.pid && l.size === o.s);
     // the same SKU at another rate is a second line: the rate of a merged line is never thrown away
-    if (ex && (!r.rate || !ex.rate || +ex.rate === +r.rate)) { ex.qty = (parseInt(ex.qty) || 0) + (+r.qty); if (r.rate && !ex.rate) ex.rate = r.rate; return; }
-    const l = blankLine(); defaults(l, o); l.qty = +r.qty; if (r.rate) l.rate = r.rate; E.lines.push(l); });
+    if (ex && (!r.rate || !ex.rate || +ex.rate === +r.rate)) { ex.qty = (parseInt(ex.qty) || 0) + (+r.qty); if (r.rate && !ex.rate && seeMoney) ex.rate = r.rate; return; }
+    const l = blankLine(); defaults(l, o); l.qty = +r.qty; if (r.rate && seeMoney) l.rate = r.rate; /* R225: staff without money rights do not set rates */ E.lines.push(l); });
   if (!E.lines.length) E.lines.push(blankLine());
   if (party && TYPE[E.type].party && !$('eParty').value) fillPick('eParty', $('eParty').dataset.pick || 'ven', party); if (ref && TYPE[E.type].ref && !$('eRef').value) $('eRef').value = ref; // transfer, damage, adjustment have no party or bill no.: do not fill the hidden boxes
   if (AI.att && !E.att && !$('eAttL').classList.contains('hide')) { E.att = AI.att; drawAtt(); }
