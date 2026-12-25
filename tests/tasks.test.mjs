@@ -217,7 +217,7 @@ await test('delete: the maker or an admin; an assignee is refused; the task and 
   eq((await a.T('ub', 'delete', { id: NOWHERE })).status, 404);
 });
 
-await test('roles: the EDP-only role gets no tasks; a viewer reads but does not change', async () => {
+await test('roles: the EDP-only role has Tasks too (its own tasks only); a viewer reads but does not change', async () => {
   const a = await app();
   const t = await a.make('ua', { title: 'Count rack 4', assignees: ['ve'] });
   eq((await a.G('list?view=mine', 've')).body.tasks.map(x => x.title), ['Count rack 4'], 'a viewer sees the task given to them');
@@ -225,10 +225,12 @@ await test('roles: the EDP-only role gets no tasks; a viewer reads but does not 
   eq((await a.T('ve', 'create', { title: 'x' })).status, 403, 'a viewer cannot create');
   eq((await a.T('ve', 'comment', { id: t.id, text: 'x' })).status, 403);
   eq((await a.T('ve', 'status', { id: t.id, status: 'done' })).status, 403);
-  eq((await a.G('list?view=all', 'ue')).status, 403, 'EDP-only: no list');
-  eq((await a.G('get?id=' + t.id, 'ue')).status, 403, 'EDP-only: no task');
-  eq((await a.T('ue', 'create', { title: 'x' })).status, 403, 'EDP-only: no create');
-  eq((await a.G('projects', 'ue')).status, 403);
+  // Owner rule (Admin company access): Tasks are on for every user of every company, the EDP-only role too.
+  // That user still sees only their own tasks: a task of other people is "not found" for them.
+  eq((await a.G('list?view=all', 'ue')).status, 200, 'EDP-only: the list opens');
+  eq((await a.G('list?view=all', 'ue')).body.tasks.length, 0, 'EDP-only: no task of other people in it');
+  ok((await a.G('get?id=' + t.id, 'ue')).status >= 400, 'EDP-only: a task of other people does not open');
+  eq((await a.G('projects', 'ue')).status, 200);
   eq((await a.G('list', 'none')).status, 401, 'not signed in');
   eq((await a.G('nope', 'ua')).status, 404);
   eq((await a.call('PUT', 'tasks/list', {}, 'ua')).status, 405, 'PUT is refused');

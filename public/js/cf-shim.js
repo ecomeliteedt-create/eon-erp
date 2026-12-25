@@ -228,6 +228,8 @@
     }
     emit('log'); cacheSave(); return true;
   })().catch(e => { logsP = null; throw e; }));
+  /* Admin company access: the newest lines of the activity log, asked for after a save whose log line the server writes (access changes). */
+  window.cfNewLogs = async () => { try { const j = await (await api('logs?limit=30')).json(); for (const [id, data, at] of j.docs || []) if (!(at && (S.at['log|' + id] || 0) > at)) setDoc('log', id, data, at); emit('log'); } catch (e) {} };
   function loop() {
     clearTimeout(pollT);
     const idle = Date.now() - lastUse() > 120000;
