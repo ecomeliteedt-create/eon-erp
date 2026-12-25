@@ -1310,14 +1310,17 @@ html{background:var(--bg);min-height:100%}
 #v-tasks .b-red{min-height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--red);background:var(--solid);color:var(--red);font:inherit;font-weight:600;cursor:pointer}
 #v-tasks .tk-link{color:var(--ind);font-weight:600}
 #v-tasks dialog.tk-dlg,#v-tasks dialog.tk-sheet{width:min(520px,94vw);max-height:92vh;padding:0;border:1px solid var(--line);border-radius:14px;background:var(--solid);color:var(--ink);box-shadow:0 20px 50px rgba(0,0,0,.25)}
-#v-tasks dialog.tk-sheet{margin:auto 0 0;width:min(520px,100vw);border-radius:16px 16px 0 0}
+/* add people: a small centred sheet on desktop (inside the viewport, normal padding); a bottom sheet on phones */
+#v-tasks dialog.tk-sheet{margin:auto;width:min(440px,92vw);max-height:80vh;padding:16px;overflow:auto;border-radius:16px}
+#v-tasks dialog.tk-sheet .tk-dh{padding:0 6px 4px}
+#v-tasks dialog.tk-sheet .tk-dh h2{font-size:18px;line-height:1.3}
+#v-tasks .tk-lb>.tk-btn{align-self:flex-start}
 #v-tasks dialog::backdrop{background:rgba(10,15,30,.45)}
 #v-tasks .tk-form{padding:16px;display:flex;flex-direction:column;gap:12px;max-height:92vh;overflow:auto}
 #v-tasks .tk-form .tk-dh h2{font-size:18px}
 #v-tasks .tk-form .tk-foot{justify-content:flex-end}
 #v-tasks .tk-lb{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:13px}
 #v-tasks .tk-row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
-#v-tasks .tk-sheet{padding:14px}
 #v-tasks .tk-sheet .tk-foot{padding:10px 0 0}
 #v-tasks .tk-pplist{display:flex;flex-direction:column;max-height:60vh;overflow:auto;margin-top:6px}
 #v-tasks .tk-pr{display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 6px;border-bottom:1px solid var(--line);font-size:15px;cursor:pointer}
@@ -1350,6 +1353,7 @@ html{background:var(--bg);min-height:100%}
   #v-tasks .tk-row .muted{max-width:none}
   #v-tasks .tk-row2{grid-template-columns:minmax(0,1fr)}
   #v-tasks dialog.tk-dlg{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0;border:0}
+  #v-tasks dialog.tk-sheet{margin:auto 0 0;width:100vw;max-width:100vw;max-height:80dvh;border-radius:16px 16px 0 0}
   #v-tasks dialog.tk-dlg .tk-form{max-height:none;height:100%}
   #v-tasks .tk-det{padding:12px}
   #v-tasks .tk-title{font-size:20px}

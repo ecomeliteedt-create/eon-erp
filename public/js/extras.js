@@ -173,7 +173,7 @@ function closeDlg(d) {
   if (b) b.click(); else d.close();
 }
 document.querySelectorAll('dialog').forEach(d => {
-  if (d.querySelector(':scope > .dxw')) return;
+  if (d.querySelector(':scope > .dxw') || d.matches('.tk-dlg, .tk-sheet')) return; /* Tasks dialogs bring their own ✕ / Cancel: no second close button */
   const w = document.createElement('div'); w.className = 'dxw';
   w.innerHTML = '<button type="button" class="dx" tabindex="-1" aria-label="Close" title="Close (Esc)">✕</button>'; /* not the first stop: Enter in a dialog must not close it */
   w.firstChild.onclick = e => { e.preventDefault(); e.stopPropagation(); closeDlg(d); };

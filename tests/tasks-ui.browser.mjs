@@ -291,6 +291,38 @@ for (const w of [390, 360, 820, 1366]) {
   ok(errors.length === 0, 'theme/language: no JS errors ' + errors.join(' | '));
   await close(); }
 
+/* 11. New task dialog and add-people sheet: one close control, no stray red marker, sheet inside the viewport, no sideways scroll */
+const FIX_SHOTS = '/home/user/chat-ui/tasks-build/fix';
+fs.mkdirSync(FIX_SHOTS, { recursive: true });
+for (const w of [1366, 1919]) {
+  const { page, errors, close } = await open(w, 900);
+  await page.locator('#tkNew').click(); await page.waitForTimeout(200);
+  const closes = await page.evaluate(() => [...document.querySelectorAll('#tkNewDlg button')].filter(b => /^(close|✕)$/i.test(b.getAttribute('aria-label') || b.textContent.trim()) && !b.closest('.tk-items') && !b.closest('#tkNAss')).length);
+  eq(closes, 1, `New task dialog has exactly one close control at ${w}`);
+  const marks = await page.evaluate(() => [...document.querySelectorAll('#tkNewDlg *')].filter(e => {
+    const cs = getComputedStyle(e), pa = getComputedStyle(e, '::after'), pb = getComputedStyle(e, '::before');
+    const bad = c => c && c !== 'none' && c !== 'normal';
+    return bad(pa.content) || bad(pb.content) || /\b(req|required|dot|star|marker)\b/i.test(String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className)); }).map(e => e.tagName + '.' + e.className));
+  eq(marks, [], `no stray marker or red dot in the New task form at ${w}`);
+  ok(await noSideScroll(page), `New task dialog: no sideways scroll at ${w}`);
+  await page.locator('#tkNAddP').click(); await page.waitForTimeout(250);
+  const sheet = await page.evaluate(() => { const r = document.getElementById('tkPplDlg').getBoundingClientRect(); const d = document.getElementById('tkPplOk').getBoundingClientRect(); const c = document.getElementById('tkPplCancel').getBoundingClientRect();
+    const inside = q => q.left >= 0 && q.top >= 0 && q.right <= innerWidth && q.bottom <= innerHeight; const row = document.querySelector('#tkPplList .tk-pr').getBoundingClientRect();
+    return { sheetIn: inside(r), doneIn: inside(d) && d.width > 0, cancelIn: inside(c), rowIn: inside(row), title: document.querySelector('#tkPplDlg h2').getBoundingClientRect().left - r.left }; });
+  ok(sheet.sheetIn, `add-people sheet fully inside the viewport at ${w}`);
+  ok(sheet.doneIn && sheet.cancelIn && sheet.rowIn, `add-people Done, Cancel and first row visible at ${w}`);
+  ok(sheet.title >= 8, `add-people title has padding at ${w} (offset ${sheet.title})`);
+  ok(await noSideScroll(page), `add-people sheet: no sideways scroll at ${w}`);
+  await page.screenshot({ path: path.join(FIX_SHOTS, `tasks-new-sheet-${w}.png`) });
+  ok(errors.length === 0, `new task and sheet: no JS errors at ${w} ${errors.join(' | ')}`);
+  await close(); }
+for (const w of [390, 360, 820, 1366, 1919]) {
+  const { page, close } = await open(w, 800);
+  await page.locator('#tkNew').click(); await page.waitForTimeout(150);
+  ok(await noSideScroll(page), `no sideways scroll with New task open at ${w}`);
+  await page.evaluate(() => document.getElementById('tkNewDlg').close());
+  await close(); }
+
 console.log(`tasks-ui browser: ${pass} passed, ${fail} failed`);
 await browser.close(); srv.close();
 process.exit(fail ? 1 : 0);
