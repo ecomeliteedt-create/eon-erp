@@ -10,7 +10,8 @@ const src = f => readFileSync(path.join(root, 'public/js', f), 'utf8');
 
 // Cut one top-level function (by brace matching) or one one-line const out of a browser file.
 function cut(text, name) {
-  const fi = text.indexOf('function ' + name + '('), ci = text.search(new RegExp('\\n(const|let) ' + name + ' = '));
+  let fi = text.indexOf('function ' + name + '('); if (fi >= 6 && text.slice(fi - 6, fi) === 'async ') fi -= 6; // keep 'async'
+  const ci = text.search(new RegExp('\\n(const|let) ' + name + ' = '));
   if (fi >= 0) { let i = text.indexOf('{', fi), d = 0; for (; i < text.length; i++) { if (text[i] === '{') d++; else if (text[i] === '}' && --d === 0) break; } return text.slice(fi, i + 1); }
   if (ci >= 0) return text.slice(ci + 1, text.indexOf('\n', ci + 1));
   return null;
@@ -86,6 +87,29 @@ await test('bug 61 and 73 and 69: the source change is present (shim sends the c
 
 await test('bug 67: a failed IndexedDB open is not kept (retried next time)', async () => {
   ok(/q\.onerror = \(\) => \{ idbP = null; rej\(q\.error\); \}/.test(src('cf-shim.js')), 'onerror resets the cached promise');
+});
+
+await test('bug 57: renaming or merging a facility also rewrites the return facility (rf) of damaged sales returns', async () => {
+  const putted = [];
+  const D = { txns: { t1: { id: 't1', lines: [{ loc: 'Damaged', rf: 'Shop Old', qty: 1 }] }, t2: { id: 't2', lines: [{ loc: 'Shop Keep', qty: 2 }] } }, tags: {}, ops: {}, products: {}, store: {} };
+  const b = load(['admin.js'], ['ssMove'], { D, ssSelfTransferBad: () => false, strip: x => { const { id, ...r } = x; return r; }, putMany: async ops => { putted.push(...ops); }, window: {}, logIt: () => {} });
+  await b.ssMove('Shop Old', 'Shop New');
+  eq(putted.length, 1, 'only the entry that names the old facility is rewritten');
+  eq(putted[0][2].lines[0].rf, 'Shop New', 'rf moves to the new name');
+  eq(putted[0][2].lines[0].loc, 'Damaged', 'the damaged place itself is kept');
+});
+
+await test('bug 60, 70, 74, 75, 76, 79, 82, 84, 68: source checks for the fixes that need a browser page', async () => {
+  eq(/lf\(l\) === f/.test(src('views.js')), true, 'stock operations filter uses the return facility');
+  eq(/facHas\(x\.was \|\| x\.n\)/.test(src('admin.js')), true, 'facility removal refused for any stock line');
+  eq(/No SKU in this report needs an order/.test(src('reports.js')), true, 'empty reorder PO shows a message');
+  eq(/realDay\(from\)/.test(src('aging.js')), true, 'rent start date is a real calendar date');
+  eq(/logIt\('Holding cost: removed rent line from '/.test(src('aging.js')), true, 'holding rent removal is logged');
+  eq(/if \(!isFinite\(a0\)\) return ''/.test(src('aging.js')), true, 'passbook guard');
+  eq(/aiF = \(\(\$\('dbFac'\) \|\| \{\}\)\.value\)/.test(src('reports.js')) || /const aiF = /.test(src('reports.js')), true, 'AI facts use the Dashboard facility');
+  eq(/q\.onblocked/.test(src('cf-shim.js')), true, 'IndexedDB blocked is handled');
+  eq(/seq = S\.seq;/.test(src('cf-shim.js')), true, 'cache seq read inside the save step');
+  eq(/toast\('This screen could not be shown/.test(src('core.js')), true, 'a screen error is shown to the user');
 });
 
 done();
