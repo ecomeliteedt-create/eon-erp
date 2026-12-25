@@ -120,7 +120,7 @@ const cnt = (page, sel) => page.locator(sel).count();
   ok(await page.evaluate(() => location.hash === '#tasks'), 'top tab Tasks sets #tasks');
   ok(await page.locator('#v-tasks').isVisible(), 'top tab opens the Tasks view');
   const tabs = await page.locator('#tabs a').allInnerTexts();
-  eq(tabs.indexOf('Tasks'), tabs.indexOf('Orders') + 1, 'Tasks tab sits right after Orders');
+  eq(tabs.indexOf('Tasks'), tabs.indexOf('Chat') + 1, 'Tasks tab sits right after Chat');
   ok(errors.length === 0, 'desktop: no JS errors ' + errors.join(' | '));
   await close(); }
 { const { page, errors, close } = await open(390, 800, { hash: '#dashboard' });
