@@ -30,7 +30,7 @@ const tkPost = (p, b) => cfApi('tasks/' + p, { method: 'POST', body: JSON.string
 const tkShiftM = (m, n) => { let [y, mo] = m.split('-').map(Number); mo += n; while (mo < 1) { mo += 12; y--; } while (mo > 12) { mo -= 12; y++; } return y + '-' + pad(mo); };
 
 /* what the chips and rail count, from the whole list of this project */
-function tkCounts() { const a = TK.all, me = tkMe(); return { all: a.filter(t => t.status !== 'done').length, mine: a.filter(tkMine).length, given: a.filter(t => me && t.by_uid === me).length,
+function tkCounts() { const a = TK.all, me = tkMe(); return { all: a.filter(t => t.status !== 'done').length, mine: a.filter(t => tkMine(t) && t.status !== 'done').length, given: a.filter(t => me && t.by_uid === me && t.status !== 'done').length,
   overdue: a.filter(tkOver).length, waiting: a.filter(t => t.status === 'waiting').length, done: a.filter(t => t.status === 'done').length }; }
 /* the tasks on screen: the chip's list (server view), searched, and the waiting chip filtered here */
 function tkVis() { let L = TK.chip === 'waiting' ? TK.all.filter(t => t.status === 'waiting') : TK.list; const q = TK.q.trim().toLowerCase();
@@ -176,7 +176,7 @@ function tkNewProject() { askName('New project name').then(async n => { n = Stri
   try { const j = await tkPost('project', { name: n }); if (j && j.project) { TK.proj = j.project.id; } toast(j && j.existed ? 'That project is already there' : 'Project added'); /* CT91: the same name made before is not called added again */ await tkLoad(true); } catch (e) { toast(tkErr(e)); } }); }
 function tkDetOp(el) { /* detail changes: a single field each */
   const id = TK.open, t = TK.det && TK.det.task; if (!id || !t) return;
-  if (el.id === 'tkDD') { const body = { id, due: el.value }; if (el.value && TK.pendTm) { body.due_time = TK.pendTm; TK.pendTm = ''; } return tkMut('update', body); } // CT55: a time typed before the date goes with the date
+  if (el.id === 'tkDD') { const body = el.value ? { id, due: el.value } : { id, due: '', due_time: '' }; if (el.value && TK.pendTm) { body.due_time = TK.pendTm; TK.pendTm = ''; } return tkMut('update', body); } // CT55: a time typed before the date goes with the date
   if (el.id === 'tkDTm') { if (!t.due && el.value) { TK.pendTm = el.value; return toast('Set the due date: the time is kept until you do.'); } return tkMut('update', { id, due_time: el.value }); }
   if (el.dataset.ritem) { const v = el.value.trim(); if (!v) return tkDraw(); return tkMut('item', { id, item_id: el.dataset.ritem, text: v }); } // CT52: a checklist item renamed
   if (el.id === 'tkDP') return tkMut('update', { id, project_id: el.value });
