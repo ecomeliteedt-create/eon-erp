@@ -1,4 +1,4 @@
-// Tests for the batch 4 bug fixes (server side): EDP lock date, lock rights, task assignees, done-status filter, EDP daily report checks.
+// Tests for the batch 4 bug fixes (server side): EDP lock date, lock rights, task assignees (EDP-only too), done-status filter, EDP daily report checks.
 // Made-up data only. Run: node --no-warnings tests/batch4-server.test.mjs
 import { makeApp, test, eq, ok, done, today } from './harness.mjs';
 import { readFileSync } from 'node:fs';
@@ -44,10 +44,10 @@ await test('R83: staff cannot change an EDP report dated on or before the admin 
   ok(/locked by the admin/.test(JSON.stringify(r.body)), 'message says the date is locked');
 });
 
-await test('R82: a task cannot be assigned to an EDP-only user; a staff user is fine', async () => {
+await test('R82 (replaced by the owner rule: Tasks is for every user): a task can be assigned to an EDP-only user and to a staff user', async () => {
   const a = await base();
-  const bad = await a.call('POST', 'tasks/create', { title: 'Test task one', assignees: ['e1'] }, 'st2');
-  ok(bad.status >= 400, 'EDP-only assignee refused, got ' + bad.status);
+  const edp = await a.call('POST', 'tasks/create', { title: 'Test task one', assignees: ['e1'] }, 'st2');
+  eq(edp.status, 200, 'EDP-only assignee accepted');
   const good = await a.call('POST', 'tasks/create', { title: 'Test task two', assignees: ['staff1'] }, 'st2');
   eq(good.status, 200, 'staff assignee accepted');
 });
