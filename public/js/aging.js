@@ -85,8 +85,10 @@ function agPcs(B) {
 }
 
 function agPeriod() { const t = srvToday(), m = t.slice(0, 7);
-  if (agPer === 'month') return [m + '-01', t]; if (agPer === '30') return [ymd(new Date(pd(t) - 29 * 864e5)), t];
-  if (agPer === 'last') { const d = new Date(pd(m + '-01') - 864e5), lm = ymd(d).slice(0, 7); return [lm + '-01', ymd(d)]; }
+  // batch 2 bug 69: day counts are calendar days (setDate), not 24-hour blocks, so a DST change cannot shift the date
+  const back = (s, n) => { const x = pd(s); x.setDate(x.getDate() - n); return ymd(x); };
+  if (agPer === 'month') return [m + '-01', t]; if (agPer === '30') return [back(t, 29), t];
+  if (agPer === 'last') { const lm = back(m + '-01', 1).slice(0, 7); return [lm + '-01', back(m + '-01', 1)]; }
   if (agPer === 'year') return [t.slice(0, 4) + '-01-01', t]; return ['0000', '9999']; }
 /* a piece returned to the vendor gets its buy price back: only the interest is lost */
 const pcGot = p => p.st === 'pret' ? (+p.buy || 0) : (+p.sale || 0);
@@ -353,7 +355,8 @@ async function hcSave() {
   const bad = x => x !== '' && !(+x >= 0 && isFinite(+x));
   if ([sq, rt, N('hcEl'), N('hcSa'), N('hcOt')].some(bad)) return E('Every amount must be a number, 0 or more.');
   if ((sq !== '') !== (rt !== '')) return E('Enter both the area and the rate.');
-  if (sq !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(from)) return E('Choose the date the rent starts from.');
+  const realDay = s => { const [y, mo, d] = s.split('-').map(Number), x = new Date(Date.UTC(y, mo - 1, d)); return x.getUTCFullYear() === y && x.getUTCMonth() === mo - 1 && x.getUTCDate() === d; }; // batch 2 bug 75: 2026-02-31 is not a date
+  if (sq !== '' && !(/^\d{4}-\d{2}-\d{2}$/.test(from) && realDay(from))) return E('Choose the date the rent starts from.');
   if (!/^\d{4}-\d{2}$/.test(m)) return E('Choose the month of the bills.');
   let rents = (h.rents || []).slice(); const lastR = hcRent(h, '9999');
   if (sq !== '' && !(lastR && +lastR.sqft === +sq && +lastR.rate === +rt && lastR.from <= from)) rents = rents.filter(x => x.from !== from).concat([{ from, sqft: +sq, rate: +rt }]).sort((a, b) => cmp(a.from, b.from));
@@ -362,10 +365,11 @@ async function hcSave() {
   try { await put('costs', '_holding', { ...strip((D.costs || {})._holding || {}), hold: { rents, m: mm, salBy: $('hcBy').value } }); logIt('Holding cost: rent and bills saved'); toast('Rent and bills saved'); } catch (x) { E(failMsg(x)); }
 }
 async function hcDel(from) { const h = HC(); if (!admin || !(await confirm2('Remove this rent line?', `The rent from ${fD(from)} is removed. Days after it use the line before it.`, 'Remove'))) return;
-  try { await put('costs', '_holding', { ...strip((D.costs || {})._holding || {}), hold: { ...h, rents: (h.rents || []).filter(x => x.from !== from) } }); toast('Rent line removed'); } catch (x) { toast(failMsg(x)); } }
+  try { await put('costs', '_holding', { ...strip((D.costs || {})._holding || {}), hold: { ...h, rents: (h.rents || []).filter(x => x.from !== from) } }); toast('Rent line removed'); logIt('Holding cost: removed rent line from ' + fD(from)); } catch (x) { toast(failMsg(x)); } }
 /* passbook of one piece: month by month, what was added */
 function pcBook(p) {
-  const C = hcCalc(), a0 = dayNo(p.since), b0 = p.out ? dayNo(p.out) : C.T, rows = []; let run = +p.buy || 0, a = a0;
+  let a0; try { a0 = dayNo(p.since); } catch (e) { return ''; } if (!isFinite(a0)) return ''; // batch 2 bug 76: a piece with no or a bad 'since' date shows no passbook (no crash)
+  const C = hcCalc(), b0 = p.out ? dayNo(p.out) : C.T, rows = []; let run = +p.buy || 0, a = a0;
   do { const d = hcDay(a), m = d.slice(0, 7), [y, mo] = m.split('-').map(Number), nx = Date.UTC(y, mo, 1) / 864e5, b = Math.min(b0, nx), o = hcPart(p, a, b), add = hcSum(o); run += add; rows.push({ m, days: b - a, o, add, run }); a = b; } while (a < b0 && rows.length < 240);
   const c = pcCost(p), col = { int: '#312e81', rent: '#4f46e5', elec: '#0891b2', sal: '#d97706', oth: '#94a3b8' }, on = HC_K.filter(([k]) => hcOn[k]);
   return `<b class="small">WHERE THE ${esc(inr(c.hold))} WENT</b>${c.hold > 0 ? `<div class="hcbar" role="img" aria-label="${esc(on.map(([k, l]) => l + ' ' + inr(c[k])).join(', '))}">${on.map(([k]) => c[k] > 0 ? `<i style="width:${(c[k] * 100 / c.hold).toFixed(2)}%;background:${col[k]}"></i>` : '').join('')}</div>` : ''}

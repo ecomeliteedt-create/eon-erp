@@ -90,7 +90,8 @@ let zeroC = { dv: -1, n: 0 }; // the 0-price count only changes with the data (D
 const zeroCount = () => { if (zeroC.dv !== DV) zeroC = { dv: DV, n: V.txns.filter(zeroRate).length }; return zeroC.n; };
 function moves(type) {
   const p = type, q = $(p + 'Q').value.trim().toLowerCase(), f = $(p + 'Fac').value, st = $(p + 'St').value, z = type === 'in' && inZero && seeMoney;
-  return V.txns.filter(t => t.type === type && (z ? zeroRate(t) : inRange(p, t.date)) && (!f || (t.lines || []).some(l => l.loc === f)) && (!myFacs || (t.lines || []).some(l => myFacs.includes(l.loc))) /* v1211v: staff see their facilities only */ && (st === 'all' || (st === 'ok' ? live(t) : t.status === st))
+  const lf = l => (l.loc === DMG && l.rf ? l.rf : l.loc); // batch 2 bug 60: a damaged sales return belongs to the facility it came from (rf)
+  return V.txns.filter(t => t.type === type && (z ? zeroRate(t) : inRange(p, t.date)) && (!f || (t.lines || []).some(l => lf(l) === f)) && (!myFacs || (t.lines || []).some(l => myFacs.includes(lf(l)))) /* v1211v: staff see their facilities only */ && (st === 'all' || (st === 'ok' ? live(t) : t.status === st))
     && (!q || [t.no, t.party, t.ref, t.note, ...(t.lines || []).map(l => { const pr = D.products[l.pid]; return pr ? skuCode(pr, l.size) + ' ' + pr.name : ''; })].join(' ').toLowerCase().includes(q)));
 }
 function lineRows(list, fac) { const r = []; list.forEach(t => { const rates = t.type === 'in' || t.type === 'pret' ? lineRates(t) : null; (t.lines || []).forEach((l, i) => { if (fac && l.loc !== fac) return; if (myFacs && !myFacs.includes(l.loc)) return; const p = D.products[l.pid] || { name: '(deleted)', code: '?' };

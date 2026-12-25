@@ -16,7 +16,7 @@ async function chatApp() {
   a.seed('roles', 'edponly', { name: 'EDP Only', rights: { edp: 'vae' } });
   a.seed('ops', 'ua', { name: 'Asha Test', role: 'staff' });
   a.seed('ops', 'ub', { name: 'Bala Test', role: 'staff' });
-  a.seed('ops', 'uc', { name: 'Chitra Test', role: 'viewer' });
+  a.seed('ops', 'uc', { name: 'Chitra Test', role: 'staff' }); // batch 2: chat fixtures use staff (a view-only role has no chat write right, see batch2-server.test.mjs)
   a.seed('ops', 'ud', { name: 'Dev Test', role: 'nochat' });
   a.seed('ops', 'ue', { name: 'Esha Test', role: 'edponly' });
   a.seed('ops', 'ux', { name: 'Admin Test', role: 'admin' });

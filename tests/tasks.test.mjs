@@ -64,7 +64,7 @@ await test('list views: mine, given, overdue, done, all (the same rules for ever
   eq((await a.G('list?view=mine&status=done', 'ua')).body.tasks.length, 0, 'status filter');
   eq((await a.G('list?view=all&status=done', 'ua')).body.tasks.map(t => t.title), ['Call the vendor'], 'status filter with all');
   const p = (await a.T('ua', 'project', { name: 'Stores' })).body.project;
-  await a.T('ua', 'update', { id: vendor.id, project_id: p.id });
+  await a.T('ub', 'update', { id: vendor.id, project_id: p.id }); // the creator (ub) moves it; an assignee may not
   eq((await a.G('list?view=all&project=' + p.id, 'ua')).body.tasks.map(t => t.project_name), ['Stores'], 'project filter');
 });
 

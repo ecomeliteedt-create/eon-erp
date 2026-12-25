@@ -410,11 +410,11 @@ await test('chat: only members can see, read, post or fetch a photo', async () =
   for (const who of ['uc', 'ux', 'admin']) { // another user, an admin, the super admin
     eq((await a.poll(who)).chats.length, 0, who + ': not in the list');
     eq((await a.G('msgs?c=' + c, who)).status, 404, who + ': cannot read');
-    eq((await a.P('send', { c, text: 'let me in' }, who)).status, 404, who + ': cannot post');
+    eq((await a.P('send', { c, text: 'let me in' }, who)).status, who === 'uc' ? 403 : 404, who + ': cannot post (a view-only user is refused for its role)');
     eq((await a.G('img/' + m.id, who)).status, 404, who + ': cannot fetch the photo');
     eq((await a.P('read', { c, id: m.id }, who)).status, 404, who + ': cannot mark read');
-    eq((await a.P('del', { id: m.id }, who)).status, 404, who + ': cannot delete');
-    eq((await a.P('edit', { c, name: 'Mine now' }, who)).status, 404, who + ': cannot change');
+    eq((await a.P('del', { id: m.id }, who)).status, who === 'uc' ? 403 : 404, who + ': cannot delete');
+    eq((await a.P('edit', { c, name: 'Mine now' }, who)).status, who === 'uc' ? 403 : 404, who + ': cannot change');
     eq((await a.P('leave', { c }, who)).status, 404, who + ': cannot leave');
     eq((await a.poll(who, 0, c)).msgs.length, 0, who + ': no messages through the poll');
   }
@@ -451,7 +451,7 @@ await test('chat: groups, who may change them, leaving', async () => {
   await a.say(g, 'ua', 'after removal');
   eq((await a.poll('uc', gone.v)).chats.length, 0, 'and hears nothing more');
   eq((await a.G('msgs?c=' + g, 'uc')).status, 404, 'a removed member cannot read');
-  eq((await a.P('send', { c: g, text: 'still here?' }, 'uc')).status, 404, 'a removed member cannot post');
+  eq((await a.P('send', { c: g, text: 'still here?' }, 'uc')).status, 403, 'a removed member (a view-only user here) cannot post');
   eq((await a.poll('uc')).chats.length, 0, 'a fresh list does not show it');
   eq((await a.P('edit', { c: g, remove: ['ua'] }, 'ua')).status, 400, 'use Leave for yourself');
   eq((await a.P('leave', { c: g }, 'ua')).status, 200, 'the creator leaves');
@@ -531,11 +531,11 @@ await test('chat: the chat right (on by default, off when unticked, EDP-only use
   eq((await a.G('poll', 'uz')).status, 401, 'a paused user');
   const ppl = (await a.G('people', 'ua')).body.people.map(x => x.id).sort();
   eq(ppl, ['ub', 'uc', 'ue', 'ux'], 'people: active users with chat, not me');
-  // a view-only user chats too
-  const c = await a.open('uc', 'ua'); eq((await a.P('send', { c, text: 'from a viewer' }, 'uc')).status, 200);
+  // batch 2 bug 96: a view-only user (chat 'v') reads chat but cannot post; the write right is needed
+  const c = await a.open('uc', 'ua'); eq((await a.P('send', { c, text: 'from a viewer' }, 'uc')).status, 403, 'view-only cannot send');
   // a user with only the EDP right, chat on by default: chat works, and nothing else opens
   const e = await a.open('ue', 'ua'); eq((await a.P('send', { c: e, text: 'from EDP' }, 'ue')).status, 200);
-  eq((await a.poll('ua')).chats.length, 2);
+  eq((await a.poll('ua')).chats.length, 1, 'the view-only user could not open a chat (only the EDP user has one)');
   const s = await a.call('GET', 'sync?since=0', null, 'ue'), cols = new Set(s.body.docs.map(d => d[0]));
   ok(!cols.has('products') && !cols.has('txns'), 'still no stock data');
   ok(/\+eo/.test((await a.call('GET', 'me', null, 'ue')).body.lv), 'still an EDP-only user');

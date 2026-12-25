@@ -109,9 +109,12 @@ function rightsOf(o, rd) {
     if (o.perms.cancel) TXN_SCR.forEach(k => { if (R[k] && !R[k].includes('d')) R[k] += 'd'; });
     if (o.perms.export === false) X.export = false;
   }
-  if (R.chat == null) R.chat = 'v'; // Team chat: every role has it until the admin unticks it (a role saved before chat came has no entry for it)
+  // Team chat: on for every role until the admin unticks it (a role saved before chat came has no entry for it). Batch 2 bug 96: that
+  // default is full chat (view, add, edit, delete), not view only, so a role with no entry can still post; a role with chat 'v' cannot.
+  const chatSet = R.chat != null;
+  if (!chatSet) R.chat = 'vaed';
   if (role === 'viewer') Object.keys(R).forEach(k => R[k] = R[k].replace(/[aed]/g, ''));
-  const write = Object.values(R).some(v => /[aed]/.test(v || ''));
+  const write = Object.entries(R).some(([k, v]) => /[aed]/.test(v || '') && (k !== 'chat' || chatSet));
   return { R, X, write };
 }
 const has = (u, k, a) => u.level === 'admin' || !!(u.R && (u.R[k] || '').includes(a));
@@ -543,6 +546,8 @@ function priceBad(col, d, was) {
   return null;
 }
 // b1.9: store items were not checked at all, and a store entry could name an item that does not exist or carry any text as its date.
+// batch 2 bug 81: the same item name (spaces and capitals ignored) is not kept twice
+const normItem = s => String(s == null ? '' : s).trim().replace(/\s+/g, ' ').toLowerCase();
 function storeBad(d, was) {
   const w = was || {};
   if (d.name !== w.name && (typeof d.name !== 'string' || !d.name.trim() || d.name.length > 200)) return 'Enter the item name';
@@ -845,6 +850,11 @@ async function write(u, env, request) {
       if (!bad && !was) bad = !(O('store|' + d.item) || ops.some(x => x.col === 'store' && !x.del && x.id === d.item)) ? 'Choose the store item' : !dateOk(d.date) ? 'Enter the date' : null; // b1.9
       if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'store' && !bulk) { const bad = storeBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
+    if (col === 'store' && !bulk && d.active !== false && (!was || normItem(was.name) !== normItem(d.name))) { // batch 2 bug 81: checked on the server too, not only in the browser
+      const { results: sr } = await env.DB.prepare("SELECT id, data FROM docs WHERE col = 'store' AND deleted = 0").all();
+      const taken = (sr || []).some(r => { if (String(r.id) === String(o.id)) return false; const x = JSON.parse(r.data) || {}; return x.active !== false && normItem(x.name) === normItem(d.name); });
+      if (taken) return fail(400, 'invalid_argument', 'A store item named ' + d.name + ' already exists');
+    }
     if (!bulk && (col === 'po' || col === 'so')) { const bad = orderFieldsBad(d, was, (O('settings|main') || {}).facs); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'returns') { const bad = returnBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'edp' && !bulk) { const bad = edpBad(d, o.id) || (u.level !== 'admin' && (!was || was.date !== d.date) && d.date > new Date(now + 19800000 + 86400000).toISOString().slice(0, 10) ? 'The date is in the future' : null); if (bad) return fail(400, 'invalid_argument', bad); }
@@ -1209,6 +1219,7 @@ async function chatLeave(u, env, b) {
 }
 // More routes: CHAT_GET.name = async (u, env, url, parts) => Response for GET /api/chat/name[/...]; CHAT_POST.name = async (u, env, body) => Response.
 // Each must call chatRoom() / chatOfMsg() itself before it reads or changes anything of a chat.
+const CHAT_WRITE = new Set(['send', 'open', 'group', 'edit', 'del', 'react', 'pin', 'fwd', 'task', 'taskset', 'pollnew', 'vote', 'pollclose', 'dann']); // writes that need the chat 'a' (add) right; read, leave, emute and typing stay open to a view-only role
 const CHAT_GET = {}, CHAT_POST = { send: chatSend, read: chatRead, del: chatDel, open: chatOpen, group: chatGroup, edit: chatEdit, leave: chatLeave };
 // ---- chat a: files and voice notes ----
 // A file or a voice note is a message of kind 'file' / 'voice'. Its bytes are kept as base64 text in chat_files, cut into pieces of
@@ -1798,6 +1809,8 @@ async function chat(u, env, request, url, parts) {
   if (request.method !== 'POST') return fail(405, 'method_not_allowed', 'Use POST', { allow: 'POST' });
   const F = Object.prototype.hasOwnProperty.call(CHAT_POST, b) ? CHAT_POST[b] : null; // only the routes in the table ('constructor', 'toString' are not routes)
   if (!F) return fail(404, 'not_found', 'Unknown');
+  // Batch 2 (bug 96): a chat 'v' (view only) role may not write. Posting, editing, deleting, reacting, pinning, polls, tasks and forwards need 'a'.
+  if (CHAT_WRITE.has(b) && !has(u, 'chat', 'a')) return fail(403, 'permission_denied', 'Your role can view chat, not write in it');
   let j; try { j = await request.json(); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
   if (!j || typeof j !== 'object' || Array.isArray(j)) return fail(400, 'invalid_argument', 'Bad request');
   return await F(u, env, j);
@@ -1957,6 +1970,7 @@ async function taskUpdate(u, env, b) {
   if (typeof b.id !== 'string' || !b.id) return taskErr('Bad task id');
   const was = await taskOf(env, u, b.id); if (!was) return taskGone();
   if (b.status !== undefined) return taskErr('Change the status with /api/tasks/status');
+  const creatorOrAdmin = u.level === 'admin' || was.by_uid === u.op; // batch 2 bug 98: an assignee may not rename, re-date or unassign the others
   const r = await taskVals(env, b, was); if (r.err) return taskErr(r.err);
   const o = r.v, now = Date.now(), st = [], acts = [];
   const pname = async id => id ? String(((await env.DB.prepare('SELECT name FROM task_projects WHERE id = ?1').bind(id).first()) || {}).name || '') : '';
@@ -1977,6 +1991,7 @@ async function taskUpdate(u, env, b) {
     o.assignees.forEach(a => st.push(env.DB.prepare('INSERT OR IGNORE INTO task_assignees (task_id, uid) VALUES (?1, ?2)').bind(was.id, a.uid)));
   }
   if (!acts.length) return json({ task: (await taskLoad(env, was.id, false)).task }); // nothing changed: nothing is written
+  if (!creatorOrAdmin) return fail(403, 'permission_denied', 'Only the task creator or an admin can change the task. Assignees can change the status, tick the checklist and comment.');
   st.unshift(env.DB.prepare('UPDATE tasks SET title = ?1, description = ?2, priority = ?3, due = ?4, due_time = ?5, project_id = ?6, repeat = ?7, updated_at = ?8 WHERE id = ?9')
     .bind(m.title, m.description, m.priority, m.due, m.due_time, m.project_id, m.repeat, now, was.id));
   st.push(...acts.map(w => taskActQ(env, was.id, u.op, w, now)));
@@ -1989,11 +2004,20 @@ async function taskStatus(u, env, b) {
   if (typeof b.status !== 'string' || !TASK_STATUS.has(b.status)) return taskErr('Unknown status');
   if (b.status === was.status) return json({ task: (await taskLoad(env, was.id, false)).task });
   const now = Date.now(), done = b.status === 'done', st = [];
+  // batch 2 bug 97: a repeating task makes its next repeat only once, by the one request that moves it from open to done (reopen + done or two clicks no longer repeat twice)
+  // The next repeat is recorded in this task's activity ('next repeat made'): a task that already made one (reopened, then done again) makes no more.
+  let spawnNext = false;
+  if (done && was.repeat && was.repeat !== 'never') {
+    const claim = await env.DB.prepare("UPDATE tasks SET status = 'done', done_at = ?1, updated_at = ?2 WHERE id = ?3 AND status != 'done'").bind(now, now, was.id).run();
+    if (!(claim.meta && claim.meta.changes === 1)) return json({ task: (await taskLoad(env, was.id, false)).task });
+    spawnNext = !(await env.DB.prepare("SELECT 1 AS x FROM task_activity WHERE task_id = ?1 AND what LIKE 'next repeat made%' LIMIT 1").bind(was.id).first());
+  }
   st.push(env.DB.prepare('UPDATE tasks SET status = ?1, done_at = ?2, updated_at = ?3 WHERE id = ?4').bind(b.status, done ? now : null, now, was.id));
   st.push(taskActQ(env, was.id, u.op, done ? 'moved to Done' : was.status === 'done' ? 'reopened, moved to ' + TASK_LBL[b.status] : 'moved to ' + TASK_LBL[b.status], now));
-  if (done && was.repeat && was.repeat !== 'never') { // a repeating task: the next one is made now, due after the day (or week) of this one
+  if (spawnNext) { // a repeating task: the next one is made now, due after the day (or week) of this one
     const ids = JSON.stringify([was.id]), people = (await taskPeopleQ(env, ids).all()).results, items = (await taskItemsQ(env, ids).all()).results;
-    const base = was.due && dateOk(was.due) ? was.due : istToday(), due = addDays(base, was.repeat === 'weekly' ? 7 : 1), nid = taskNew();
+    // batch 2 bug 97: the next due date is counted from the later of the old due date and today, so an overdue repeat is not made overdue again
+    const td = istToday(), base = was.due && dateOk(was.due) && was.due > td ? was.due : td, due = addDays(base, was.repeat === 'weekly' ? 7 : 1), nid = taskNew();
     st.push(env.DB.prepare(`INSERT INTO tasks (id, title, status, priority, due, due_time, project_id, by_uid, created_at, updated_at, done_at, repeat, description, source)
       VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?8, NULL, ?9, ?10, ?11)`).bind(nid, was.title, was.priority, due, was.due_time || '', was.project_id || null, was.by_uid, now, was.repeat, was.description || '', was.source || 'manual'));
     people.forEach(p => st.push(env.DB.prepare('INSERT OR IGNORE INTO task_assignees (task_id, uid) VALUES (?1, ?2)').bind(nid, p.uid)));
