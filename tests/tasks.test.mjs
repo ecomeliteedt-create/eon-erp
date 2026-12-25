@@ -73,7 +73,7 @@ await test('get: the task, comments and activity; a non-member and a missing id 
   const t = await a.make('ua', { title: 'Count rack 4', assignees: ['ub'] });
   await a.T('ub', 'comment', { id: t.id, text: 'Started on shelf A' });
   const g = (await a.G('get?id=' + t.id, 'ub')).body;
-  eq(Object.keys(g).sort(), ['activity', 'comments', 'task']);
+  eq(Object.keys(g).sort(), ['activity', 'activity_more', 'comments', 'task']);
   eq(g.comments.map(c => [c.uid, c.name, c.text]), [['ub', 'Bala Demo', 'Started on shelf A']]);
   eq(g.task.comment_count, 1);
   const nm = await a.G('get?id=' + t.id, 'uc'), missing = await a.G('get?id=' + NOWHERE, 'uc'), junk = await a.G('get?id=nope', 'uc');
@@ -174,7 +174,7 @@ await test('comments: plain text, 500 per task at most, each one an activity row
   eq((await a.T('ub', 'comment', { id: t.id, text: 'x'.repeat(2001) })).status, 400, 'too long');
   eq((await a.T('ub', 'comment', { id: t.id, text: 42 })).status, 400, 'not text');
   const ins = a.DB.raw.prepare('INSERT INTO task_comments (task_id, uid, text, at) VALUES (?, ?, ?, ?)');
-  for (let i = 1; i < 499; i++) ins.run(t.id, 'ua', 'Comment ' + i, Date.now()); // with the one above: 499 comments
+  for (let i = 1; i < 499; i++) ins.run(t.id, 'ua', 'Comment ' + i, Date.now() - 3600000); // with the one above: 499 comments (written an hour ago: the per-minute limit of R23 is not what is tested here)
   eq(a.DB.raw.prepare('SELECT COUNT(*) AS n FROM task_comments WHERE task_id = ?').get(t.id).n, 499);
   const last = await a.T('ua', 'comment', { id: t.id, text: 'The 500th' });
   eq(last.status, 200, 'the 500th is fine');
@@ -217,7 +217,7 @@ await test('delete: the maker or an admin; an assignee is refused; the task and 
   eq((await a.T('ub', 'delete', { id: NOWHERE })).status, 404);
 });
 
-await test('roles: the EDP-only role gets no tasks; a viewer reads but does not change', async () => {
+await test('roles: the EDP-only role has Tasks too (its own tasks only); a viewer reads but does not change', async () => {
   const a = await app();
   const t = await a.make('ua', { title: 'Count rack 4', assignees: ['ve'] });
   eq((await a.G('list?view=mine', 've')).body.tasks.map(x => x.title), ['Count rack 4'], 'a viewer sees the task given to them');
@@ -225,10 +225,12 @@ await test('roles: the EDP-only role gets no tasks; a viewer reads but does not 
   eq((await a.T('ve', 'create', { title: 'x' })).status, 403, 'a viewer cannot create');
   eq((await a.T('ve', 'comment', { id: t.id, text: 'x' })).status, 403);
   eq((await a.T('ve', 'status', { id: t.id, status: 'done' })).status, 403);
-  eq((await a.G('list?view=all', 'ue')).status, 403, 'EDP-only: no list');
-  eq((await a.G('get?id=' + t.id, 'ue')).status, 403, 'EDP-only: no task');
-  eq((await a.T('ue', 'create', { title: 'x' })).status, 403, 'EDP-only: no create');
-  eq((await a.G('projects', 'ue')).status, 403);
+  // Owner rule (Admin company access): Tasks are on for every user of every company, the EDP-only role too.
+  // That user still sees only their own tasks: a task of other people is "not found" for them.
+  eq((await a.G('list?view=all', 'ue')).status, 200, 'EDP-only: the list opens');
+  eq((await a.G('list?view=all', 'ue')).body.tasks.length, 0, 'EDP-only: no task of other people in it');
+  ok((await a.G('get?id=' + t.id, 'ue')).status >= 400, 'EDP-only: a task of other people does not open');
+  eq((await a.G('projects', 'ue')).status, 200);
   eq((await a.G('list', 'none')).status, 401, 'not signed in');
   eq((await a.G('nope', 'ua')).status, 404);
   eq((await a.call('PUT', 'tasks/list', {}, 'ua')).status, 405, 'PUT is refused');

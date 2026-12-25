@@ -73,16 +73,16 @@ await test('CT63: poll votes of someone who left the group no longer count; text
   eq(Object.keys((await a.G('msgs?c=' + g, 'ua')).body.msgs.find(m => m.id === p.id).meta.votes), ['ub'], 'the one who left is no longer in the votes');
 });
 
-await test('CT67: a repeat is copied only to people who can still sign in; CT57: the next due date stops at 9999-12-31', async () => {
+await test('CT67: a repeat is copied only to people who can still sign in; CT57: the next due date stops at 2099-12-31 (CT21)', async () => {
   const a = await chatApp();
-  const r = await a.T('ua', 'create', { title: 'Count rack 4', assignees: ['ub', 'uc'], due: '9999-12-31', repeat: 'daily' });
-  eq(r.status, 200, 'a task due 9999-12-31 can be made');
+  const r = await a.T('ua', 'create', { title: 'Count rack 4', assignees: ['ub', 'uc'], due: '2099-12-31', repeat: 'daily' });
+  eq(r.status, 200, 'a task due 2099-12-31 can be made');
   a.set("UPDATE docs SET data = json_set(data, '$.active', 0) WHERE col = 'ops' AND id = 'uc'");
   const s = await a.T('ua', 'status', { id: r.body.task.id, status: 'done' });
-  eq(s.status, 200); eq(s.body.next_task.due, '9999-12-31', 'the next date is capped, not +010000-01-01');
+  eq(s.status, 200); eq(s.body.next_task.due, '2099-12-31', 'the next date is capped, not +010000-01-01');
   eq(s.body.next_task.assignees.map(x => x.uid), ['ub'], 'the deactivated person is not copied');
   const again = await a.T('ua', 'status', { id: s.body.next_task.id, status: 'done' });
-  eq(again.body.next_task.due, '9999-12-31', 'and the one after too');
+  eq(again.body.next_task.due, '2099-12-31', 'and the one after too');
 });
 
 await test('CT92: a deleted person shows as "Former user", not as the internal id', async () => {

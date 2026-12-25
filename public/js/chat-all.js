@@ -52,26 +52,10 @@
     X.upd = upd; upd(); }
 
   /* ----- the row under a tapped message: two actions and "More" on a narrow screen ----- */
-  const KEEP = ['reply', 'x:bfwd', 'x:cted', 'x:cpx', 'copy', 'x:einfo', 'del'];
   function fold() {
     $('tcMsgs').classList.toggle('tcxsel', !!TC.sel && narrow()); // narrow: the actions are a menu list under the message, the other messages fade
     { const r = TC.sel && narrow() && $('tcMsgs').querySelector('.tcb.sel .tca'); if (r && X.seen !== TC.sel) { X.seen = TC.sel; r.scrollIntoView({ block: 'nearest' }); r.closest('.tcb').scrollIntoView({ block: 'nearest' }); } if (!TC.sel) X.seen = 0; }
-    return; // (the two-buttons-and-More row is no longer used)
-    if (X.all && X.all !== TC.sel) X.all = 0;
-    const row = $('tcMsgs').querySelector('.tcb.sel .tca'); if (!row) return;
-    if (X.all === TC.sel) return; // opened with More: all of them, and no More button
-    if (!row.querySelector('.tcxmore')) {
-      const bs = [...row.querySelectorAll('button[data-ma]')]; if (bs.length <= 3 || bs.every(b => b.dataset.ma === 'del' || KEEP.indexOf(b.dataset.ma) > -1 && KEEP.indexOf(b.dataset.ma) < 2) ) return;
-      const keep = new Set(KEEP.filter(k => bs.some(b => b.dataset.ma === k)).slice(0, 2)); keep.add('del'); // Delete (my own message) is always in sight
-      bs.forEach(b => { if (!keep.has(b.dataset.ma)) b.classList.add('tcxhide'); });
-      row.insertAdjacentHTML('beforeend', '<button type="button" class="tcxmore" data-xmore aria-expanded="false">⋯ More</button>');
-    }
   }
-  $('tcMsgs').addEventListener('click', e => { // before chat.js: a tap on More must not close the row
-    const b = e.target.closest('[data-xmore]'); if (!b) return; e.stopPropagation();
-    X.all = TC.sel; const row = b.closest('.tca'), hid = [...row.querySelectorAll('.tcxhide')]; b.remove(); hid.forEach(h => h.classList.remove('tcxhide')); if (hid[0]) hid[0].focus({ preventScroll: true });
-    row.closest('.tcb').scrollIntoView({ block: 'nearest' });
-  }, true);
   /* ----- press and hold a message (a photo too) to open its actions, as in phone messengers; right click does the same on a computer.
      A short tap still works as before (on a photo: opens the photo). ----- */
   { const box = $('tcMsgs'); let tm = 0, x0 = 0, y0 = 0, held = 0;

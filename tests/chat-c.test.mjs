@@ -166,7 +166,7 @@ await test('polls: only members vote or see; leaving takes access away; a delete
   eq((await a.P('vote', { id, opts: [1] }, 'ub')).status, 200);
   await a.P('edit', { c, remove: ['ub'] }, 'ua');
   eq((await a.P('vote', { id, opts: [0] }, 'ub')).status, 404, 'removed: cannot vote'); eq((await a.G('msgs?c=' + c, 'ub')).status, 404);
-  eq((await a.G('msgs?c=' + c, 'uc')).body.msgs.find(m => m.id === id).meta.votes, { ub: [1] }, 'the vote given before stays counted');
+  eq((await a.G('msgs?c=' + c, 'uc')).body.msgs.find(m => m.id === id).meta.votes, {}, 'CT63: the vote of the person who was removed comes off the open poll at once');
   await a.P('leave', { c }, 'ua'); eq((await a.P('pollclose', { id }, 'ua')).status, 404, 'the creator who left cannot close');
   await a.P('edit', { c, add: ['ua'] }, 'uc'); eq((await a.P('del', { id }, 'ua')).status, 200);
   eq((await a.P('vote', { id, opts: [0] }, 'uc')).status, 404, 'deleted'); eq((await a.P('pollclose', { id }, 'ua')).status, 404);
