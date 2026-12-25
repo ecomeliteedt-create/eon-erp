@@ -1426,3 +1426,14 @@ body.ln-on .wrap{padding-bottom:96px}
 .ptlist li>input{flex:1;min-width:0}
 .ptlist li.note{border:0}
 .ptnew{margin-top:6px}
+/* UI 1 navigation: top row EON / EDP / Chat / Tasks (all four the same size and weight); the second row (#tabs) is the EON screens. Active = the light indigo box. */
+.toprow{display:flex;flex-wrap:wrap;gap:4px;padding:5px;margin:0 0 6px;flex:1 0 100%}
+.toprow a{flex:none;padding:9px 16px;border-radius:9px;border:1px solid transparent;color:var(--mute);text-decoration:none;font-weight:600;font-size:14px;white-space:nowrap}
+.toprow a .tcn{margin-left:6px}
+@media(hover:hover){.toprow a:hover{background:var(--indbg);color:var(--ind)}}
+.toprow a.on{background:var(--indbg);color:var(--ind);border-color:light-dark(#c7d2fe,#3b3f80)}
+.toprow a:focus-visible{outline:3px solid var(--ind);outline-offset:1px}
+#tabs a{border:1px solid transparent}
+#tabs a.on{background:var(--indbg);color:var(--ind);border-color:light-dark(#c7d2fe,#3b3f80);box-shadow:none}
+body.gated #topRow a:not(.on){display:none!important}
+@media (max-width:700px){ body:not(.gated):not(.locked) #topRow{display:none} }
