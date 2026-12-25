@@ -49,7 +49,9 @@ function handle(S, method, url, body) {
   const err = (code, msg, st = 400) => [st, { error: { code, message: msg || code } }];
   const find = id => S.tasks.find(t => t.id === id);
   S.log.push(method + ' ' + p + (method === 'POST' ? ' ' + body : ''));
-  if (p === 'chat/people') return jsonOK({ people: PEOPLE });
+  if (p === 'chat/people') return jsonOK({ people: PEOPLE.filter(x => x.id !== ME) });
+  if (p === 'tasks/people') return jsonOK({ people: PEOPLE }); // R81: Tasks has its own list, with me in it
+  if (p === 'tasks/comment-del' && method === 'POST') { const b = JSON.parse(body), t = find(b.id); if (!t) return err('not_found', 'missing', 404); S.comments[t.id] = (S.comments[t.id] || []).filter(c => String(c.id) !== String(b.comment_id)); t.comment_count = S.comments[t.id].length; return jsonOK({ ok: true, task: t }); }
   if (p === 'tasks/projects') return jsonOK({ projects: S.projects });
   if (p === 'tasks/project' && method === 'POST') { const b = JSON.parse(body); const pr = { id: 'p-' + (++S.seq), name: b.name }; S.projects.push(pr); return jsonOK({ project: pr }); }
   if (p === 'tasks/list') {
@@ -321,6 +323,46 @@ for (const w of [390, 360, 820, 1366, 1919]) {
   await page.locator('#tkNew').click(); await page.waitForTimeout(150);
   ok(await noSideScroll(page), `no sideways scroll with New task open at ${w}`);
   await page.evaluate(() => document.getElementById('tkNewDlg').close());
+  await close(); }
+
+/* 10. the pending list of 25 Dec 2026: comment box, comment delete, board columns, my own name in the people list, what an assignee and a viewer can do */
+{ const { page, S, errors, close } = await open(1366);
+  await page.locator('.tk-card[data-id=t3]').click(); await page.waitForTimeout(300);
+  eq(await page.locator('#tkCmT').evaluate(e => e.tagName), 'TEXTAREA', 'CT100: the comment box takes more than one line');
+  await page.locator('#tkCmT').fill('Line one'); await page.locator('#tkCmT').press('Shift+Enter'); await page.locator('#tkCmT').type('Line two');
+  eq((S.comments.t3 || []).length, 0, 'CT100: Shift+Enter does not send');
+  await page.locator('#tkCmT').press('Enter'); await page.waitForTimeout(500);
+  eq((S.comments.t3 || []).map(c => c.text), ['Line one\nLine two'], 'CT100: Enter sends both lines');
+  eq(await page.locator('#tkCmT').inputValue(), '', 'CT71: the box is empty after the comment is saved (a second press cannot send it again)');
+  await page.locator('#tkCmS').click(); await page.waitForTimeout(300); eq((S.comments.t3 || []).length, 1, 'CT71: nothing is sent twice');
+  await page.locator('#tkNewItem').fill('Label the bins'); await page.locator('#tkAddI').click(); await page.waitForTimeout(500);
+  eq(await page.locator('#tkNewItem').inputValue(), '', 'CT71: the new item box is empty after the item is saved');
+  eq(S.tasks.find(t => t.id === 't3').items.filter(i => i.text === 'Label the bins').length, 1);
+  eq(await page.locator('#tkDet .tk-c [data-rmc]').count(), 1, 'CT45: my own comment has Delete');
+  await page.locator('#tkDet .tk-c [data-rmc]').click(); eq((S.comments.t3 || []).length, 1, 'CT45: the first tap only arms it');
+  await page.locator('#tkDet .tk-c [data-rmc]').click(); await page.waitForTimeout(500); eq((S.comments.t3 || []).length, 0, 'CT45: the second tap deletes the comment');
+  ok(await page.locator('#tkDD').getAttribute('max') === '2099-12-31' && await page.locator('#tkDD').getAttribute('min') === '2020-01-01', 'CT21: the due date field has its range');
+  await page.locator('#tkClose').click();
+  // board columns by chip
+  const cols = async () => page.locator('#tkBody .tk-col h3 span').allInnerTexts();
+  eq((await cols()).length, 4, 'CT54: All shows the four columns');
+  await page.locator('#tkChips [data-ch=done]').click(); await page.waitForTimeout(400); eq(await cols(), ['Done'], 'CT54: the Done chip shows the Done column only');
+  await page.locator('#tkChips [data-ch=mine]').click(); await page.waitForTimeout(400); ok(!(await cols()).includes('Done') && (await cols()).length === 3, 'CT54: Mine has no Done column');
+  await page.locator('#tkChips [data-ch=all]').click(); await page.waitForTimeout(400);
+  // the people list
+  await page.locator('#tkNew').click(); await page.waitForTimeout(200); await page.locator('#tkNAddP').click(); await page.waitForTimeout(300);
+  ok((await page.locator('#tkPplList .tk-pr').first().innerText()).includes('Asha Demo'), 'R81: my own name is in the people list, first');
+  ok(S.log.some(l => l === 'GET tasks/people') && !S.log.some(l => l === 'GET chat/people'), 'R81: read from tasks/people');
+  await page.locator('#tkPplCancel').click(); await page.locator('#tkNCancel').click();
+  // a task made by someone else, with no project: what I may change, and the line under the title
+  await page.evaluate(() => { admin = false; }); S.tasks.find(t => t.id === 't7').project_id = ''; S.tasks.find(t => t.id === 't7').project_name = '';
+  await page.locator('.tk-card[data-id=t7]').click(); await page.waitForTimeout(400);
+  const sub = (await page.locator('#tkDet > p.muted').first().innerText()).trim(); ok(/^by /.test(sub) && !sub.startsWith('·'), 'CT140: no stray dot before "by" when there is no project: ' + sub);
+  ok(await page.locator('#tkDD').isDisabled() && await page.locator('#tkDP').isDisabled() && (await page.locator('#tkAddP').count()) === 0, 'R114: a person who did not make the task cannot change its date, project or people');
+  ok(await page.locator('#tkDet button[data-st=done]').isEnabled() && (await page.locator('#tkCmT').count()) === 1, 'R114: but can change the status and comment');
+  await page.evaluate(() => { canWrite = false; TK.shown = ''; tkDraw(); }); await page.waitForTimeout(200);
+  ok(await page.locator('#tkDet button[data-st=done]').isDisabled() && (await page.locator('#tkCmT').count()) === 0 && (await page.locator('#tkNewItem').count()) === 0, 'R114: a viewer reads only');
+  ok(errors.length === 0, 'pending list: no JS errors ' + errors.join(' | '));
   await close(); }
 
 console.log(`tasks-ui browser: ${pass} passed, ${fail} failed`);
