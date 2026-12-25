@@ -30,7 +30,7 @@ const tkPost = (p, b) => cfApi('tasks/' + p, { method: 'POST', body: JSON.string
 const tkShiftM = (m, n) => { let [y, mo] = m.split('-').map(Number); mo += n; while (mo < 1) { mo += 12; y--; } while (mo > 12) { mo -= 12; y++; } return y + '-' + pad(mo); };
 
 /* what the chips and rail count, from the whole list of this project */
-function tkCounts() { const a = TK.all, me = tkMe(); return { all: a.filter(t => t.status !== 'done').length, mine: a.filter(tkMine).length, given: a.filter(t => me && t.by_uid === me).length,
+function tkCounts() { const a = TK.all, me = tkMe(); return { all: a.filter(t => t.status !== 'done').length, mine: a.filter(t => tkMine(t) && t.status !== 'done').length, given: a.filter(t => me && t.by_uid === me && t.status !== 'done').length,
   overdue: a.filter(tkOver).length, waiting: a.filter(t => t.status === 'waiting').length, done: a.filter(t => t.status === 'done').length }; }
 /* the tasks on screen: the chip's list (server view), searched, and the waiting chip filtered here */
 function tkVis() { let L = TK.chip === 'waiting' ? TK.all.filter(t => t.status === 'waiting') : TK.list; const q = TK.q.trim().toLowerCase();
