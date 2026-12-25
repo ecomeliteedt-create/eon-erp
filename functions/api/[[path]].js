@@ -903,6 +903,34 @@ const CHAT_ID = /^[A-Za-z0-9_-]{20}$/, CHAT_NEXT = '(SELECT COALESCE(MAX(ver), 0
 const chatNew = () => b64u(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(15)))); // 120 random bits: a chat id cannot be guessed
 const chatInt = v => { const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,15}$/.test(v) ? +v : NaN; return Number.isSafeInteger(n) && n >= 0 ? n : -1; };
 const chatGone = () => fail(404, 'not_found', 'Chat not found');
+// ---- chat h: earlier messages hidden from a person who is added to a group (again) ----
+// Table chat_h_gap (schema-chat-h.sql): a row (chat, uid, a, b) = this user may not see the messages of this chat with a < id <= b, for good.
+// A person who leaves or is removed gets an OPEN row (a = the chat's newest message then, b = CHAT_H_OPEN). When the person is added again,
+// "Show them the earlier messages" not ticked: the row is closed at the chat's newest message of that moment; ticked: the person's rows are removed.
+// A hidden message is, for that user, a message that does not exist: chatVis() is in chatOfMsg() (everything that starts from a message id),
+// in CHAT_MSG() (the quote of a reply) and in every query that lists messages or something that hangs on one. An admin is no exception.
+// A new query that reads chat_msgs for a user MUST have chatVis() in it.
+const CHAT_H_OPEN = 9007199254740991;
+// SQL: "message row <m> is not hidden from user <uid>" (m = the alias of a chat_msgs row, uid = a parameter such as '?1'). One index read per row.
+const chatVis = (m, uid) => `NOT EXISTS (SELECT 1 FROM chat_h_gap hg WHERE hg.chat = ${m}.chat AND hg.uid = ${uid} AND hg.a < ${m}.id AND ${m}.id <= hg.b)`;
+// The message b.re that a new message answers: its id when it is a message of this chat that the user can see, else 0. (notDel: a deleted one does not count.)
+const chatReOk = async (env, u, c, re, notDel) => { const n = chatInt(re), q = n > 0 ? await env.DB.prepare(`SELECT m.id FROM chat_msgs m WHERE m.id = ?1 AND m.chat = ?2 AND ${chatVis('m', '?3')}` + (notDel ? ' AND m.del = 0' : '')).bind(n, c, u.op).first() : null; return q ? n : 0; };
+// Statements for the batch in which the users `ids` (JSON list) stop being members of chat c; they must run BEFORE the members' rows are marked as gone.
+const chatHLeft = (env, c, ids) => env.DB.prepare(`INSERT INTO chat_h_gap (chat, uid, a, b) SELECT m.chat, m.uid, (SELECT last FROM chat_rooms WHERE id = ?1), ${CHAT_H_OPEN} FROM chat_members m WHERE m.chat = ?1 AND m.gone = 0 AND m.uid IN (SELECT value FROM json_each(?2)) ON CONFLICT(chat, uid, a) DO UPDATE SET b = excluded.b`).bind(c, ids);
+// Statements for the batch in which the users `ids` (JSON list) are added to chat c; they must run BEFORE the members' rows are written.
+// Someone who is a member already is not touched. hist = true: "Show them the earlier messages" (nothing stays hidden from those added).
+// Not ticked: a person who was never in the chat sees nothing up to now (a = 0); a person who left gets the row of the leaving closed. Someone who left
+// before this feature has no such row: the last message they could see is then taken as the newest message that has not changed since they left
+// (chat_msgs.ver <= chat_members.gone). That can only hide too much, never too little: when the LAST messages they saw were reacted to, edited, voted on
+// or deleted after they left, those few are hidden with the rest.
+const chatHAdd = (env, c, ids, hist) => { const notIn = 'uid NOT IN (SELECT uid FROM chat_members WHERE chat = ?1 AND gone = 0)', mine = `chat = ?1 AND uid IN (SELECT value FROM json_each(?2)) AND ${notIn}`;
+  if (hist) return [env.DB.prepare(`DELETE FROM chat_h_gap WHERE ${mine}`).bind(c, ids)];
+  return [env.DB.prepare(`INSERT INTO chat_h_gap (chat, uid, a, b) SELECT m.chat, m.uid, COALESCE((SELECT MAX(x.id) FROM chat_msgs x WHERE x.chat = m.chat AND x.ver <= m.gone), 0), ${CHAT_H_OPEN} FROM chat_members m
+      WHERE m.chat = ?1 AND m.gone > 0 AND m.uid IN (SELECT value FROM json_each(?2)) AND NOT EXISTS (SELECT 1 FROM chat_h_gap g WHERE g.chat = m.chat AND g.uid = m.uid AND g.b = ${CHAT_H_OPEN}) ON CONFLICT(chat, uid, a) DO UPDATE SET b = excluded.b`).bind(c, ids),
+    env.DB.prepare(`INSERT INTO chat_h_gap (chat, uid, a, b) SELECT ?1, value, 0, ${CHAT_H_OPEN} FROM json_each(?2) WHERE value NOT IN (SELECT uid FROM chat_members WHERE chat = ?1) ON CONFLICT(chat, uid, a) DO UPDATE SET b = excluded.b`).bind(c, ids),
+    env.DB.prepare(`UPDATE chat_h_gap SET b = (SELECT last FROM chat_rooms WHERE id = ?1) WHERE b = ${CHAT_H_OPEN} AND ${mine}`).bind(c, ids),
+    env.DB.prepare(`DELETE FROM chat_h_gap WHERE a >= b AND ${mine}`).bind(c, ids)]; }; // nothing was written while they were away: nothing to hide
+// ---- end chat h (the rule itself; its use is marked "chat h" where it is not plain) ----
 // THE membership check: the chat, only for a member of it (null otherwise). Every chat route and every attachment fetch goes through it.
 async function chatRoom(env, u, c) {
   if (typeof c !== 'string' || !CHAT_ID.test(c)) return null;
@@ -910,7 +938,7 @@ async function chatRoom(env, u, c) {
 }
 // A message by its id, only for a member of its chat: { m: the message row, room } or null. (Photos, deletes and anything else that starts from a message id.)
 async function chatOfMsg(env, u, id) {
-  const n = chatInt(id), m = n > 0 ? await env.DB.prepare('SELECT id, chat, uid, at, kind, img, del FROM chat_msgs WHERE id = ?').bind(n).first() : null;
+  const n = chatInt(id), m = n > 0 ? await env.DB.prepare(`SELECT m.id, m.chat, m.uid, m.at, m.kind, m.img, m.del FROM chat_msgs m WHERE m.id = ?1 AND ${chatVis('m', '?2')}`).bind(n, u.op).first() : null; // chat h: a message hidden from this user is not found
   const room = m ? await chatRoom(env, u, m.chat) : null;
   return room ? { m, room } : null;
 }
@@ -930,7 +958,8 @@ async function chatPeople(env) {
     if (levelOf(o) === 'admin' || (rightsOf(o, RD[o.role || 'staff'] || null).R.chat || '').includes('v')) out[r.id] = String(o.name || ''); }
   return out;
 }
-const CHAT_MSG = 'SELECT m.id, m.chat, m.uid, m.at, m.body, m.img, m.del, m.re, m.kind, m.meta, m.cid, q.uid AS quid, substr(q.body, 1, 140) AS qbody, q.img AS qimg, q.del AS qdel, q.kind AS qkind FROM chat_msgs m LEFT JOIN chat_msgs q ON q.id = m.re AND q.chat = m.chat';
+// A message with the message it answers (its quote). uid = the parameter that holds the reading user, e.g. '?3': a quoted message that is hidden from that user is left out (chat h).
+const CHAT_MSG = uid => 'SELECT m.id, m.chat, m.uid, m.at, m.body, m.img, m.del, m.re, m.kind, m.meta, m.cid, q.uid AS quid, substr(q.body, 1, 140) AS qbody, q.img AS qimg, q.del AS qdel, q.kind AS qkind FROM chat_msgs m LEFT JOIN chat_msgs q ON q.id = m.re AND q.chat = m.chat AND ' + chatVis('q', uid);
 const chatMeta = s => { if (!s) return null; try { return JSON.parse(s); } catch (e) { return null; } };
 const chatMsg = r => ({ id: r.id, c: r.chat, u: r.uid, at: r.at, kind: r.kind || 'text', t: r.del ? '' : r.body || '', img: r.del ? 0 : r.img ? 1 : 0, del: r.del ? 1 : 0, meta: r.del ? null : chatMeta(r.meta), ...(r.cid ? { cid: r.cid } : {}), // cid: the sending device's own id for the message, so that device knows its own message when the answer to the send was lost
   re: r.re && r.quid != null ? { id: r.re, u: r.quid, kind: r.qkind || 'text', t: r.qdel ? '' : r.qbody || '', img: r.qdel ? 0 : r.qimg ? 1 : 0, del: r.qdel ? 1 : 0 } : null });
@@ -949,8 +978,10 @@ async function chatPoll(u, env, url) {
   if (v < since) return json({ v, reset: true, me: u.op, ev: [] }); // the device is ahead of the database (it was restored): start again
   const more = async (ev, x) => { for (const f of CHAT_EVENTS) if (x.v !== x.since || f.always) ev.push(...(await f(u, env, x) || [])); return ev; };
   if (v === since) return json({ v, me: u.op, ev: await more([], { since, v, open, live: [], bg }) }); // nothing new anywhere: one small read
-  const { results: rooms } = await env.DB.prepare(`SELECT r.id, r.kind, r.name, r.by, r.last, m.seen, m.gone,
-    (SELECT COUNT(*) FROM chat_msgs x WHERE x.chat = r.id AND x.id > m.seen AND x.uid != ?1 AND x.del = 0) AS unread
+  // chat h: the newest message and the unread count are those of the messages this user can see
+  const { results: rooms } = await env.DB.prepare(`SELECT r.id, r.kind, r.name, r.by, m.seen, m.gone,
+    CASE WHEN EXISTS (SELECT 1 FROM chat_h_gap hg WHERE hg.chat = r.id AND hg.uid = ?1 AND hg.a < r.last AND r.last <= hg.b) THEN COALESCE((SELECT x.id FROM chat_msgs x WHERE x.chat = r.id AND ${chatVis('x', '?1')} ORDER BY x.id DESC LIMIT 1), 0) ELSE r.last END AS last,
+    (SELECT COUNT(*) FROM chat_msgs x WHERE x.chat = r.id AND x.id > m.seen AND x.uid != ?1 AND x.del = 0 AND ${chatVis('x', '?1')}) AS unread
     FROM chat_members m JOIN chat_rooms r ON r.id = m.chat WHERE m.uid = ?1 AND ((m.gone = 0 AND r.ver > ?2) OR (?2 > 0 AND m.gone > ?2))`).bind(u.op, since).all();
   // The answer is a list of events, each { k: kind, ... }: 'gone' (you are no longer in chat c), 'chat' (a chat's line in the list: name, members with
   // how far each has read, newest message, my unread count), 'msg' (a new, changed or deleted message of the chat that is open on the device).
@@ -959,8 +990,8 @@ async function chatPoll(u, env, url) {
   if (live.length) {
     const ids = JSON.stringify(live.map(r => r.id)), st = [
       env.DB.prepare("SELECT m.chat, m.uid, m.seen, m.gone, json_extract(d.data,'$.name') AS n, COALESCE(json_extract(d.data,'$.active'), 1) AS act, json_extract(d.data,'$.role') AS role, json_extract(rl.data,'$.rights.chat') AS rc FROM chat_members m LEFT JOIN docs d ON d.col = 'ops' AND d.id = m.uid AND d.deleted = 0 LEFT JOIN docs rl ON rl.col = 'roles' AND rl.id = COALESCE(json_extract(d.data,'$.role'), 'staff') AND rl.deleted = 0 WHERE m.chat IN (SELECT value FROM json_each(?)) ORDER BY m.at, m.uid").bind(ids),
-      env.DB.prepare('SELECT id, chat, uid, at, kind, substr(body, 1, 140) AS body, img, del FROM chat_msgs WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(live.map(r => r.last).filter(Boolean)))];
-    if (mine) st.push(env.DB.prepare(CHAT_MSG + ' WHERE m.chat = ? AND m.ver > ? ORDER BY m.id LIMIT 101').bind(open, since));
+      env.DB.prepare('SELECT m.id, m.chat, m.uid, m.at, m.kind, substr(m.body, 1, 140) AS body, m.img, m.del FROM chat_msgs m WHERE m.id IN (SELECT value FROM json_each(?1)) AND ' + chatVis('m', '?2')).bind(JSON.stringify(live.map(r => r.last).filter(Boolean)), u.op)];
+    if (mine) st.push(env.DB.prepare(CHAT_MSG('?3') + ` WHERE m.chat = ?1 AND m.ver > ?2 AND ${chatVis('m', '?3')} ORDER BY m.id LIMIT 101`).bind(open, since, u.op));
     const [mem, last, chg] = await env.DB.batch(st);
     const M = {}, L = {};
     mem.results.forEach(r => (M[r.chat] = M[r.chat] || []).push({ id: r.uid, name: r.n == null ? (r.uid === 'dev' ? 'Admin' : 'Former user') : String(r.n), ...(r.gone ? { gone: 1 } : { seen: r.seen, ...((r.n == null && r.uid !== 'dev') || !r.act || (r.role !== 'admin' && r.role !== 'super' && typeof r.rc === 'string' && !r.rc.includes('v')) ? { off: 1 } : {}) }) })); // off: deleted, paused, or in a role without the chat right (the rule of chatPeople): cannot read any more ("read by everyone" does not wait for them) // those who left: the name only, for their old messages
@@ -976,7 +1007,7 @@ async function chatPoll(u, env, url) {
 async function chatMsgs(u, env, url) {
   const room = await chatRoom(env, u, String(url.searchParams.get('c') || '')); if (!room) return chatGone();
   const before = chatInt(url.searchParams.get('before') || '0');
-  const { results } = await env.DB.prepare(CHAT_MSG + ' WHERE m.chat = ?1 AND (?2 <= 0 OR m.id < ?2) ORDER BY m.id DESC LIMIT ?3').bind(room.id, before, CHAT_PAGE + 1).all();
+  const { results } = await env.DB.prepare(CHAT_MSG('?4') + ` WHERE m.chat = ?1 AND (?2 <= 0 OR m.id < ?2) AND ${chatVis('m', '?4')} ORDER BY m.id DESC LIMIT ?3`).bind(room.id, before, CHAT_PAGE + 1, u.op).all();
   return json({ c: room.id, more: results.length > CHAT_PAGE, msgs: results.slice(0, CHAT_PAGE).reverse().map(chatMsg) });
 }
 // A message's photo: only for a member of its chat.
@@ -998,10 +1029,10 @@ async function chatSend(u, env, b) {
   else if (!text && !img) return fail(400, 'invalid_argument', 'Write a message');
   if (kind === 'text') for (const f of CHAT_TEXT_META) { const r = await f(u, env, room, b, text); if (r && r.err) return fail(400, 'invalid_argument', r.err); if (r && r.meta) meta = JSON.stringify({ ...(chatMeta(meta) || {}), ...r.meta }); } // chat b (base change): a text message may carry checked extras (mentions)
   const cid = typeof b.cid === 'string' && /^[\w-]{8,40}$/.test(b.cid) ? b.cid : null; // the device's own id for this message: sending it again (weak signal) does not post it twice
-  const one = id => env.DB.prepare(CHAT_MSG + ' WHERE m.id = ?').bind(id).first();
+  const one = id => env.DB.prepare(CHAT_MSG('?2') + ' WHERE m.id = ?1').bind(id, u.op).first();
   if (cid) { const had = await env.DB.prepare('SELECT id FROM chat_msgs WHERE chat = ? AND uid = ? AND cid = ?').bind(room.id, u.op, cid).first(); if (had) return json({ ok: true, msg: chatMsg(await one(had.id)) }); }
   let re = null;
-  if (b.re != null) { re = chatInt(b.re); const q = re > 0 ? await env.DB.prepare('SELECT id FROM chat_msgs WHERE id = ? AND chat = ?').bind(re, room.id).first() : null; if (!q) return fail(400, 'invalid_argument', 'The message you reply to is not in this chat'); }
+  if (b.re != null) { re = await chatReOk(env, u, room.id, b.re); if (!re) return fail(400, 'invalid_argument', 'The message you reply to is not in this chat'); }
   const now = Date.now(), slow = () => fail(429, 'rate_limited', 'Too many messages in a short time. Wait a minute and try again.');
   const over = async () => { const c = await env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(img), 0) AS p FROM chat_msgs WHERE uid = ? AND at > ?').bind(u.op, now - 60000).first(); return c.n >= CHAT_PER_MIN || (!!img && c.p >= CHAT_IMG_PER_MIN); };
   if (await over()) return slow();
@@ -1064,6 +1095,7 @@ async function chatEdit(u, env, b) {
   if (room.kind !== 'g') return fail(400, 'invalid_argument', 'Only a group can be changed');
   if (room.by !== u.op && u.level !== 'admin') return fail(403, 'permission_denied', 'Only the person who made the group, or an admin in it, can change it');
   const add = b.add == null ? [] : chatList(b.add, CHAT_GROUP), rem = b.remove == null ? [] : chatList(b.remove, CHAT_GROUP), now = Date.now();
+  if (b.hist != null && typeof b.hist !== 'boolean') return fail(400, 'invalid_argument', 'Bad request'); // chat h: hist = true: "Show them the earlier messages"; left out = not shown
   if (!add || !rem) return fail(400, 'invalid_argument', 'Bad member list');
   if (rem.includes(u.op)) return fail(400, 'invalid_argument', 'To go out of the group yourself, use Leave group');
   let name = null; if (b.name != null) { name = chatName(b.name); if (!name) return fail(400, 'invalid_argument', 'Enter a group name (' + CHAT_NAME + ' letters at most, no < or >)'); }
@@ -1074,15 +1106,16 @@ async function chatEdit(u, env, b) {
   const st = [chatBump(env, room.id)];
   if (name != null) st.push(env.DB.prepare('UPDATE chat_rooms SET name = ? WHERE id = ?').bind(name, room.id));
   // someone added (again) starts as "read up to now": the older messages are there to read, but are not counted as unread
+  if (add.length) st.push(...chatHAdd(env, room.id, JSON.stringify(add), b.hist === true)); // chat h: which earlier messages stay hidden from them
   if (add.length) st.push(env.DB.prepare('INSERT INTO chat_members (chat, uid, at, seen, gone) SELECT ?1, value, ?2, (SELECT last FROM chat_rooms WHERE id = ?1), 0 FROM json_each(?3) WHERE true ON CONFLICT(chat, uid) DO UPDATE SET at = CASE WHEN gone > 0 THEN excluded.at ELSE at END, seen = CASE WHEN gone > 0 THEN excluded.seen ELSE seen END, gone = 0').bind(room.id, now, JSON.stringify(add)));
-  if (rem.length) st.push(env.DB.prepare('UPDATE chat_members SET gone = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND gone = 0 AND uid IN (SELECT value FROM json_each(?2))').bind(room.id, JSON.stringify(rem.filter(x => !add.includes(x)))), chatHeir(env, room.id));
+  if (rem.length) st.push(chatHLeft(env, room.id, JSON.stringify(rem.filter(x => !add.includes(x)))), env.DB.prepare('UPDATE chat_members SET gone = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND gone = 0 AND uid IN (SELECT value FROM json_each(?2))').bind(room.id, JSON.stringify(rem.filter(x => !add.includes(x)))), chatHeir(env, room.id));
   await env.DB.batch(st);
   return json({ ok: true });
 }
 async function chatLeave(u, env, b) {
   const room = await chatRoom(env, u, b.c); if (!room) return chatGone();
   if (room.kind !== 'g') return fail(400, 'invalid_argument', 'Only a group can be left');
-  await env.DB.batch([chatBump(env, room.id), env.DB.prepare('UPDATE chat_members SET gone = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND uid = ?2 AND gone = 0').bind(room.id, u.op), chatHeir(env, room.id)]);
+  await env.DB.batch([chatBump(env, room.id), chatHLeft(env, room.id, JSON.stringify([u.op])), env.DB.prepare('UPDATE chat_members SET gone = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND uid = ?2 AND gone = 0').bind(room.id, u.op), chatHeir(env, room.id)]);
   return json({ ok: true });
 }
 // More routes: CHAT_GET.name = async (u, env, url, parts) => Response for GET /api/chat/name[/...]; CHAT_POST.name = async (u, env, body) => Response.
@@ -1124,7 +1157,7 @@ async function chataStore(u, env, room, b, kind) {
   const now = Date.now(), c = await env.DB.prepare("SELECT SUM(at > ?2) AS m, SUM(at > ?2 AND kind IN ('file','voice')) AS fm, SUM(kind IN ('file','voice')) AS fd FROM chat_msgs WHERE uid = ?1 AND at > ?3").bind(u.op, now - 60000, now - 86400000).first();
   if ((c.m || 0) >= CHAT_PER_MIN || (c.fm || 0) >= CHATA_PER_MIN) return { err: 'Too many files in a short time. Wait a minute and try again.' };
   if ((c.fd || 0) >= CHATA_PER_DAY) return { err: 'You have sent ' + CHATA_PER_DAY + ' files today. Try again tomorrow.' };
-  if (b.re != null && !(chatInt(b.re) > 0 && await env.DB.prepare('SELECT id FROM chat_msgs WHERE id = ? AND chat = ?').bind(chatInt(b.re), room.id).first())) return { err: 'The message you reply to is not in this chat' };
+  if (b.re != null && !(await chatReOk(env, u, room.id, b.re))) return { err: 'The message you reply to is not in this chat' };
   const fid = chatNew();
   // pieces that no message points to (a send that failed half way, a deleted message) are cleared, an hour old at least
   await env.DB.prepare("DELETE FROM chat_files WHERE at < ? AND NOT EXISTS (SELECT 1 FROM chat_msgs m WHERE m.kind IN ('file','voice') AND json_extract(m.meta,'$.fid') = chat_files.fid)").bind(now - 3600000).run();
@@ -1191,11 +1224,11 @@ const chatbRx = rows => { const r = {}; for (const x of rows) { r[x.id] = r[x.id
 CHAT_EVENTS.push(async (u, env, { since, open, live }) => {
   if (!live.length) return [];
   const ids = JSON.stringify(live.map(r => r.id)), st = [
-    env.DB.prepare('SELECT p.chat, p.msg, p.by, p.at, m.uid, m.kind, substr(m.body, 1, 140) AS body, m.img FROM chat_pins p JOIN chat_msgs m ON m.id = p.msg AND m.chat = p.chat AND m.del = 0 WHERE p.chat IN (SELECT value FROM json_each(?)) ORDER BY p.at DESC, p.msg DESC').bind(ids),
+    env.DB.prepare('SELECT p.chat, p.msg, p.by, p.at, m.uid, m.kind, substr(m.body, 1, 140) AS body, m.img FROM chat_pins p JOIN chat_msgs m ON m.id = p.msg AND m.chat = p.chat AND m.del = 0 WHERE p.chat IN (SELECT value FROM json_each(?1)) AND ' + chatVis('m', '?2') + ' ORDER BY p.at DESC, p.msg DESC').bind(ids, u.op),
     env.DB.prepare(`SELECT m.chat, COUNT(*) AS n FROM chat_msgs m JOIN chat_members me ON me.chat = m.chat AND me.uid = ?1 AND me.gone = 0
-      WHERE m.chat IN (SELECT value FROM json_each(?2)) AND m.id > me.seen AND m.del = 0 AND m.uid != ?1 AND m.kind = 'text' AND m.meta IS NOT NULL
+      WHERE m.chat IN (SELECT value FROM json_each(?2)) AND m.id > me.seen AND m.del = 0 AND m.uid != ?1 AND m.kind = 'text' AND m.meta IS NOT NULL AND ${chatVis('m', '?1')}
       AND CASE WHEN json_valid(m.meta) THEN json_extract(m.meta, '$.all') = 1 OR EXISTS (SELECT 1 FROM json_each(m.meta, '$.at') WHERE value = ?1) ELSE 0 END GROUP BY m.chat`).bind(u.op, ids)];
-  if (open && since > 0) st.push(env.DB.prepare('SELECT m.id, r.e, r.uid FROM chat_msgs m LEFT JOIN chat_reacts r ON r.msg = m.id WHERE m.id IN (SELECT id FROM chat_msgs WHERE chat = ?1 AND ver > ?2 ORDER BY id LIMIT 101) ORDER BY m.id, r.at, r.uid').bind(open, since));
+  if (open && since > 0) st.push(env.DB.prepare('SELECT m.id, r.e, r.uid FROM chat_msgs m LEFT JOIN chat_reacts r ON r.msg = m.id WHERE m.id IN (SELECT x.id FROM chat_msgs x WHERE x.chat = ?1 AND x.ver > ?2 AND ' + chatVis('x', '?3') + ' ORDER BY x.id LIMIT 101) ORDER BY m.id, r.at, r.uid').bind(open, since, u.op));
   const [pins, at, rx] = await env.DB.batch(st), P = {}, A = {};
   pins.results.forEach(r => (P[r.chat] = P[r.chat] || []).push({ id: r.msg, u: r.uid, kind: r.kind || 'text', t: r.body || '', img: r.img ? 1 : 0, by: r.by, at: r.at }));
   at.results.forEach(r => A[r.chat] = r.n);
@@ -1208,7 +1241,7 @@ CHAT_GET.rx = async (u, env, url) => {
   const room = await chatRoom(env, u, String(url.searchParams.get('c') || '')); if (!room) return chatGone();
   const from = chatInt(url.searchParams.get('from') || '0'), to = chatInt(url.searchParams.get('to') || '0');
   if (from < 0 || to < from) return fail(400, 'invalid_argument', 'Bad range');
-  const { results } = await env.DB.prepare('SELECT msg AS id, e, uid FROM chat_reacts WHERE chat = ?1 AND msg >= ?2 AND msg <= ?3 AND msg IN (SELECT id FROM chat_msgs WHERE chat = ?1 AND id >= ?2 AND id <= ?3 AND del = 0 ORDER BY id DESC LIMIT ?4) ORDER BY msg, at, uid').bind(room.id, from, to, CHATB_RX_SPAN).all();
+  const { results } = await env.DB.prepare('SELECT msg AS id, e, uid FROM chat_reacts WHERE chat = ?1 AND msg >= ?2 AND msg <= ?3 AND msg IN (SELECT x.id FROM chat_msgs x WHERE x.chat = ?1 AND x.id >= ?2 AND x.id <= ?3 AND x.del = 0 AND ' + chatVis('x', '?5') + ' ORDER BY x.id DESC LIMIT ?4) ORDER BY msg, at, uid').bind(room.id, from, to, CHATB_RX_SPAN, u.op).all();
   return json({ c: room.id, r: chatbRx(results) });
 };
 // POST /api/chat/react { id, e }: put my reaction e on the message, or take it off when it is there.
@@ -1305,15 +1338,15 @@ async function chatcBusy(env, u) {
   const r = await env.DB.prepare('INSERT INTO chat_c_rate (uid, win, n) VALUES (?1, ?2, 1) ON CONFLICT(uid) DO UPDATE SET n = CASE WHEN win = excluded.win THEN n + 1 ELSE 1 END, win = excluded.win RETURNING n').bind(u.op, Math.floor(Date.now() / 60000)).first();
   return r && r.n > CHATC.ACTS ? fail(429, 'rate_limited', 'Too many changes in a short time. Wait a minute and try again.') : null;
 }
-const chatcOne = (env, id) => env.DB.prepare(CHAT_MSG + ' WHERE m.id = ?').bind(id).first();
+const chatcOne = (env, u, id) => env.DB.prepare(CHAT_MSG('?2') + ' WHERE m.id = ?1').bind(id, u.op).first();
 const chatcMember = (env, c, uid) => typeof uid === 'string' && ID_RE.test(uid) ? env.DB.prepare('SELECT 1 AS y FROM chat_members WHERE chat = ? AND uid = ? AND gone = 0').bind(c, uid).first() : null;
 // Post a card as a message of the chat (the same steps and the same per-minute limit as a normal message). more(now) = the statements that save
 // the card's own row; in them the new message's id is (SELECT last FROM chat_rooms WHERE id = <chat>).
 async function chatcCard(u, env, room, b, kind, text, meta, more) {
   const cid = typeof b.cid === 'string' && /^[\w-]{8,40}$/.test(b.cid) ? b.cid : null;
-  if (cid) { const had = await env.DB.prepare('SELECT id FROM chat_msgs WHERE chat = ? AND uid = ? AND cid = ?').bind(room.id, u.op, cid).first(); if (had) return json({ ok: true, msg: chatMsg(await chatcOne(env, had.id)) }); }
+  if (cid) { const had = await env.DB.prepare('SELECT id FROM chat_msgs WHERE chat = ? AND uid = ? AND cid = ?').bind(room.id, u.op, cid).first(); if (had) return json({ ok: true, msg: chatMsg(await chatcOne(env, u, had.id)) }); }
   let re = null;
-  if (b.re != null) { re = chatInt(b.re); const q = re > 0 ? await env.DB.prepare('SELECT id FROM chat_msgs WHERE id = ? AND chat = ? AND del = 0').bind(re, room.id).first() : null; if (!q) return fail(400, 'invalid_argument', 'That message is not in this chat'); }
+  if (b.re != null) { re = await chatReOk(env, u, room.id, b.re, true); if (!re) return fail(400, 'invalid_argument', 'That message is not in this chat'); }
   const now = Date.now(), c = await env.DB.prepare('SELECT COUNT(*) AS n FROM chat_msgs WHERE uid = ? AND at > ?').bind(u.op, now - 60000).first();
   if (c.n >= CHAT_PER_MIN) return fail(429, 'rate_limited', 'Too many messages in a short time. Wait a minute and try again.');
   let res; try { res = await env.DB.batch([chatBump(env, room.id),
@@ -1323,8 +1356,8 @@ async function chatcCard(u, env, room, b, kind, text, meta, more) {
     ...more(now), env.DB.prepare('SELECT last FROM chat_rooms WHERE id = ?').bind(room.id)]); }
   catch (e) { // the same card arrived twice at the same moment (index chat_msgs_cid): nothing of this batch was saved; answer with the one that was
     const had = cid ? await env.DB.prepare('SELECT id FROM chat_msgs WHERE chat = ? AND uid = ? AND cid = ?').bind(room.id, u.op, cid).first() : null;
-    if (had) return json({ ok: true, msg: chatMsg(await chatcOne(env, had.id)) }); throw e; }
-  return json({ ok: true, msg: chatMsg(await chatcOne(env, res[res.length - 1].results[0].last)) });
+    if (had) return json({ ok: true, msg: chatMsg(await chatcOne(env, u, had.id)) }); throw e; }
+  return json({ ok: true, msg: chatMsg(await chatcOne(env, u, res[res.length - 1].results[0].last)) });
 }
 // The card's message takes the task's present state (and the chat's new change number), in the same batch as the change.
 const chatcTaskSync = (env, c, id) => env.DB.prepare("UPDATE chat_msgs SET body = (SELECT title FROM chat_tasks WHERE msg = ?1), meta = (SELECT json_object('title', title, 'to', to_uid, 'due', due, 'st', st, 'db', done_by, 'da', done_at) FROM chat_tasks WHERE msg = ?1), ver = (SELECT ver FROM chat_rooms WHERE id = ?2) WHERE id = ?1 AND del = 0").bind(id, c);
@@ -1348,7 +1381,7 @@ async function chatcTaskSet(u, env, b) {
   const ver = '(SELECT ver FROM chat_rooms WHERE id = ?1)';
   if (act === 'done' || act === 'open') {
     if (!mine && t.to_uid !== u.op) return fail(403, 'permission_denied', 'Only the person the task is for, or the person who gave it, can mark it');
-    if (t.st === act) return json({ ok: true, msg: chatMsg(await chatcOne(env, t.msg)) });
+    if (t.st === act) return json({ ok: true, msg: chatMsg(await chatcOne(env, u, t.msg)) });
     st = act === 'done' ? env.DB.prepare(`UPDATE chat_tasks SET st = 'done', done_by = ?3, done_at = ?4, ver = ${ver} WHERE msg = ?2 AND st = 'open'`).bind(t.chat, t.msg, u.op, now)
       : env.DB.prepare(`UPDATE chat_tasks SET st = 'open', done_by = NULL, done_at = NULL, ver = ${ver} WHERE msg = ?2 AND st = 'done'`).bind(t.chat, t.msg);
   } else if (act === 'cancel') {
@@ -1361,15 +1394,17 @@ async function chatcTaskSet(u, env, b) {
     if (!title) return fail(400, 'invalid_argument', 'Write what is to be done (' + CHATC.TITLE + ' letters at most)');
     if (due === false) return fail(400, 'invalid_argument', 'Choose a real due date, or leave it empty');
     if (to !== t.to_uid && !(await chatcMember(env, t.chat, to))) return fail(400, 'invalid_argument', 'Choose who does the task: someone who is in this chat');
-    if (title === t.title && due === t.due && to === t.to_uid) return json({ ok: true, msg: chatMsg(await chatcOne(env, t.msg)) });
+    // chat h: the card must not be one that is hidden from the person who is to do the task
+    if (to !== t.to_uid && await env.DB.prepare('SELECT 1 AS y FROM chat_h_gap WHERE chat = ?1 AND uid = ?2 AND a < ?3 AND ?3 <= b').bind(t.chat, to, t.msg).first()) return fail(400, 'invalid_argument', 'This person cannot see this task: it was written when they were not in the chat. Make a new task for them.');
+    if (title === t.title && due === t.due && to === t.to_uid) return json({ ok: true, msg: chatMsg(await chatcOne(env, u, t.msg)) });
     st = env.DB.prepare(`UPDATE chat_tasks SET title = ?3, due = ?4, to_uid = ?5, ver = ${ver} WHERE msg = ?2 AND st = 'open'`).bind(t.chat, t.msg, title, due, to);
   } else return fail(400, 'invalid_argument', 'Unknown change');
   const busy = await chatcBusy(env, u); if (busy) return busy;
   await env.DB.batch([chatBump(env, t.chat), st, chatcTaskSync(env, t.chat, t.msg)]);
-  return json({ ok: true, msg: chatMsg(await chatcOne(env, t.msg)) });
+  return json({ ok: true, msg: chatMsg(await chatcOne(env, u, t.msg)) });
 }
 // What a user may see of tasks: those given to them or by them, in chats they are a member of NOW, whose card was not deleted, not cancelled.
-const CHATC_MINE = "FROM chat_tasks t JOIN chat_members m ON m.chat = t.chat AND m.uid = ?1 AND m.gone = 0 JOIN chat_msgs x ON x.id = t.msg AND x.del = 0 WHERE (t.to_uid = ?1 OR t.by = ?1) AND t.st != 'x'";
+const CHATC_MINE = "FROM chat_tasks t JOIN chat_members m ON m.chat = t.chat AND m.uid = ?1 AND m.gone = 0 JOIN chat_msgs x ON x.id = t.msg AND x.del = 0 AND " + chatVis('x', '?1') + " WHERE (t.to_uid = ?1 OR t.by = ?1) AND t.st != 'x'";
 // GET /api/chat/tasks: my tasks across all my chats (open ones, and the newest finished ones).
 async function chatcTasks(u, env) {
   const cols = 'SELECT t.msg AS id, t.chat AS c, t.by, t.to_uid AS "to", t.title, t.due, t.st, t.at, t.done_by AS db, t.done_at AS da ';
@@ -1383,8 +1418,8 @@ async function chatcTasks(u, env) {
 CHAT_EVENTS.push(async (u, env, x) => {
   const ids = x.live.map(c => c.id).filter(id => id !== x.open), st = [env.DB.prepare(`SELECT COUNT(*) AS a, COALESCE(SUM(v), 0) AS c, COALESCE(SUM(v AND st = 'open' AND to_uid = ?1), 0) AS n, COALESCE(MAX(CASE WHEN v THEN ver END), 0) AS tv, COALESCE(SUM(CASE WHEN v THEN msg END), 0) AS s
     FROM (SELECT t.msg, t.st, t.to_uid, t.ver, (m.uid IS NOT NULL AND x.id IS NOT NULL AND t.st != 'x') AS v FROM chat_tasks t LEFT JOIN chat_members m ON m.chat = t.chat AND m.uid = ?1 AND m.gone = 0
-      LEFT JOIN chat_msgs x ON x.id = t.msg AND x.del = 0 WHERE t.to_uid = ?1 OR t.by = ?1)`).bind(u.op)];
-  if (x.since > 0 && ids.length) st.push(env.DB.prepare(CHAT_MSG + " WHERE m.chat IN (SELECT value FROM json_each(?1)) AND m.ver > ?2 AND m.kind IN ('task', 'poll') ORDER BY m.id LIMIT 60").bind(JSON.stringify(ids), x.since));
+      LEFT JOIN chat_msgs x ON x.id = t.msg AND x.del = 0 AND ${chatVis('x', '?1')} WHERE t.to_uid = ?1 OR t.by = ?1)`).bind(u.op)];
+  if (x.since > 0 && ids.length) st.push(env.DB.prepare(CHAT_MSG('?3') + " WHERE m.chat IN (SELECT value FROM json_each(?1)) AND m.ver > ?2 AND m.kind IN ('task', 'poll') AND " + chatVis('m', '?3') + " ORDER BY m.id LIMIT 60").bind(JSON.stringify(ids), x.since, u.op));
   const res = await env.DB.batch(st), r = res[0].results[0]; // one trip to the database for both
   const ev = r.a || x.since > 0 ? [{ k: 'tasks', n: r.n, sig: r.c + '.' + r.tv + '.' + r.s }] : []; // since > 0: also with no task (any more), so a count on the device can go back to 0
   if (res[1]) res[1].results.forEach(m => ev.push({ k: 'cmsg', m: chatMsg(m) }));
@@ -1412,14 +1447,14 @@ async function chatcVote(u, env, b) {
     o.length ? env.DB.prepare(`INSERT INTO chat_votes (msg, chat, uid, opts, at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE ${open} ON CONFLICT(msg, uid) DO UPDATE SET opts = excluded.opts, at = excluded.at`).bind(p.m.id, p.m.chat, u.op, JSON.stringify(o), Date.now())
       : env.DB.prepare(`DELETE FROM chat_votes WHERE msg = ?1 AND uid = ?2 AND ${open}`).bind(p.m.id, u.op),
     env.DB.prepare("UPDATE chat_msgs SET meta = json_set(meta, '$.votes', json((SELECT COALESCE(json_group_object(uid, json(opts)), '{}') FROM chat_votes WHERE msg = ?1))), ver = (SELECT ver FROM chat_rooms WHERE id = ?2) WHERE id = ?1 AND del = 0").bind(p.m.id, p.m.chat)]);
-  return json({ ok: true, msg: chatMsg(await chatcOne(env, p.m.id)) });
+  return json({ ok: true, msg: chatMsg(await chatcOne(env, u, p.m.id)) });
 }
 // Close: the person who made the poll. The result stays as it is; a closed poll is not opened again.
 async function chatcPollClose(u, env, b) {
   const p = await chatcPoll(env, u, b.id); if (!p) return fail(404, 'not_found', 'Poll not found');
   if (p.m.uid !== u.op) return fail(403, 'permission_denied', 'Only the person who made the poll can close it');
   if (!p.meta.closed) await env.DB.batch([chatBump(env, p.m.chat), env.DB.prepare("UPDATE chat_msgs SET meta = json_set(meta, '$.closed', 1), ver = (SELECT ver FROM chat_rooms WHERE id = ?2) WHERE id = ?1 AND del = 0").bind(p.m.id, p.m.chat)]);
-  return json({ ok: true, msg: chatMsg(await chatcOne(env, p.m.id)) });
+  return json({ ok: true, msg: chatMsg(await chatcOne(env, u, p.m.id)) });
 }
 CHAT_GET.tasks = chatcTasks;
 Object.assign(CHAT_POST, { task: chatcTaskNew, taskset: chatcTaskSet, pollnew: chatcPollNew, vote: chatcVote, pollclose: chatcPollClose });
@@ -1507,7 +1542,8 @@ CHAT_EVENTS.push(async (u, env, x) => {
   if (x.since === 0) {
     const { results } = await env.DB.prepare('SELECT a.chat FROM chat_ann a WHERE a.evr = 1 AND NOT EXISTS (SELECT 1 FROM chat_members m WHERE m.chat = a.chat AND m.uid = ?1 AND m.gone = 0)').bind(u.op).all();
     if (results.length) { const st = [], now = Date.now();
-      for (const r of results) st.push(chatBump(env, r.chat), env.DB.prepare('INSERT INTO chat_members (chat, uid, at, seen, gone) SELECT id, ?2, ?3, last, 0 FROM chat_rooms WHERE id = ?1 ON CONFLICT(chat, uid) DO UPDATE SET at = excluded.at, seen = excluded.seen, gone = 0').bind(r.chat, u.op, now));
+      for (const r of results) st.push(chatBump(env, r.chat), env.DB.prepare('INSERT INTO chat_members (chat, uid, at, seen, gone) SELECT id, ?2, ?3, last, 0 FROM chat_rooms WHERE id = ?1 ON CONFLICT(chat, uid) DO UPDATE SET at = excluded.at, seen = excluded.seen, gone = 0').bind(r.chat, u.op, now),
+        env.DB.prepare('DELETE FROM chat_h_gap WHERE chat = ? AND uid = ?').bind(r.chat, u.op)); // chat h: a chat for everyone hides nothing
       await env.DB.batch(st); ev.push({ k: 'dagain' }); } // the device asks once more and gets these chats
   }
   // which of the chats in this answer are announcement chats (the device needs it to hide the message box from readers)
@@ -1528,7 +1564,7 @@ CHAT_GET.dsearch = async (u, env, url) => {
   if (top <= 0) top = (await env.DB.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS n FROM chat_msgs').first()).n;
   const lo = Math.max(1, top - CHATD_WIN);
   const { results } = await env.DB.prepare(`SELECT m.id, m.chat, m.uid, m.at, m.body FROM chat_msgs m JOIN chat_members mm ON mm.chat = m.chat AND mm.uid = ?1 AND mm.gone = 0
-    WHERE m.id >= ?2 AND m.id < ?3 AND m.del = 0 AND m.body IS NOT NULL AND instr(replace(replace(replace(lower(m.body), char(10), ' '), char(13), ' '), char(9), ' '), ?4) > 0 ORDER BY m.id DESC LIMIT ?5`).bind(u.op, lo, top, q, CHATD_HITS + 1).all();
+    WHERE m.id >= ?2 AND m.id < ?3 AND m.del = 0 AND ${chatVis('m', '?1')} AND m.body IS NOT NULL AND instr(replace(replace(replace(lower(m.body), char(10), ' '), char(13), ' '), char(9), ' '), ?4) > 0 ORDER BY m.id DESC LIMIT ?5`).bind(u.op, lo, top, q, CHATD_HITS + 1).all();
   const full = results.length > CHATD_HITS, rows = results.slice(0, CHATD_HITS);
   const half = (s, i) => i > 0 && i < s.length && /[\ud800-\udbff]/.test(s[i - 1]) && /[\udc00-\udfff]/.test(s[i]); // i would cut an emoji (two code units) in two
   const hits = rows.map(r => { const body = String(r.body), i = Math.max(0, body.replace(/[A-Z]/g, c => c.toLowerCase()).replace(/[\n\r\t]/g, ' ').indexOf(q)); let a = Math.max(0, i - 40), z = Math.min(body.length, i + q.length + 80); if (half(body, a)) a--; if (half(body, z)) z++;
@@ -1558,7 +1594,7 @@ CHAT_GET.einfo = async (u, env, url, parts) => {
   const x = await chatOfMsg(env, u, parts[2]);
   if (!x || x.m.del) return fail(404, 'not_found', 'Message not found');
   if (x.m.uid !== u.op) return fail(403, 'permission_denied', 'Only the sender can see who has read a message');
-  const id = x.m.id, { results } = await env.DB.prepare('SELECT m.uid, m.seen, s.seen AS s, s.prev, s.at FROM chat_members m LEFT JOIN chat_e_seen s ON s.chat = m.chat AND s.uid = m.uid WHERE m.chat = ? AND m.gone = 0 AND m.uid != ? ORDER BY m.at, m.uid').bind(x.m.chat, u.op).all();
+  const id = x.m.id, { results } = await env.DB.prepare('SELECT m.uid, m.seen, s.seen AS s, s.prev, s.at FROM chat_members m LEFT JOIN chat_e_seen s ON s.chat = m.chat AND s.uid = m.uid WHERE m.chat = ?1 AND m.gone = 0 AND m.uid != ?2 AND NOT EXISTS (SELECT 1 FROM chat_h_gap g WHERE g.chat = m.chat AND g.uid = m.uid AND g.a < ?3 AND ?3 <= g.b) ORDER BY m.at, m.uid').bind(x.m.chat, u.op, x.m.id).all(); // chat h: a member from whom this message is hidden is not listed (they cannot read it)
   return json({ id, c: x.m.chat, at: x.m.at, who: results.map(r => ({ id: r.uid, read: r.seen >= id ? 1 : 0, at: r.seen >= id && r.s != null && r.s >= id && r.prev < id ? r.at : 0 })) });
 };
 // POST /api/chat/emute { c, for: '8h' | '1w' | 'on' (until turned back on) | 'off' }: my own setting for a chat I am in.
@@ -1615,7 +1651,7 @@ const chatEEvents = async (u, env, x) => {
     const m = {}; if (live.length) for (const r of res[i0 + 3].results) if (r.until === 0 || r.until > now) m[r.chat] = r.until;
     if (Object.keys(m).length) { const at = {}, q = live.filter(r => Object.prototype.hasOwnProperty.call(m, r.id) && r.unread > 0).slice(0, 10);
       if (q.length) { const like = '%"' + me.replace(/[\\%_]/g, '\\$&') + '"%'; // a muted chat with unread messages: is one of them a mention of me?
-        const rs = await env.DB.batch(q.map(r => env.DB.prepare("SELECT id, meta FROM chat_msgs WHERE chat = ?1 AND id > ?2 AND uid != ?3 AND del = 0 AND (meta LIKE ?4 ESCAPE '\\' OR meta LIKE '%\"all\":1%') ORDER BY id DESC LIMIT 20").bind(r.id, r.seen, me, like)));
+        const rs = await env.DB.batch(q.map(r => env.DB.prepare("SELECT m.id, m.meta FROM chat_msgs m WHERE m.chat = ?1 AND m.id > ?2 AND m.uid != ?3 AND m.del = 0 AND " + chatVis('m', '?3') + " AND (m.meta LIKE ?4 ESCAPE '\\' OR m.meta LIKE '%\"all\":1%') ORDER BY m.id DESC LIMIT 20").bind(r.id, r.seen, me, like)));
         q.forEach((r, i) => { const hit = rs[i].results.find(y => chatEMention(chatMeta(y.meta), me)); if (hit) at[r.id] = hit.id; }); }
       ev.push({ k: 'emute', m, at }); }
     return ev;

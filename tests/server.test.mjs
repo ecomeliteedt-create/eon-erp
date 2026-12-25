@@ -440,7 +440,7 @@ await test('chat: groups, who may change them, leaving', async () => {
   eq((await a.P('edit', { c: g, add: ['uc'] }, 'ub')).status, 403, 'a member cannot add');
   eq((await a.P('edit', { c: g, remove: ['ua'] }, 'ub')).status, 403, 'a member cannot remove');
   eq((await a.P('edit', { c: g, add: ['ux'] }, 'ux')).status, 404, 'an admin outside the group cannot add themselves');
-  eq((await a.P('edit', { c: g, name: 'Night Shift', add: ['uc', 'ux'] }, 'ua')).status, 200, 'the creator renames and adds');
+  eq((await a.P('edit', { c: g, name: 'Night Shift', add: ['uc', 'ux'], hist: true }, 'ua')).status, 200, 'the creator renames and adds'); // hist: "Show them the earlier messages" ticked (not ticked: tests/chat-h.test.mjs)
   eq((await a.P('edit', { c: g, add: ['ud'] }, 'ua')).status, 400, 'cannot add a user without chat');
   const pc = await a.poll('uc'); eq(pc.chats[0].name, 'Night Shift'); eq(pc.chats[0].unread, 0, 'older messages are not unread for a new member');
   eq((await a.G('msgs?c=' + g, 'uc')).body.msgs.length, 1, 'a new member can read the group');

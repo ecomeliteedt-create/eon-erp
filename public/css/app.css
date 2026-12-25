@@ -1155,6 +1155,10 @@ button.tccchk:hover::before{box-shadow:0 0 0 4px color-mix(in srgb,var(--ind) 18
 /* a long group or user name is cut with … instead of pushing the header's buttons off the screen */
 .tchh,.tcht{min-width:0}.tch>.ib,.tchb{flex:none}
 /* end chat f */
+/* chat h: "Show them the earlier messages" under the list of people to add (Group info) */
+.tcgap{align-items:flex-start;margin-top:6px;padding:10px 8px;border-top:1px solid var(--line);border-radius:0}.tcgap input[type=checkbox]{margin-top:1px}
+.tcgapt{display:grid;gap:3px;flex:1 1 auto;min-width:0}.tcgapt small{color:var(--mute);font-size:12.5px;line-height:1.35;font-weight:400;overflow-wrap:anywhere}
+/* end chat h */
 /* A user with only the EDP right: no search, no stock alerts, no SJIT link */
 .edponly #searchBtn,.edponly #bell,.edponly .sjitlink,.edponly #kpis{display:none!important}
 /* phone parity: the label window's stock note (phones hide the In stock column) and the Sort box of card tables (no header row to tap) */

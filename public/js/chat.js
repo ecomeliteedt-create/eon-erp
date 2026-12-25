@@ -317,6 +317,7 @@ function tcDrawInfo() {
   $('tcINote').textContent = boss ? 'You can rename this group and add or remove people.' : 'Only ' + tcWho(c, c.by) + ' (who looks after this group) or an admin in it can change it.';
   $('tcIMem').innerHTML = `<b>${c.members.length} member${c.members.length === 1 ? '' : 's'}</b>` + c.members.map(m => `<div class="tcp"><span class="tcav" style="--h:${tcHue(m.name)}" aria-hidden="true" data-noi18n>${esc(tcIni(m.name))}</span><b data-noi18n>${esc(m.id === TC.me ? m.name + ' (you)' : m.name)}</b>${m.id === c.by ? '<span class="chip rt-ch">Group admin</span>' : ''}${boss && m.id !== TC.me ? `<button type="button" class="xs tcdanger" data-rm="${esc(m.id)}" aria-label="Remove ${esc(m.name)}">Remove</button>` : ''}</div>`).join('');
   const can = TC.people.filter(p => !here.has(p.id));
+  $('tcIHist').checked = !!I.hist; // "Show them the earlier messages": not ticked unless the person adding ticks it (one choice for everyone added in this step)
   $('tcIAddBox').hidden = !I.add; if (I.add) $('tcIAddList').innerHTML = can.map(p => `<label class="tcp"><input type="checkbox" data-ak="${esc(p.id)}"${I.pick.has(p.id) ? ' checked' : ''}><span class="tcav" style="--h:${tcHue(p.name)}" aria-hidden="true" data-noi18n>${esc(tcIni(p.name))}</span><b data-noi18n>${esc(p.name)}</b></label>`).join('') || '<p class="note">Everyone who has chat is already in this group.</p>';
 }
 const tcEdit = async body => { const er = $('tcIErr'); er.textContent = ''; try { await tcApi('edit', { c: TC.open, ...body }); await tcNow(); tcDrawInfo(); return true; } catch (x) { er.textContent = failMsg(x); return false; } };
@@ -325,7 +326,8 @@ $('tcIX').onclick = () => $('tcInfoDlg').close();
 $('tcISave').onclick = async () => { const name = $('tcIName').value.replace(/\s+/g, ' ').trim(); if (!name || /[<>]/.test(name)) return $('tcIErr').textContent = 'Enter a group name (no < or >).'; $('tcIName').blur(); if (await tcEdit({ name })) toast('Group renamed'); };
 $('tcIAdd').onclick = async () => { TC.info.add = true; TC.info.pick = new Set(); await tcPeople(); tcDrawInfo(); };
 $('tcIAddList').addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.ak; if (k) e.target.checked ? TC.info.pick.add(k) : TC.info.pick.delete(k); });
-$('tcIAddGo').onclick = async () => { if (!TC.info.pick.size) return $('tcIErr').textContent = 'Tick who to add.'; if (await tcEdit({ add: [...TC.info.pick] })) { TC.info = { add: false, pick: new Set() }; tcDrawInfo(); toast('Added to the group'); } };
+$('tcIHist').addEventListener('change', e => { TC.info.hist = e.target.checked; });
+$('tcIAddGo').onclick = async () => { if (!TC.info.pick.size) return $('tcIErr').textContent = 'Tick who to add.'; if (await tcEdit({ add: [...TC.info.pick], hist: !!TC.info.hist })) { TC.info = { add: false, pick: new Set() }; tcDrawInfo(); toast('Added to the group'); } };
 $('tcIMem').addEventListener('click', async e => { const b = e.target.closest('[data-rm]'); if (!b) return; const c = TC.chats[TC.open], m = c && c.members.find(x => x.id === b.dataset.rm); if (!m) return;
   $('tcInfoDlg').close(); const yes = await confirm2('Remove ' + m.name + ' from ' + c.name + '?', 'They will no longer see this group or its messages.', 'Remove'); $('tcInfoDlg').showModal(); if (yes && await tcEdit({ remove: [m.id] })) toast(m.name + ' removed from the group'); });
 $('tcILeave').onclick = async () => { const c = TC.chats[TC.open]; if (!c) return; $('tcInfoDlg').close();
