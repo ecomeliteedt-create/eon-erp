@@ -242,7 +242,7 @@
       if (queue.length >= 200 && !op.g) flushQ(); else if (!flushT) flushT = setTimeout(flushQ, 25);
     });
   }
-  async function send(batch) {
+  async function send(batch, rid) {
     const bulk = !!window.cfBulk;
     const ops = batch.map(({ op }) => {
       const o = { col: op.col, id: op.id }; if (op.del) o.del = true; else o.data = op.data;
@@ -251,7 +251,8 @@
       if (op.base && !bulk) { let base = op.base; if ((S.self[k] || []).includes(base) && S.at[k] && S.at[k] === S.own[k]) base = S.at[k]; o.base = base; } // my own earlier save is not a conflict
       return o;
     });
-    const j = await (await api('write', { method: 'POST', body: JSON.stringify(bulk ? { ops, bulk: true } : { ops }) })).json();
+    // T57: the same request id goes with every try of this save, so a try whose answer was lost is not saved twice
+    const j = await (await api('write', { method: 'POST', body: JSON.stringify(bulk ? { ops, bulk: true, rid } : { ops, rid }) })).json();
     const changed = new Set(), saved = {};
     (j.saved || []).forEach(([col, id, data]) => saved[col + '|' + id] = data);
     batch.forEach(({ op }) => {
@@ -270,8 +271,9 @@
   const wait = ms => new Promise(r => setTimeout(r, ms));
   // No network / server busy: try again a few times before giving up (a save sends whole records, so sending twice is safe).
   async function sendRetry(batch) {
+    const rid = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
     for (let i = 0; ; i++) {
-      try { return await send(batch); }
+      try { return await send(batch, rid); }
       catch (e) { if (e.code !== 'unavailable' || i >= 3) throw e; await wait(1000 * 2 ** i); }
     }
   }

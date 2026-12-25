@@ -27,6 +27,7 @@ export function makeDb() {
   db.exec(readFileSync(path.join(root, 'schema-chat-e.sql'), 'utf8')); // chat e: read times, mute, presence, typing
   db.exec(readFileSync(path.join(root, 'schema-chat-f.sql'), 'utf8')); // team chat: one message per device message id
   db.exec(readFileSync(path.join(root, 'schema-chat-h.sql'), 'utf8')); // chat h: earlier messages hidden from a person added (again)
+  db.exec(readFileSync(path.join(root, 'schema-writeids.sql'), 'utf8')); // T57: request ids of saves
   return {
     raw: db,
     prepare: sql => new Stmt(db, sql),

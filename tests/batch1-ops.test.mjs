@@ -104,4 +104,67 @@ await test('T35: a save refused by a guard is re-checked against the saved recor
   ok(/duplicate_no/.test(JSON.stringify(r.body)), 'duplicate number named');
 });
 
+await test('T57: a save sent again with the same request id is answered as saved and not saved twice', async () => {
+  const a = await base();
+  const data = { type: 'in', no: 'IN-T57-1', date: T, party: 'Test Vendor', status: 'ok', lines: [line('p1', 'M', 2)] };
+  const r1 = await a.write([{ col: 'txns', id: 't57', data }], undefined, { rid: 'req-t57-0001' });
+  eq(r1.status, 200, 'first try saved');
+  const r2 = await a.write([{ col: 'txns', id: 't57', data }], undefined, { rid: 'req-t57-0001' });
+  eq(r2.status, 200, 'second try (same request id) answered ok');
+  eq(r2.body.saved, [], 'nothing saved again');
+  eq(a.DB.raw.prepare("SELECT COUNT(*) AS n FROM docs WHERE col='txns' AND deleted=0").get().n, 1, 'one challan only');
+});
+
+await test('T57: the same record without a request id is still refused as a duplicate number', async () => {
+  const a = await base();
+  const data = { type: 'in', no: 'IN-T57-2', date: T, party: 'Test Vendor', status: 'ok', lines: [line('p1', 'M', 2)] };
+  eq((await a.write([{ col: 'txns', id: 't58a', data }])).status, 200, 'first save');
+  eq((await a.write([{ col: 'txns', id: 't58b', data }])).status, 400, 'second save with a new id is a duplicate number');
+});
+
+await test('T80: only an admin sets a PIN, through /api/ops/pin; the new user can sign in with it', async () => {
+  const a = await base();
+  const body = { id: '', data: { name: 'Pin Test', role: 'staff', phone: '', facs: [], perms: {}, active: true, pin: '5678' } };
+  eq((await a.call('POST', 'ops/pin', body, 'staff1')).status, 403, 'staff refused');
+  const r = await a.call('POST', 'ops/pin', body);
+  eq(r.status, 200, 'admin sets the PIN of a new user');
+  eq((await a.call('POST', 'login', { name: 'pin test', pin: '5678' }, 'none')).status, 200, 'the new user signs in');
+});
+
+await test('T80: an admin PIN must be 6 to 8 digits, and the PIN must be digits', async () => {
+  const a = await base();
+  eq((await a.call('POST', 'ops/pin', { id: '', data: { name: 'Boss Test', role: 'admin', pin: '1234' } })).status, 400, 'short admin PIN refused');
+  eq((await a.call('POST', 'ops/pin', { id: '', data: { name: 'Bad Test', role: 'staff', pin: 'abcd' } })).status, 400, 'letters refused');
+});
+
+await test('T80: a PIN reset for an existing user keeps the rest of the record', async () => {
+  const a = await base();
+  a.seed('ops', 'u80', { name: 'Reset Test', role: 'staff', phone: '9000000001', facs: ['Main'], perms: {}, active: true, pin: 'x', salt: 's' });
+  eq((await a.call('POST', 'ops/pin', { id: 'u80', data: { name: 'Reset Test', role: 'staff', phone: '9000000001', facs: ['Main'], perms: {}, active: true, pin: '2468' } })).status, 200, 'reset saved');
+  const d = a.doc('ops', 'u80');
+  eq(d.facs, ['Main'], 'facility limits kept');
+  eq(d.phone, '9000000001', 'phone kept');
+  eq((await a.call('POST', 'login', { name: 'reset test', pin: '2468' }, 'none')).status, 200, 'new PIN works');
+});
+
+await test('T35: a guard that fires during the save is a conflict (409), not damage', async () => {
+  const a = await base();
+  a.seed('txns', 'tg1', { type: 'in', no: 'IN-T35-2', date: T, party: 'Test Vendor', status: 'ok', lines: [line('p1', 'M', 1)] });
+  const orig = a.DB.batch.bind(a.DB); let armed = true;
+  a.DB.batch = async list => { if (armed) { armed = false; a.DB.raw.prepare("UPDATE docs SET at = at + 1 WHERE col='txns' AND id='tg1'").run(); } return orig(list); };
+  const r = await a.write([{ col: 'txns', id: 'tg1', data: { type: 'in', no: 'IN-T35-2', date: T, party: 'Test Vendor', status: 'ok', lines: [line('p1', 'M', 2)] } }]);
+  eq(r.status, 409, 'conflict answer');
+  eq(r.body.error.code, 'aborted', 'code aborted');
+});
+
+await test('T35: damage with no guard fired is reported as damaged data (500), not as a conflict', async () => {
+  const a = await base();
+  const orig = a.DB.batch.bind(a.DB);
+  a.DB.batch = async () => { throw new Error('malformed JSON in stored row'); };
+  const r = await a.write([{ col: 'txns', id: 'td1', data: { type: 'in', no: 'IN-T35-3', date: T, party: 'Test Vendor', status: 'ok', lines: [line('p1', 'M', 1)] } }]);
+  eq(r.status, 500, 'damaged data answer');
+  eq(r.body.error.code, 'data_corrupt', 'code data_corrupt');
+  a.DB.batch = orig;
+});
+
 done();

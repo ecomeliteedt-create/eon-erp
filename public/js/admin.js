@@ -241,6 +241,13 @@ $('fForm').onsubmit = async e => { e.preventDefault(); const [c, , t] = colOf(fa
 let opFor = null, opRole = null, opBusy = false; // opRole: the Admin / Super Admin role that is saved with the new PIN (b4.10)
 function openOp(id, toRole) { opFor = id || null; opRole = id && toRole || null; const o = id ? D.ops[id] : null; $('oTitle').textContent = o ? (opRole ? `New PIN for ${o.name} (${roleName(opRole)})` : 'Reset PIN for ' + o.name) : 'Add user'; $('oName').value = o ? o.name : ''; $('oName').disabled = !!o; $('oPhone').value = o ? o.phone || '' : ''; $('oRoleL').hidden = !!o; $('oRole').innerHTML = roleOpts('staff'); $('oRole').value = 'staff'; $('oPin').value = ''; $('oPin2').value = ''; $('oErr').textContent = ''; $('oDlg').showModal(); (o ? $('oPin') : $('oName')).focus(); }
 $('opNew').onclick = () => openOp(null); $('oCancel').onclick = () => $('oDlg').close();
+// T80: the PIN goes to its own route (admin only). The user's other fields go with it, as before.
+async function opsPinSave(id, data) {
+  const r = await fetch('/api/ops/pin', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, data }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error((j.error && j.error.message) || 'Could not save'), { code: j.error && j.error.code });
+  return j;
+}
 $('oForm').onsubmit = async e => {
   e.preventDefault(); if (opBusy) return; /* b4.9: a double click made two users */ const name = $('oName').value.trim(), p = $('oPin').value.trim(), err = $('oErr');
   { const nb = nameBad(name); if (nb) return err.textContent = nb; if (name.length > 40) return err.textContent = 'Name is too long (max 40 characters).'; } if (!/^\d{4,8}$/.test(p)) return err.textContent = 'PIN must be 4 to 8 digits.'; { const lvl = opRole || (opFor && D.ops[opFor] && !D.ops[opFor].removed ? D.ops[opFor].role : $('oRole').value) || ''; if ((/^(admin|super)$/.test(lvl) || /^(admin|super)$/.test(((D.roles || {})[lvl] || {}).level || '')) && !/^\d{6,8}$/.test(p)) return err.textContent = 'Admin PIN must be 6 to 8 digits.'; } /* P8 */ if (p !== $('oPin2').value.trim()) return err.textContent = 'PINs do not match.';
@@ -249,10 +256,10 @@ $('oForm').onsubmit = async e => {
   if (twin && !twin.removed) return err.textContent = 'A user with this name already exists.';
   // T80: the target is a local value: opFor (the dialog's) is not changed here, so a failed save and a retry use the same user
   const tgt = twin ? twin.id : opFor; // a removed user added again: the same record, so the old entries keep the name
-  const salt = uid('s'), h = p /* P8: the server checks the digits and makes the hash */, old = tgt ? D.ops[tgt] : null, toRole = old && !old.removed ? opRole : null;
+  const h = p /* P8: the server checks the digits and makes the hash */, old = tgt ? D.ops[tgt] : null, toRole = old && !old.removed ? opRole : null;
   const sb = $('oForm').querySelector('button:not([type=button])'); opBusy = true; if (sb) sb.disabled = true;
   /* b4.15: a removed user added again starts clean: no old facility limits or extra rights */
-  try { await put('ops', tgt || uid('op'), old ? { ...strip(old), salt, pin: h, phone: $('oPhone').value.trim(), ...(toRole ? { role: toRole, facs: [] } : {}), ...(old.removed ? { active: true, removed: null, role: $('oRole').value || old.role, facs: [], perms: {} } : {}) } : { name, phone: $('oPhone').value.trim(), role: $('oRole').value, facs: [], perms: {}, active: true, salt, pin: h, added: Date.now(), addedBy: me });
+  try { await opsPinSave(tgt || '', old ? { ...strip(old), pin: h, phone: $('oPhone').value.trim(), ...(toRole ? { role: toRole, facs: [] } : {}), ...(old.removed ? { active: true, removed: null, role: $('oRole').value || old.role, facs: [], perms: {} } : {}) } : { name, phone: $('oPhone').value.trim(), role: $('oRole').value, facs: [], perms: {}, active: true, pin: h, added: Date.now(), addedBy: me });
     logIt(toRole ? `Changed user ${old.name}'s role to ${roleName(toRole)} and set a new PIN` : old ? 'Reset PIN for operator ' + old.name : 'Added operator ' + name); $('oDlg').close(); toast(toRole ? 'Role updated. Tell them the new PIN.' : old ? 'PIN changed' : 'User added. They can now sign in with their name and PIN.'); } catch (x) { err.textContent = x && /Super Admin/.test(x.message || '') ? x.message : failMsg(x); } finally { opBusy = false; if (sb) sb.disabled = false; }
 };
 

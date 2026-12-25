@@ -664,12 +664,30 @@ function edpBad(d, id) {
   return null;
 }
 
+// T80: a PIN is set here (admin only), not through the general save queue. Body: {id: the user's id, or '' for a new user, data: the user's fields incl. pin}.
+// The save itself is the same as the write queue's (same checks); only the route and the body are dedicated.
+async function opsPin(u, env, request) {
+  let b; try { b = await request.json(); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
+  const d = b && b.data && typeof b.data === 'object' && !Array.isArray(b.data) ? { ...b.data } : null;
+  if (!d) return fail(400, 'invalid_argument', 'Send the user and the PIN');
+  if (u.level !== 'admin') return fail(403, 'permission_denied', 'Only an admin can set a PIN');
+  const pin = String(d.pin || '');
+  if (!/^\d{4,8}$/.test(pin)) return fail(400, 'invalid_argument', 'PIN must be 4 to 8 digits');
+  delete d.salt; delete d.ptag; delete d.outs; // the server makes the salt and keeps these
+  const id = typeof b.id === 'string' && b.id ? b.id : 'op' + hex(crypto.getRandomValues(new Uint8Array(8)));
+  const req = new Request(request.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: [{ col: 'ops', id, data: d }] }) });
+  return write(u, env, req);
+}
 async function write(u, env, request) {
   let body; try { body = await request.json(); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
   const ops = Array.isArray(body && body.ops) ? body.ops : null;
   if (!ops || !ops.length || ops.length > 500) return fail(400, 'invalid_argument', 'Send 1 to 500 changes');
   const bulk = !!body.bulk && u.level === 'admin'; // restore / wipe: rows come in any order
   const now = Date.now(), stmts = [], money = u.level === 'admin' || !!u.X.money;
+  // T57: a save sent again with the same request id (the first answer was lost) is answered as saved, not saved twice.
+  const rid = !bulk && typeof body.rid === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(body.rid) ? u.id + ':' + body.rid : null;
+  const replay = async at => json({ ok: true, seq: ((await env.DB.prepare('SELECT COALESCE(MAX(seq),0) AS m FROM docs').first()) || {}).m || 0, at, saved: [] });
+  if (rid) { const w = await env.DB.prepare('SELECT at FROM write_ids WHERE id = ?').bind(rid).first(); if (w) return replay(w.at); }
   for (const o of ops) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return fail(400, 'invalid_argument', 'Bad change');
     o.col = String(o.col || ''); o.id = String(o.id || '');
@@ -866,22 +884,26 @@ async function write(u, env, request) {
   // The checks above read the database, then the save writes it. Another device may save in between, so the same
   // checks run again inside the save itself (one transaction): if one fails, nothing is saved. json('x') fails on purpose.
   const GUARD = "json('erp_guard')";
+  // T35: every guard is also kept as a plain check (GUARD -> 1). When the save fails, the checks say whether a guard stopped it;
+  // a failure with no guard fired is real damage, not a conflict.
+  const GCHK = [];
+  const guardStmt = (sql, binds) => { GCHK.push({ sql: sql.replace(GUARD, '1'), binds }); return env.DB.prepare(sql).bind(...binds); };
   if (!bulk) for (const o of ops) { // nobody changed these records since they were read
     const r = old[o.col + '|' + o.id];
-    stmts.push(env.DB.prepare(`SELECT CASE WHEN COALESCE((SELECT COALESCE(at,0) FROM docs WHERE col=? AND id=?),-1) != ? THEN ${GUARD} END`).bind(o.col, o.id, r ? r.at : -1));
+    stmts.push(guardStmt(`SELECT CASE WHEN COALESCE((SELECT COALESCE(at,0) FROM docs WHERE col=? AND id=?),-1) != ? THEN ${GUARD} END`, [o.col, o.id, r ? r.at : -1]));
   }
   const post = [];
-  if (!bulk && ops.guard && ops.guard.length) post.push(env.DB.prepare(`WITH k(pid, size, loc, b) AS (SELECT json_extract(value,'$[0]'), CAST(json_extract(value,'$[1]') AS TEXT), json_extract(value,'$[2]'), json_extract(value,'$[3]') FROM json_each(?1)),
+  if (!bulk && ops.guard && ops.guard.length) post.push(guardStmt(`WITH k(pid, size, loc, b) AS (SELECT json_extract(value,'$[0]'), CAST(json_extract(value,'$[1]') AS TEXT), json_extract(value,'$[2]'), json_extract(value,'$[3]') FROM json_each(?1)),
     l AS MATERIALIZED (SELECT json_extract(d.data,'$.type') AS t, json_extract(j.value,'$.pid') AS pid, CAST(json_extract(j.value,'$.size') AS TEXT) AS size, json_extract(j.value,'$.loc') AS loc, json_extract(j.value,'$.to') AS too, CAST(json_extract(j.value,'$.qty') AS INTEGER) AS q, json_extract(j.value,'$.tpid') AS tpid, CAST(json_extract(j.value,'$.tsize') AS TEXT) AS tsize
       FROM docs d, json_each(d.data,'$.lines') j WHERE d.col='txns' AND d.deleted=0 AND COALESCE(NULLIF(json_extract(d.data,'$.status'),''),'ok')='ok' AND (json_extract(j.value,'$.pid') IN (SELECT pid FROM k) OR json_extract(j.value,'$.tpid') IN (SELECT pid FROM k))),
     m AS (SELECT pid, size, loc, CASE WHEN t IN ('in','sret','adj') THEN q WHEN t IN ('out','pret','tr','dmg','conv') THEN -q ELSE 0 END AS v FROM l
       UNION ALL SELECT pid, size, COALESCE(NULLIF(too,''),'${DMG}'), q FROM l WHERE t IN ('tr','dmg')
       UNION ALL SELECT tpid, tsize, loc, q FROM l WHERE t = 'conv'),
     a AS (SELECT k.b AS b, (SELECT COALESCE(SUM(v),0) FROM m WHERE m.pid=k.pid AND m.size=k.size AND m.loc=k.loc) AS n FROM k)
-    SELECT CASE WHEN EXISTS (SELECT 1 FROM a WHERE n < 0 AND n < b) THEN ${GUARD} END`).bind(JSON.stringify(ops.guard)));
-  if (!bulk && ops.sguard && ops.sguard.length) post.push(env.DB.prepare(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col='storemv' AND deleted=0 AND json_extract(data,'$.item') IN (SELECT value FROM json_each(?)) GROUP BY json_extract(data,'$.item') HAVING SUM(CASE WHEN json_extract(data,'$.type')='use' THEN -1 ELSE 1 END * CAST(json_extract(data,'$.qty') AS INTEGER)) < 0) THEN ${GUARD} END`).bind(JSON.stringify(ops.sguard)));
-  if (!bulk && ops.newNos && ops.newNos.length) post.push(env.DB.prepare(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col IN ('txns','po','so') AND deleted=0 AND lower(trim(json_extract(data,'$.no'))) IN (SELECT value FROM json_each(?)) GROUP BY lower(trim(json_extract(data,'$.no'))) HAVING count(*) > 1) THEN ${GUARD} END`).bind(JSON.stringify(ops.newNos)));
-  if (!bulk && ops.newCodes && ops.newCodes.length) post.push(env.DB.prepare(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col='products' AND deleted=0 AND lower(trim(json_extract(data,'$.code'))) IN (SELECT value FROM json_each(?)) GROUP BY lower(trim(json_extract(data,'$.code'))) HAVING count(*) > 1) THEN ${GUARD} END`).bind(JSON.stringify(ops.newCodes)));
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM a WHERE n < 0 AND n < b) THEN ${GUARD} END`, [JSON.stringify(ops.guard)]));
+  if (!bulk && ops.sguard && ops.sguard.length) post.push(guardStmt(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col='storemv' AND deleted=0 AND json_extract(data,'$.item') IN (SELECT value FROM json_each(?)) GROUP BY json_extract(data,'$.item') HAVING SUM(CASE WHEN json_extract(data,'$.type')='use' THEN -1 ELSE 1 END * CAST(json_extract(data,'$.qty') AS INTEGER)) < 0) THEN ${GUARD} END`, [JSON.stringify(ops.sguard)]));
+  if (!bulk && ops.newNos && ops.newNos.length) post.push(guardStmt(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col IN ('txns','po','so') AND deleted=0 AND lower(trim(json_extract(data,'$.no'))) IN (SELECT value FROM json_each(?)) GROUP BY lower(trim(json_extract(data,'$.no'))) HAVING count(*) > 1) THEN ${GUARD} END`, [JSON.stringify(ops.newNos)]));
+  if (!bulk && ops.newCodes && ops.newCodes.length) post.push(guardStmt(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col='products' AND deleted=0 AND lower(trim(json_extract(data,'$.code'))) IN (SELECT value FROM json_each(?)) GROUP BY lower(trim(json_extract(data,'$.code'))) HAVING count(*) > 1) THEN ${GUARD} END`, [JSON.stringify(ops.newCodes)]));
   for (const o of ops) {
     const col = o.col, id = o.id;
     if (o.del) {
@@ -899,18 +921,27 @@ async function write(u, env, request) {
     if (col === 'ops' || col === 'roles') { userCache.clear(); superAt = 0; }
   }
   stmts.push(...post);
+  if (rid) { // T57: the request id is kept with the save (same trip); old ones are dropped after two days
+    stmts.push(env.DB.prepare('DELETE FROM write_ids WHERE at < ?').bind(now - 2 * 86400000));
+    stmts.push(env.DB.prepare('INSERT INTO write_ids (id, at) VALUES (?, ?)').bind(rid, now));
+  }
   stmts.push(env.DB.prepare('SELECT COALESCE(MAX(seq),0) AS m FROM docs')); // in the same trip as the save
   let res;
   try { res = await env.DB.batch(stmts); }
   catch (e) {
-    if (!/malformed JSON/i.test(String(e && (e.message || e)))) throw e;
+    const msg = String(e && (e.message || e));
+    // T57: the same request id arrived twice at the same moment: the first one is saved, this one is answered as saved
+    if (rid && /UNIQUE constraint/i.test(msg)) return replay(now);
+    if (!/malformed JSON/i.test(msg)) throw e;
     // A guard stopped the save: say why, as the first checks would have.
     const [dup, nd] = await Promise.all([codeClash(env, ops), noClash(env, ops, old)]); // the saved records, as the first checks saw them
     if (dup) return fail(400, 'invalid_argument', 'duplicate_code: item code “' + dup + '” is already used by another product');
     if (nd) return fail(400, 'invalid_argument', 'duplicate_no: number ' + nd + ' is already used. Change the number and save again.');
     const sc = await stockClash(env, ops); if (sc) return fail(400, 'invalid_argument', 'no_stock: ' + sc);
     const st = await storeClash(env, ops, old); if (st) return fail(400, 'invalid_argument', st);
-    if (!(ops.guard && ops.guard.length) && !(ops.sguard && ops.sguard.length) && !(ops.newNos && ops.newNos.length) && !(ops.newCodes && ops.newCodes.length)) return fail(500, 'data_corrupt', 'Could not save: stored data is damaged. Tell the admin.');
+    // T35: the guards are checked again on the saved data (nothing of the save was written): a guard that fires is a conflict, anything else is damage
+    const fired = (await Promise.all(GCHK.map(c => env.DB.prepare(c.sql).bind(...c.binds).first().catch(() => null)))).some(r => r && Object.values(r)[0] === 1);
+    if (!fired) return fail(500, 'data_corrupt', 'Could not save: stored data is damaged. Tell the admin.');
     return json({ error: { code: 'aborted', message: 'Someone else saved at the same moment. Close it, open it again and redo your change.' } }, 409);
   }
   // the records as saved (the server may have filled in who / status / rates), so the device shows the same
@@ -2128,6 +2159,7 @@ export async function onRequest(context) {
     if (a === 'chat') return await chat(u, env, request, url, parts);
     if (a === 'tasks') return await tasksRoute(u, env, request, url, parts);
     if (m === 'POST' && a === 'write') return await write(u, env, request);
+    if (m === 'POST' && a === 'ops' && b === 'pin') return await opsPin(u, env, request);
     if (m === 'POST' && a === 'invoice') return await invoiceNo(u, env, request);
     if (m === 'POST' && a === 'serial') { // unique numbers: one counter each, never handed out twice
       if (!canWrite(u, 'txns')) return fail(403, 'permission_denied', 'Not allowed');
