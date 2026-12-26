@@ -76,9 +76,10 @@ async function orderDetail(c) {
   // a line counts only the booked rolls that fit it (quality, and colour / design when the line names them)
   for (const l of lines) l.booked_mtr = booked.reduce((s, r) => s + (lineFits(l, r) ? r.mtr : 0), 0);
   const challans = await all(c.db, `SELECT sc.id, sc.challan_no, sc.date, sc.mtr, sc.roll_count, sc.status, sc.cancelled FROM yj_sale_challans sc WHERE sc.order_id=? ORDER BY sc.date, sc.challan_no`, o.id);
-  const res = stripMoney(c, { order: { ...head, balance_mtr: o.qty_mtr - o.delivered_mtr }, lines: lines.map(l => ({ ...l, balance_mtr: l.qty_mtr - l.delivered_mtr, line_amount: calc.amt(l.qty_mtr, l.rate) })), booked_rolls: booked, challans }, MONEY_ORDER.concat(MONEY_ROLL));
-  res.booked_rolls = hideCost(c, res.booked_rolls, ['cost_rate']);
-  return res;
+  // money is removed inside each part (order header, lines), not only at the top of the reply
+  return { order: stripMoney(c, { ...head, balance_mtr: o.qty_mtr - o.delivered_mtr }, MONEY_ORDER),
+    lines: stripMoney(c, lines.map(l => ({ ...l, balance_mtr: l.qty_mtr - l.delivered_mtr, line_amount: calc.amt(l.qty_mtr, l.rate) })), MONEY_ORDER),
+    booked_rolls: hideCost(c, stripMoney(c, booked, MONEY_ROLL), ['cost_rate']), challans };
 }
 
 // GET sale-challans/rolls?customer_id=&order_id=&sample_id=  -> the roll picker: finish rolls free or booked to this customer (or the sample's rolls)
@@ -104,6 +105,7 @@ async function listChallans(c) {
   const unb = live.filter(r => r.status === 'unbilled');
   const kpi = { today: live.filter(r => r.date === c.today).length, unbilled: unb.length, unbilled_mtr: unb.reduce((x, r) => x + r.mtr, 0), unbilled_amount: unb.reduce((x, r) => x + r.amount, 0),
     old_unbilled: unb.filter(r => r.date <= calc.addDays(c.today, -s.unbilled_alert_days)).length, alert_days: s.unbilled_alert_days };
+  if (!canMoney(c.u)) delete kpi.unbilled_amount;  // the Rs total is money: not for a godown user
   return { rows: stripMoney(c, rows, MONEY_CHALLAN), kpi };
 }
 

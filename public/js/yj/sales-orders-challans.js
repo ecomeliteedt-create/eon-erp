@@ -16,9 +16,10 @@
   const dateField = (name, val, req) => `<input type="date" name="${name}" value="${esc(val || '')}"${req ? ' required' : ''}>`;
   const act = (name, id, label, cls) => `<button class="${cls || ''}" data-act="${name}" data-id="${esc(id)}">${esc(label)}</button>`;
   const pillFor = r => YJ.status(r.status === 'cancelled' ? 'Cancelled' : ORDER_LABEL[r.status] || r.status);
-  const colourOpts = (cur) => [{ id: '', label: '—' }].concat((YJ.boot.colours || []).filter(x => x.active).map(x => ({ id: x.id, label: x.name })));
-  const designOpts = (cur) => [{ id: '', label: '—' }].concat((YJ.boot.designs || []).filter(x => x.active).map(x => ({ id: x.id, label: x.design_no + (x.name ? ' ' + x.name : '') })));
-  const qualityOpts = () => (YJ.boot.qualities || []).filter(x => x.active).map(x => ({ id: x.id, label: x.name }));
+  // a switched-off colour / design / quality stays in the list while an order line still uses it (else an edit drops it)
+  const colourOpts = (cur) => [{ id: '', label: '—' }].concat((YJ.boot.colours || []).filter(x => x.active || x.id === cur).map(x => ({ id: x.id, label: x.name })));
+  const designOpts = (cur) => [{ id: '', label: '—' }].concat((YJ.boot.designs || []).filter(x => x.active || x.id === cur).map(x => ({ id: x.id, label: x.design_no + (x.name ? ' ' + x.name : '') })));
+  const qualityOpts = (cur) => (YJ.boot.qualities || []).filter(x => x.active || x.id === cur).map(x => ({ id: x.id, label: x.name }));
   const paperRows = (rows, cols) => rows.map(r => `<tr>${cols.map(c => `<td class="${c.r ? 'r' : ''}">${esc(c.v(r))}</td>`).join('')}</tr>`).join('');
 
   /* ======================= SALES ORDERS ======================= */
@@ -120,7 +121,7 @@
     function paint(dd) {
       const lockedRow = locked;
       YJ.$('[data-n="lines"]', dd).innerHTML = lines.map((l, i) => `<tr>
-        <td>${lockedRow ? esc(qName(l.quality_id)) : fieldSel('q', qualityOpts(), l.quality_id, 'Pick quality')}</td>
+        <td>${lockedRow ? esc(qName(l.quality_id)) : fieldSel('q', qualityOpts(l.quality_id), l.quality_id, 'Pick quality')}</td>
         <td>${lockedRow ? esc(YJ.colourName(l.colour_id)) : fieldSel('c', colourOpts(l.colour_id), l.colour_id)}</td>
         <td>${lockedRow ? esc(YJ.designName(l.design_id)) : fieldSel('d', designOpts(l.design_id), l.design_id)}</td>
         <td class="n"><input name="m" value="${l.qty ? YJ.inVal(l.qty) : ''}" data-t="mtr" style="width:100px;text-align:right" ${lockedRow ? 'readonly' : ''}></td>

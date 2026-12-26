@@ -85,4 +85,35 @@ await test('YJS2-005 a godown user edits its own challan without re-typing the r
   eq(yj.q1('SELECT rate FROM yj_sale_challan_items WHERE challan_id=?', made.body.id).rate, 8400, 'the rate must still be 8400');
 });
 
+// ---- YJS2-007: a godown user gets no rate or amount from a sales order (the lines and the order header) ----
+await test('YJS2-007 godown user sees no rate or amount on a sales order', async () => {
+  const o = await api('POST', 'sales-orders', { customer_id: S.custX, date: TODAY, lines: [{ quality_id: S.q1, colour_id: S.colBlue, qty_mtr: 10000, rate: 123 }] }, 'acc');
+  eq(o.status, 200, JSON.stringify(o.body));
+  const g = await api('GET', 'sales-orders/' + o.body.id, null, 'godown');
+  eq(g.status, 200, JSON.stringify(g.body));
+  ok(g.body.lines.every(l => l.rate === undefined && l.line_amount === undefined), 'godown must not get line rates: ' + JSON.stringify(g.body.lines));
+  ok(g.body.order.amount === undefined && g.body.order.rate === undefined, 'godown must not get the order amount');
+  ok(!JSON.stringify(g.body).includes('123'), 'the rate 123 must not appear anywhere in the godown reply');
+});
+
+// ---- YJS2-008: a godown user gets no money in the challan list figures ----
+await test('YJS2-008 godown user gets no unbilled amount in the challan list', async () => {
+  const g = await api('GET', 'sale-challans', null, 'godown');
+  eq(g.status, 200, JSON.stringify(g.body));
+  ok(g.body.kpi.unbilled_amount === undefined, 'the unbilled Rs total must not reach a godown user: ' + g.body.kpi.unbilled_amount);
+  ok(g.body.rows.every(r => r.amount === undefined && r.rate === undefined), 'challan rows must not carry money for godown');
+});
+
+// ---- YJS2-009: a sales user does not get the roll cost in the returnable rolls of an invoice ----
+await test('YJS2-009 sales user gets no roll cost in the returnable rolls of an invoice', async () => {
+  const { inv } = await invoiceOf(S.custX);
+  const acc = await api('GET', 'credit-notes/returnable?invoice_id=' + inv, null, 'acc');
+  eq(acc.status, 200, JSON.stringify(acc.body));
+  ok(acc.body.rows.length > 0 && acc.body.rows.some(r => r.cost != null), 'the accountant still sees the cost');
+  const sales = await api('GET', 'credit-notes/returnable?invoice_id=' + inv, null, 'sales');
+  eq(sales.status, 200, JSON.stringify(sales.body));
+  ok(sales.body.rows.length > 0, 'the sales user gets the rolls');
+  ok(sales.body.rows.every(r => r.cost === undefined && r.cost_rate === undefined), 'the sales user must not get the roll cost: ' + JSON.stringify(sales.body.rows[0]));
+});
+
 done();

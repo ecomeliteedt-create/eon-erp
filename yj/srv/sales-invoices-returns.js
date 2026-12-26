@@ -317,7 +317,8 @@ async function returnable(c) {
     LEFT JOIN yj_sale_challans cc ON cc.id=ii.challan_id
     WHERE ii.invoice_id=? AND NOT EXISTS (SELECT 1 FROM yj_credit_note_lines l JOIN yj_credit_notes n ON n.id=l.cn_id WHERE l.roll_id=ii.roll_id AND n.cancelled=0)
     ORDER BY cc.challan_no, r.roll_no`, inv.id);
-  return { rows: rows.filter(r => r.roll_status === 'sold'), invoice_no: inv.invoice_no };
+  // the roll cost (cost of the invoice line) is not for a sales user
+  return { rows: rows.filter(r => r.roll_status === 'sold').map(r => (noCost(c) ? { ...r, cost: undefined } : r)), invoice_no: inv.invoice_no };
 }
 // the rack a returned roll goes to: the one given, else its old rack, but only while it stays in the same godown
 const rackFor = (x, roll) => { const g = V.id(x, 'godown_id') || roll.godown_id || null; return V.id(x, 'rack_id') || (g === (roll.godown_id || null) ? roll.rack_id : null) || null; };
