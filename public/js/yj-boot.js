@@ -12,10 +12,12 @@
   const one = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = false; s.onload = res; s.onerror = () => rej(new Error('file ' + src)); document.head.appendChild(s); });
   async function load() {
     if (!document.getElementById('yjCss')) { const l = document.createElement('link'); l.id = 'yjCss'; l.rel = 'stylesheet'; l.href = 'css/yj.css' + q; document.head.appendChild(l); }
+    // the masters are asked for while the files come in (ui.js takes this answer for its first 'boot')
+    const early = fetch('/api/yj/boot', { credentials: 'same-origin', cache: 'no-store' }); early.catch(() => {});
     const calc = await import(new URL('js/yj/calc.js' + q, document.baseURI).href);
-    window.YJ = window.YJ || {}; window.YJ.calc = calc; window.YJ.ver = ver; window.YJ.areas = AREAS;
-    await one('js/yj/ui.js' + q); await one('js/yj/shell.js' + q); await one('js/yj/access.js' + q);
-    await Promise.all(AREAS.map(a => one('js/yj/' + a + '.js' + q))); // async = false: they run in this order
+    window.YJ = window.YJ || {}; window.YJ.calc = calc; window.YJ.ver = ver; window.YJ.areas = AREAS; window.YJ.early = early;
+    // all files are asked for together; async = false keeps the order they run in
+    await Promise.all(['ui', 'shell', 'access', ...AREAS].map(a => one('js/yj/' + a + '.js' + q)));
   }
   const mark = () => document.body.classList.toggle('yjOn', typeof tab !== 'undefined' && tab === 'yamuna');
   addEventListener('hashchange', mark);
@@ -24,7 +26,7 @@
   PAL_CO.yamuna = async q => { await ensure(); return window.YJ.find(q); };
   VIEWS.yamuna = () => {
     mark();
-    if (state === 2) { if (window.YJ.boot) window.YJ.route(); else window.YJ.start().catch(() => {}); return; }
+    if (state === 2) { if (window.YJ.boot) window.YJ.show(); else window.YJ.start().catch(() => {}); return; }
     if (state === 1) return;
     state = 1; box().innerHTML = '<div class="tool card"><h2>Yamuna Ji</h2><p class="note">Loading…</p></div>';
     ensure().then(() => { state = 2; return window.YJ.start(); }).catch(e => {

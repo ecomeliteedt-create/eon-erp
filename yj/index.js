@@ -3,6 +3,7 @@
    Without YJ_DB every route answers a clean 503 and the rest of EON is not touched. */
 import { AREAS } from './areas.js';
 import { YJR, RULES, refuse, has, fileScreens } from './perm.js';
+import { fastDb } from './fastdb.js';
 import { YjError, failJson, json, err, all, first, batch, ensureSeed, getSettings, peekNo, saveFile, mustGet, calc, ROLES, rolesOf, V, upd, audit } from './core.js';
 
 /* ---- what Search looks in. roles: the same people who may open that list (none = everyone in the company) ---- */
@@ -101,6 +102,8 @@ async function yjUser(db, u) {
   return { id: u.id, op: u.op, name: u.name, level: u.level, role };
 }
 
+const stampOf = y => { const t = [y.op, y.role, y.level, y.perm ? JSON.stringify(y.perm) : ''].join('|'); let h = 7; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) % 2147483647; return h.toString(36); };
+
 /* u: the signed-in EON user ({ id, op, name, level, co }); inCompany: the EON company rule already worked out by the caller. */
 export async function yjRoute(u, env, request, url, parts, inCompany) {
   try {
@@ -111,7 +114,8 @@ export async function yjRoute(u, env, request, url, parts, inCompany) {
     const db = env.YJ_DB;
     if (!db) return failJson(503, 'Yamuna Ji database is not connected yet (binding YJ_DB)');
     try { await ensureSeed(db); } catch (e) { if (/no such table/i.test(String(e && e.message))) return failJson(503, 'Yamuna Ji database is not set up yet (run yj/schema.sql)'); throw e; }
-    const yu = await yjUser(db, u);
+    const fdb = fastDb(db);
+    const yu = await yjUser(fdb, u);
     if (!yu) return failJson(403, 'Your Yamuna Ji access is switched off');
     const o = hit.r.o;
     if (yu.perm) { const why = refuse(yu.perm, method, hit.r.p); if (why) return failJson(403, why); }
@@ -122,10 +126,12 @@ export async function yjRoute(u, env, request, url, parts, inCompany) {
     let body = null;
     if (method !== 'GET') { try { body = await request.json(); } catch (e) { return failJson(400, 'Bad JSON'); } if (!body || typeof body !== 'object' || Array.isArray(body)) return failJson(400, 'Send a JSON object'); }
     let st = null;
-    const c = { env, db, u: yu, request, url, q: Object.fromEntries(url.searchParams), p: hit.p, body, now: Date.now(), today: calc.todayIST(), area: hit.r.area,
+    const c = { env, db: fdb, u: yu, request, url, q: Object.fromEntries(url.searchParams), p: hit.p, body, now: Date.now(), today: calc.todayIST(), area: hit.r.area,
       settings: () => st || (st = getSettings(db)) };
     const out = await hit.r.h(c);
-    return out instanceof Response ? out : json(out == null ? { ok: true } : out);
+    const res = out instanceof Response ? out : json(out == null ? { ok: true } : out);
+    res.headers.set('x-yj-stamp', stampOf(yu)); // who and what rights this answer was made for: the client drops saved screens when it changes
+    return res;
   } catch (e) {
     if (e instanceof YjError) return failJson(e.status, e.message, e.extra);
     const msg = String(e && e.message || e);
