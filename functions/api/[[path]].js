@@ -26,9 +26,9 @@ const PBK = 10000; // PBKDF2 rounds on top of the PIN hash
 const COL_RE = /^[a-z]{1,20}$/, ID_RE = /^[\w.@+\-~]{1,200}$/;
 const MAX_DOC = 1_500_000, PAGE = 2000, USER_TTL = 5000;
 const COOKIE = 'erp_s';
-// Sessions: signed out after 10 minutes without a request and after 12 hours at most; "Keep me signed in": 30 days.
+// Sessions: signed out after 1 hour without a request and after 12 hours at most; "Keep me signed in": 30 days.
 // (SESSION_IDLE_S / SESSION_MAX_S / SESSION_KEEP_S, in seconds, may change these for testing.)
-const limits = env => ({ idle: (+env.SESSION_IDLE_S || 600) * 1000, max: (+env.SESSION_MAX_S || 43200) * 1000, keep: (+env.SESSION_KEEP_S || 2592000) * 1000 });
+const limits = env => ({ idle: (+env.SESSION_IDLE_S || 3600) * 1000, max: (+env.SESSION_MAX_S || 43200) * 1000, keep: (+env.SESSION_KEEP_S || 2592000) * 1000 });
 import { yjRoute } from '../../yj/index.js'; // Yamuna Ji (YJ) company module
 const RENEW = 60000; // the cookie is given again at most once a minute (sliding sign-in)
 // Security headers on every answer (worker.js uses the same list for the app files).

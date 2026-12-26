@@ -44,12 +44,15 @@
   }
   /* ---------- auto sign-out after N minutes without use (Settings → Auto sign-out) ----------
      The minutes and the last use are kept on this device, so it also works when the browser was closed. */
-  const idleMin = () => { try { return Math.max(0, +localStorage.getItem('erpIdle') || 0); } catch (e) { return 0; } };
+  // The auto sign-out is never shorter than 1 hour (0 = off), also when an older, smaller number is saved on the device or in Settings.
+  window.cfIdleMin = v => { const m = Math.max(0, +v || 0); return m ? Math.max(60, m) : 0; };
+  window.cfIdleText = m => m % 60 === 0 ? `${m / 60} hour${m === 60 ? '' : 's'}` : `${m} minutes`;
+  const idleMin = () => { try { return cfIdleMin(localStorage.getItem('erpIdle')); } catch (e) { return 0; } };
   const lastUse = () => { try { return +localStorage.getItem('erpLastAct') || 0; } catch (e) { return 0; } };
   const idleOver = () => { const m = idleMin(), t = lastUse(); return m > 0 && t > 0 && Date.now() - t > m * 60000; };
   let idleOut = false; const idleAtStart = idleMin();
   try { if (localStorage.getItem('erpOp') && idleOver()) idleOut = true; else localStorage.setItem('erpLastAct', String(Date.now())); } catch (e) {} // opening the app counts as use
-  const idleMsg = m => `Signed out: the app was not used for ${m} minute${m === 1 ? '' : 's'}. Please sign in again.`;
+  const idleMsg = m => `Signed out: the app was not used for ${cfIdleText(m)}. Please sign in again.`;
   async function idleSignOut(m) {
     try { await fetch('/api/logout', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: '{}' }); } catch (e) {}
     try { ['erpOp', 'erpRemember', 'erpLastName', 'erpNotified'].forEach(k => localStorage.removeItem(k)); sessionStorage.removeItem('erpSess'); } catch (e) {} /* P48/P49 */
