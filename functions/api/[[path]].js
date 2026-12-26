@@ -61,6 +61,9 @@ async function pinOk(o, pin) { const h = await sha(o.salt + ':' + pin), s = Stri
   if (s.startsWith('p3$')) return same(await pbk(h, o.salt), s);
   if (s.startsWith('p2$')) return same(await pbk(h, o.salt, PBK, 'p2$'), s);
   return same(h, s); }
+// T6: a stored PIN that is not p3$ yet (plain SHA-256 or p2$). It is upgraded at the next sign-in; a plain hash also when the user is saved.
+const oldPin = o => !!(o && o.pin) && !String(o.pin).startsWith('p3$');
+const RAW_PIN = /^[0-9a-f]{64}$/;
 // T6: a random session tag per PIN (was the first 12 characters of the stored PIN hash, which the cookie carried in clear).
 // Accounts without a stored tag keep the old tag until their PIN is next set or upgraded.
 const randTag = () => hex(crypto.getRandomValues(new Uint8Array(9)));
@@ -79,7 +82,7 @@ async function userOf(env, opId) {
   const o = await opRow(env, opId);
   let v = null;
   if (o && o.active !== false) {
-    v = { id: 'op:' + opId, op: opId, name: o.name, role: o.role || 'staff', level: levelOf(o), pinTag: tagOf(o), outs: o.outs || null, R: null, X: {}, facs: Array.isArray(o.facs) && o.facs.length ? o.facs.map(String) : null };
+    v = { id: 'op:' + opId, op: opId, name: o.name, role: o.role || 'staff', level: levelOf(o), pinTag: tagOf(o), oldPin: oldPin(o), outs: o.outs || null, R: null, X: {}, facs: Array.isArray(o.facs) && o.facs.length ? o.facs.map(String) : null };
     if (v.level === 'admin') v.super = o.role === 'super'; // only the explicit Super Admin role (a regular Admin is never promoted)
     else { const rd = await roleRow(env, v.role); const r = rightsOf(o, rd); v.R = r.R; v.X = r.X; v.level = r.write ? 'staff' : 'view'; v.yj = yjOf(rd, v.role); }
     v.co = cosOf(o, v.R, v.level); // companies (see cosOf)
@@ -186,6 +189,7 @@ async function whoIs(request, env) {
   if (!s.k && now - s.l > L.idle) return null; // not used for too long
   const u = await userOf(env, s.o);
   if (!u || u.pinTag !== s.p || (u.outs && u.outs[s.j])) return null; // a new PIN, pausing the user or signing out ends the session
+  if (u.oldPin) return null; // T6: a session made before the PIN upgrade existed (kept up to 30 days) never met the upgrade: sign in again with the same PIN
   return now - s.l > Math.min(RENEW, L.idle / 2) ? { ...u, renew: s } : u;
 }
 // s: the session being renewed (keeps its id, start and "keep"), or {k} for a new sign-in.
@@ -274,8 +278,9 @@ const logoLink = d => '/api/logo?v=' + (d.at || d.logo.length); // P15: the pict
 const hidePin = (col, data, u) => {
   if (col === 'settings' && data != null && data.includes('"logo":"data:image')) { const o = JSON.parse(data); if (LOGO_RE.test(o.logo || '')) o.logo = logoLink(o); return JSON.stringify(o); }
   if (col !== 'ops' || data == null) return data;
-  const o = JSON.parse(data); delete o.pin; delete o.salt; delete o.ptag; delete o.outs;
+  const o = JSON.parse(data), old = oldPin(o); delete o.pin; delete o.salt; delete o.ptag; delete o.outs; delete o.oldPin;
   if (!u || u.level !== 'admin') { delete o.phone; delete o.lastIn; delete o.addedBy; }
+  else if (old) o.oldPin = true; // T6: yes/no only, for Admin > Users; the hash itself never leaves the server
   return JSON.stringify(o);
 };
 
@@ -288,7 +293,7 @@ const hideMoney = (col, data, u) => {
   const o = JSON.parse(data);
   if (col === 'po' || col === 'tags') { if (Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l[col === 'po' ? 'rate' : 'r']; }); }
   else if (col === 'products') { delete o.sale; delete o.mrp; }
-  else if (col === 'txns') { if (o.type === 'out' && Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l.rate; }); }
+  else if (col === 'txns') { if ((o.type === 'out' || o.type === 'tr' /* a transfer value is the item's cost */) && Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l.rate; }); }
   else if (col === 'so') { if (Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l.rate; }); }
   else delete o[col === 'returns' ? 'amt' : 'rate'];
   return JSON.stringify(o);
@@ -532,10 +537,12 @@ function rightsClash(u, ops, old, allOps) {
 
 // Same stock rule as the app (js/core.js eff): what one line does to the stock at each place.
 const liveT = t => t && (!t.status || t.status === 'ok');
+// R168: a damaged sales return is not sellable: it sits in Damaged, whatever loc was saved (js/core.js stockLoc; the guard SQL below has the same rule).
+const stockLoc = (t, l) => t.type === 'sret' && l.cond === 'Damaged' ? DMG : l.loc;
 function eff(t, l) {
   if (!liveT(t)) return []; const q = +l.qty || 0;
   switch (t.type) {
-    case 'in': case 'sret': case 'adj': return [[l.loc, q]];
+    case 'in': case 'sret': case 'adj': return [[stockLoc(t, l), q]];
     case 'out': case 'pret': return [[l.loc, -q]];
     case 'tr': case 'dmg': return [[l.loc, -q], [l.to || DMG, q]];
     case 'conv': return [[l.loc, -q], [l.loc, q, l.tpid + '|' + l.tsize]]; // SKU change: the same pieces leave one SKU and join another, same place
@@ -726,6 +733,7 @@ function priceBad(col, d, was) {
   } else if (Array.isArray(d.lines)) { // challans and orders: the rate on each line
     const wl = Array.isArray(w.lines) ? w.lines : [];
     if (d.lines.some((l, i) => l && !(wl[i] && wl[i].rate === l.rate) && rateBad(l.rate))) return 'A rate must be a number, 0 or more';
+    if (col === 'txns' && d.type === 'tr' && d.lines.some((l, i) => l && !(wl[i] && wl[i].rate === l.rate) && l.rate > 1e7)) return 'The transfer value is too large. Check the number.'; // value per piece: optional, 0 to 1 crore
   }
   return null;
 }
@@ -951,6 +959,9 @@ async function write(u, env, request) {
         // R170: the rate is never taken from what this device sent (any positive number was accepted): the rate the line had, or the product's sale price
         { const p = O('products|' + l.pid), sp = p && p.sale; l.rate = had != null ? had : +(sp && typeof sp === 'object' ? sp[l.size] : sp) || 0; } });
     }
+    // Transfer value (cost by default): a user without "see prices" never sets it. A line keeps the value it had (same item and size, in order); a new line gets none.
+    if (o.col === 'txns' && d.type === 'tr' && Array.isArray(d.lines)) { const q = {}; if (w && w.type === 'tr') (w.lines || []).forEach(l => { if (l) (q[l.pid + '|' + l.size] = q[l.pid + '|' + l.size] || []).push(l.rate); });
+      d.lines.forEach(l => { if (!l || typeof l !== 'object') return; const a = q[l.pid + '|' + l.size], had = a && a.length ? a.shift() : undefined; if (had != null) l.rate = had; else delete l.rate; }); }
   }
   // Someone else saved this record after this device read it: refuse, so their change is not lost.
   for (const o of ops) {
@@ -1140,6 +1151,10 @@ async function write(u, env, request) {
       // A new PIN may come as digits (checked and hashed here) or, from older apps, already hashed.
       // Admin / Super Admin: 6 to 8 digits, so it must come as digits. PINs already set keep working.
       const adm = ['admin', 'super'].includes(d.role || (was && was.role));
+      delete d.oldPin; // T6: a flag the server works out, never stored
+      if (d.pin && String(d.pin).startsWith('p2$')) { // T6: a p2$ hash cannot be upgraded without the PIN (it was wrapped again, and the PIN stopped working)
+        if (!was || was.pin !== d.pin) return fail(400, 'invalid_argument', 'Set the PIN again as digits');
+        delete d.pin; }
       if (d.pin && /^\d{1,12}$/.test(String(d.pin))) {
         const p = String(d.pin);
         if (!/^\d{4,8}$/.test(p)) return fail(400, 'invalid_argument', 'PIN must be 4 to 8 digits');
@@ -1149,7 +1164,8 @@ async function write(u, env, request) {
       } else if (d.pin && !/^p[23]\$/.test(String(d.pin))) return fail(400, 'invalid_argument', adm ? 'Admin PIN must be 6 to 8 digits. Reload the app and set the PIN again.' : 'PIN must be 4 to 8 digits');
       if (d.pin) { if (!String(d.pin).startsWith('p3$')) { d.pin = await pbk(String(d.pin), String(d.salt || '')); }
         if (!was || was.pin !== d.pin) d.ptag = randTag(); else if (was.ptag) d.ptag = was.ptag; } // a new PIN ends the old sessions; the same PIN keeps them
-      else { const w = was || {}; if (w.pin) { d.pin = w.pin; d.salt = w.salt; if (w.ptag) d.ptag = w.ptag; } }
+      else { const w = was || {}; if (w.pin) { d.pin = w.pin; d.salt = w.salt; if (w.ptag) d.ptag = w.ptag;
+        if (RAW_PIN.test(String(w.pin)) && w.salt) { d.pin = await pbk(String(w.pin), String(w.salt)); d.ptag = w.ptag || randTag(); } } } // T6: p3$ is made from the plain hash, so no PIN is needed
       if (was && was.lastIn && !d.lastIn) d.lastIn = was.lastIn;
       // Kept by the server: the signed-out list, and the sign-out-everywhere number only goes up (a lower one would wake old cookies).
       if (was && was.outs) d.outs = was.outs; else delete d.outs;
@@ -1210,7 +1226,7 @@ async function write(u, env, request) {
   }
   const post = [];
   if (!bulk && ops.guard && ops.guard.length) post.push(guardStmt(`WITH k(pid, size, loc, b) AS (SELECT json_extract(value,'$[0]'), CAST(json_extract(value,'$[1]') AS TEXT), json_extract(value,'$[2]'), json_extract(value,'$[3]') FROM json_each(?1)),
-    l AS MATERIALIZED (SELECT json_extract(d.data,'$.type') AS t, json_extract(j.value,'$.pid') AS pid, CAST(json_extract(j.value,'$.size') AS TEXT) AS size, json_extract(j.value,'$.loc') AS loc, json_extract(j.value,'$.to') AS too, CAST(json_extract(j.value,'$.qty') AS INTEGER) AS q, json_extract(j.value,'$.tpid') AS tpid, CAST(json_extract(j.value,'$.tsize') AS TEXT) AS tsize
+    l AS MATERIALIZED (SELECT json_extract(d.data,'$.type') AS t, json_extract(j.value,'$.pid') AS pid, CAST(json_extract(j.value,'$.size') AS TEXT) AS size, CASE WHEN json_extract(d.data,'$.type')='sret' AND json_extract(j.value,'$.cond')='Damaged' THEN '${DMG}' ELSE json_extract(j.value,'$.loc') END AS loc /* R168: stockLoc */, json_extract(j.value,'$.to') AS too, CAST(json_extract(j.value,'$.qty') AS INTEGER) AS q, json_extract(j.value,'$.tpid') AS tpid, CAST(json_extract(j.value,'$.tsize') AS TEXT) AS tsize
       FROM docs d, json_each(d.data,'$.lines') j WHERE d.col='txns' AND d.deleted=0 AND COALESCE(NULLIF(json_extract(d.data,'$.status'),''),'ok')='ok' AND (json_extract(j.value,'$.pid') IN (SELECT pid FROM k) OR json_extract(j.value,'$.tpid') IN (SELECT pid FROM k))),
     m AS (SELECT pid, size, loc, CASE WHEN t IN ('in','sret','adj') THEN q WHEN t IN ('out','pret','tr','dmg','conv') THEN -q ELSE 0 END AS v FROM l
       UNION ALL SELECT pid, size, COALESCE(NULLIF(too,''),'${DMG}'), q FROM l WHERE t IN ('tr','dmg')

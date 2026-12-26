@@ -60,7 +60,7 @@ const TYPE = {
   out: { n: 'Dispatch', pre: () => SET().outPre || 'DISP-', party: 'Customer / party', ref: 'Order reference no.', rate: 'sale', fac: 'stock', btn: 'b-org' },
   sret: { n: 'Sales return', pre: () => 'RET-', party: 'Customer', ref: 'Order / return no.', rate: 'sale', fac: 'input', cond: true, btn: 'b-ind', reason: ['Size issue', 'Damaged / defect', 'Not as shown', 'Quality issue', 'RTO (not delivered)', 'Customer changed mind', 'Other'] },
   pret: { n: 'Purchase return', pre: () => 'PR-', party: 'Vendor', ref: 'Debit note no.', rate: 'buy', fac: 'stock', btn: 'b-ind', reason: ['Defective', 'Wrong item', 'Excess quantity', 'Quality issue', 'Other'] },
-  tr: { n: 'Transfer', pre: () => 'TR-', fac: 'stock', to: true, btn: 'b-ind' },
+  tr: { n: 'Transfer', pre: () => 'TR-', fac: 'stock', to: true, rate: 'value' /* value per piece (cost by default), before tax: for GST on a transfer to another state */, btn: 'b-ind' },
   dmg: { n: 'Damage', pre: () => 'DMG-', fac: 'stock', btn: 'b-ind', reason: ['Stain / dirty', 'Torn / stitching', 'Colour fade', 'QC fail', 'Other'] },
   conv: { n: 'SKU change', pre: () => 'SC-', fac: 'stock', conv: true, btn: 'b-ind', reason: ['New style number (new photos)', 'Wrong SKU / label', 'Size change', 'Other'] },
   adj: { n: 'Adjustment', pre: () => 'ADJ-', fac: 'any', signed: true, btn: 'b-ind', reason: ['Physical count', 'Found extra', 'Lost / missing', 'Sample used', 'Other'] },
@@ -73,10 +73,13 @@ const OPS = ['sret', 'pret', 'tr', 'dmg', 'adj', 'conv'];
 const stateOk = v => { v = String(v || '').trim().toLowerCase(); return !v || [...document.querySelectorAll('#dlState option')].some(o => o.value.toLowerCase() === v); };
 const isOpening = p => String(p || '').trim().toLowerCase().replace(/\s+/g, ' ') === 'opening stock';
 const live = t => !t.status || t.status === 'ok';
+/* R168: the one rule for where a line's pieces sit. A damaged sales return is not sellable: it sits in Damaged, whatever loc was saved
+   (old entries kept the facility in loc). Stock, value, piece IDs and the ledger all use it; the server has the same rule. */
+const stockLoc = (t, l) => t.type === 'sret' && l.cond === 'Damaged' ? DMG : l.loc;
 function eff(t, l) {
   if (!live(t)) return []; const q = +l.qty || 0;
   switch (t.type) {
-    case 'in': case 'sret': return [[l.loc, q]];
+    case 'in': case 'sret': return [[stockLoc(t, l), q]];
     case 'out': case 'pret': return [[l.loc, -q]];
     case 'tr': case 'dmg': return [[l.loc, -q], [l.to || DMG, q]];
     case 'adj': return [[l.loc, q]];
@@ -150,11 +153,17 @@ const lineRates = t => { const tp = D.txnprice[t.id] || {}, rates = tp.rates || 
   // no line has a rate: the extra charge (freight, packing) is shared by quantity (it was dropped)
   const totQ = (t.lines || []).reduce((a, l) => a + (+l.qty || 0), 0); if (base <= 0 && +tp.extra > 0 && totQ > 0) return (t.lines || []).map(() => +tp.extra / totQ);
   return (t.lines || []).map((l, i) => (+rates[i] || 0) * m); };
-// GST % for one piece. Clothing (Settings, on by default): piece price up to the limit (₹2,500 before GST) → 5%, above → 18%.
-// Otherwise the product's own GST %, or the default.
-const gstOf = (p, rate, incl) => { const S = SET(); if (S.gstSlab !== false) { const lim = +S.gstLim || 2500, tx = incl ? (+rate || 0) / 1.05 : +rate || 0; return tx <= lim ? 5 : 18; } return +((p && p.gst != null && p.gst !== '') ? p.gst : S.gst ?? 5) || 0; };
+// GST % for one line (T7). 1. The product's own GST % when it is filled in (0 is a rate). 2. Else the clothing price rule
+// (Settings, on by default): piece price up to the limit (2,500 before GST) -> the lower rate, above -> the higher rate.
+// 3. Else the Settings default, else 5. An inclusive price is taken to before GST with the lower rate for the limit check.
+const GST_SLAB = [5, 18];
+const gstOf = (p, rate, incl) => { const S = SET(); if (p && p.gst != null && p.gst !== '') return +p.gst || 0; if (S.gstSlab !== false) { const lim = +S.gstLim || 2500, tx = incl ? (+rate || 0) / (1 + GST_SLAB[0] / 100) : +rate || 0; return tx <= lim ? GST_SLAB[0] : GST_SLAB[1]; } return +(S.gst ?? 5) || 0; };
 const valMethod = () => SET().val || 'last';
 const saleCost = (t, i, l) => { const c = V.cogs && V.cogs[t.id + '|' + i]; return c != null ? c : unitCost(l.pid, l.size); };
+/* A transfer between facilities: 'i' = different states (a supply, IGST), 'c' = same state under another GSTIN (CGST+SGST), '' = same state and same GSTIN (no GST). */
+const trSupply = (a, b) => { const S = SET(), st = n => String(facInfo(n).state || S.state || '').trim().toLowerCase(), gn = n => String(facInfo(n).gstin || S.gstin || '').trim().toUpperCase(), sa = st(a), sb = st(b), ga = gn(a), gb = gn(b); return sa && sb && sa !== sb ? 'i' : ga && gb && ga !== gb ? 'c' : ''; };
+/* Tax on transfer lines [{ pid, qty, rate, loc, to }]. The value on a transfer line is always before tax, whatever the sales "rates include GST" setting says. */
+const trTax = lines => { const o = { tx: 0, c: 0, i: 0, sup: 0, noVal: 0, g: new Set() }; (lines || []).forEach(l => { const k = trSupply(l.loc, l.to); if (!k) return; o.sup++; if (!(+l.rate > 0)) { o.noVal++; return; } const g = gstOf(D.products[l.pid], +l.rate, false), tx = Math.abs(+l.qty || 0) * +l.rate; o.g.add(g); o.tx += tx; if (k === 'i') o.i += tx * g / 100; else o.c += tx * g / 200; }); o.total = o.tx + 2 * o.c + o.i; return o; };
 const unitCost = (pid, s) => { const k = pid + '|' + s, m = valMethod(); if (m === 'fifo' && V.fifoUnit[k] != null) return V.fifoUnit[k]; /* a layer at 0 is a real cost: no fallback to the catalog */ const v = m === 'wavg' ? V.wavg[k] : m === 'fifo' ? undefined : V.last[k]; return v || buyOf(pid, s); };
 
 function derive() {
@@ -274,7 +283,7 @@ function derivePieces(txns) {
     (t.lines || []).forEach((l, i) => {
       const q = +l.qty || 0, kind = pcKind(t.type, q), k = l.pid + '|' + l.size, ser = l.ser || [];
       if (kind === 'add') {
-        const loc = t.type === 'sret' && l.cond === 'Damaged' ? DMG : l.loc, ids = ser.slice(0, Math.abs(q));
+        const loc = stockLoc(t, l), ids = ser.slice(0, Math.abs(q));
         blank(k + '|' + loc, Math.abs(q) - ids.length); run[k + '|' + loc] = (run[k + '|' + loc] || 0) + Math.abs(q);
         ids.forEach(n => { max = Math.max(max, n); let p = P[n];
           if (p && (p.st === 'in' || p.st === 'dmg')) take(p.pid + '|' + p.size + '|' + p.loc, n);
@@ -312,7 +321,7 @@ async function pcAssign(type, out, old, src) {
   const avail = {}, A = kl => avail[kl] || (avail[kl] = [...((V.pcPool || {})[kl] || [])]), oldAdd = new Set(), oldSer = {};
   if (old) (old.lines || []).forEach(l => { const ser = l.ser || []; if (!ser.length) return; const k = l.pid + '|' + l.size, kind = pcKind(old.type, +l.qty || 0); (oldSer[k] = oldSer[k] || []).push(...ser);
     if (!live(old)) return;
-    if (kind === 'add') { ser.forEach(n => oldAdd.add(n)); const kl = k + '|' + (old.type === 'sret' && l.cond === 'Damaged' ? DMG : l.loc); avail[kl] = A(kl).filter(n => !ser.includes(n)); }
+    if (kind === 'add') { ser.forEach(n => oldAdd.add(n)); const kl = k + '|' + stockLoc(old, l); avail[kl] = A(kl).filter(n => !ser.includes(n)); }
     else { const kl = k + '|' + l.loc; ser.forEach(n => { if (!A(kl).includes(n)) A(kl).push(n); }); A(kl).sort((a, b) => cmp((V.pc[a] || {}).since, (V.pc[b] || {}).since) || a - b);
       if (kind === 'move') { const to = old.type === 'conv' ? l.tpid + '|' + l.tsize + '|' + l.loc : k + '|' + (old.type === 'dmg' ? DMG : l.to); avail[to] = A(to).filter(n => !ser.includes(n)); } } });
   let need = 0; const adds = [];
