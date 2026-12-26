@@ -339,6 +339,12 @@ async function checkStart(c) {
   return { id, check_no: res.no, book_rolls: rolls.length };
 }
 
+// a rack found in a stock check must be a rack of the godown being checked
+async function rackInGodown(db, rackId, godownId) {
+  if (!rackId) return;
+  const r = await first(db, 'SELECT godown_id FROM yj_racks WHERE id = ?', rackId);
+  if (!r || r.godown_id !== godownId) throw err(400, 'That rack is not in the godown being checked');
+}
 // scan a roll number or barcode: counts it in this godown
 async function checkScan(c) {
   need(c, 'owner', 'accountant', 'godown');
@@ -347,6 +353,7 @@ async function checkScan(c) {
   const b = c.body, code = V.str(b, 'code', { req: true, max: 60, label: 'Roll number or barcode' });
   const foundMtr = b.found_mtr == null || b.found_mtr === '' ? null : V.int(b, 'found_mtr', { min: 0, max: 1e10, label: 'Metres found' });
   const foundRack = V.id(b, 'found_rack_id', { label: 'Found rack' });
+  await rackInGodown(c.db, foundRack, ck.godown_id);
   const roll = await first(c.db, 'SELECT * FROM yj_rolls WHERE roll_no = ? OR barcode = ? LIMIT 1', code, code);
   if (!roll) throw err(404, 'No roll with this number or barcode');
   const item = await first(c.db, 'SELECT * FROM yj_stock_check_items WHERE check_id = ? AND item_id = ?', ck.id, roll.id);
@@ -357,7 +364,12 @@ async function checkScan(c) {
     return batch(c.db, stmts).then(() => ({ ok: true, roll_no: roll.roll_no, state: itemState({ ...item, scanned: 1, found_mtr: foundMtr, roll_status: roll.status }).state }));
   }
   if (IN_GODOWN.includes(roll.status)) {
-    // a roll in finish stock that is not in this godown's book (arrived or moved after the check started)
+    // a roll in finish stock that is not in this godown's book (arrived or moved after the check started).
+    // A roll that is in ANOTHER godown is not counted here: posting would move it into this godown.
+    if (roll.godown_id && roll.godown_id !== ck.godown_id) {
+      const g = await first(c.db, 'SELECT name FROM yj_godowns WHERE id = ?', roll.godown_id);
+      throw err(409, `Roll ${roll.roll_no} is in ${g ? g.name : 'another godown'}. Count it in that godown's check, or transfer it here first.`);
+    }
   } else if (roll.status === 'gone') {
     if (!foundMtr) throw err(400, 'Enter the metres found for this roll');
   } else {
@@ -380,7 +392,7 @@ async function checkFound(c) {
   if (!item.scanned) throw err(409, 'Scan the roll first');
   const set = {};
   if (b.found_mtr != null && b.found_mtr !== '') set.found_mtr = V.int(b, 'found_mtr', { min: 0, max: 1e10, label: 'Metres found' });
-  if (b.found_rack_id != null && b.found_rack_id !== '') set.found_rack_id = V.id(b, 'found_rack_id', { req: true, label: 'Found rack' });
+  if (b.found_rack_id != null && b.found_rack_id !== '') { set.found_rack_id = V.id(b, 'found_rack_id', { req: true, label: 'Found rack' }); await rackInGodown(c.db, set.found_rack_id, ck.godown_id); }
   if (!Object.keys(set).length) throw err(400, 'Nothing to change');
   await batch(c.db, [upd(c, 'yj_stock_check_items', item.id, set), audit(c, { action: 'edit', screen: 'Physical Stock Check', tbl: 'yj_stock_check_items', row_id: item.id, doc_no: item.item_no, new: set })]);
   return { ok: true };
