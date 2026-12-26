@@ -105,6 +105,7 @@
       let L, data = null, error = null;
       try {
         L = await loadList();
+        { const ids = L.groups.flatMap(g => g.reports.map(r => r.id)); if (ids.length && !ids.includes(st.rep)) st.rep = ids[0]; } // screen ticks: only some groups
         data = await YJ.get('reports/' + st.rep, { from: p.from, to: p.to, compare: st.compare ? 1 : 0, party: st.f.party || '', quality: st.f.quality || '', broker: st.f.broker || '', mill: st.f.mill || '' });
       } catch (e) { error = e; }
       const role = YJ.role();

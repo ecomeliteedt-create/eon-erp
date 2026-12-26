@@ -20,6 +20,9 @@ const stageBalances = (db, item_type, stage, asOn) => all(db,
 const addDays = (d, n) => calc.addDays(d, n);
 const sum = (rows, f) => rows.reduce((t, r) => t + f(r), 0);
 
+// the screen each dashboard figure belongs to (any one of them is enough)
+const FIGURE_OF = { sales: 'sales/invoices', purchase: 'purchase/bills', grey: 'fabric/grey', mill: 'fabric/mill', jobber: 'job/out', finish: 'inventory/finish', receivable: 'finance/outstanding', payable: 'finance/outstanding',
+  overdue: 'finance/outstanding', pendingBills: 'purchase/bills', unbilled: 'sales/challans', cash: 'finance/ledger finance/bank', cashflow: 'finance/outstanding' };
 /* ---------- DASHBOARD (13 cards, one source per figure: the same queries the screens use) ---------- */
 async function dashboard(c) {
   const db = c.db, { from, to } = periodOf(c), t = c.today, money = canMoney(c.u), s = await c.settings(), end30 = addDays(t, 30);
@@ -95,7 +98,13 @@ async function dashboard(c) {
   const lim = await all(db, 'SELECT id, name, credit_limit FROM yj_parties WHERE credit_limit > 0 AND active=1');
   for (const p of lim) { const used = sum(recAll.filter(r => r.party_id === p.id), r => r.pending); if (used > p.credit_limit) alerts.push({ t: 'Credit limit crossed', p: p.name, a: money ? 'Rs ' + calc.fmtRs(used) : 'over limit', d: money ? 'limit Rs ' + calc.fmtRs(p.credit_limit) : 'limit crossed', go: 'finance/outstanding', sort: 0 }); }
   if (s.lock_date) alerts.push({ t: 'Period lock', p: 'Entries locked up to ' + calc.dmy(s.lock_date), a: '', d: '', go: 'settings/admin', sort: 0 });
-  return { period: { from, to, today: t }, money, f, top, alerts: alerts.slice(0, 80), cashflowWindow: { from: t, to: end30 } };
+  let shown = alerts, tops = top;
+  if (c.u.perm) { // screen ticks: each figure, the overdue list and each alert only with View on the screen it comes from
+    const see = k => String(k).split(' ').some(x => (c.u.perm.s[x] || '').includes('v'));
+    Object.keys(f).forEach(k => { if (!see(FIGURE_OF[k])) delete f[k]; });
+    shown = alerts.filter(a => see(a.go)); if (!see('finance/outstanding')) tops = [];
+  }
+  return { period: { from, to, today: t }, money, f, top: tops, alerts: shown.slice(0, 80), cashflowWindow: { from: t, to: end30 } };
 }
 
 /* ---------- TAX & RULES (owner changes; every change in the edit log; a new rate applies from its date, old bills keep theirs) ---------- */

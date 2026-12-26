@@ -632,13 +632,14 @@ async function runDef(def, x) {
   return rows;
 }
 
-async function list() {
-  return { groups: GROUP_ORDER.map(g => ({ name: g, reports: DEFS.filter(d => d.group === g).map(d => ({ id: d.id, name: d.name, asOn: !!d.asOn, role: !!d.roles, compare: !!d.cmp, money: !!d.money, filters: d.filters })) })) };
+async function list(c) {
+  return { groups: GROUP_ORDER.filter(g => !c.u.perm || (c.u.perm.s[globalThis.YJR.reportKey(g)] || '').includes('v')).map(g => ({ name: g, reports: DEFS.filter(d => d.group === g).map(d => ({ id: d.id, name: d.name, asOn: !!d.asOn, role: !!d.roles, compare: !!d.cmp, money: !!d.money, filters: d.filters })) })) };
 }
 
 async function run(c) {
   const def = DEF.get(c.p.id);
   if (!def) throw err(404, 'This report is not in the list');
+  if (c.u.perm && !(c.u.perm.s[globalThis.YJR.reportKey(def.group)] || '').includes('v')) throw err(403, 'Your role has no right to see ' + def.group + ' reports');
   if (def.roles && !def.roles.includes(c.u.role)) throw err(403, 'Only the owner or the accountant can open this report');
   if (def.money && !canMoney(c.u)) throw err(403, 'Your role cannot see amounts in this report');
   const p = periodOf(c);

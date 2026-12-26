@@ -14,7 +14,7 @@
     if (!document.getElementById('yjCss')) { const l = document.createElement('link'); l.id = 'yjCss'; l.rel = 'stylesheet'; l.href = 'css/yj.css' + q; document.head.appendChild(l); }
     const calc = await import(new URL('js/yj/calc.js' + q, document.baseURI).href);
     window.YJ = window.YJ || {}; window.YJ.calc = calc; window.YJ.ver = ver; window.YJ.areas = AREAS;
-    await one('js/yj/ui.js' + q); await one('js/yj/shell.js' + q);
+    await one('js/yj/ui.js' + q); await one('js/yj/shell.js' + q); await one('js/yj/access.js' + q);
     await Promise.all(AREAS.map(a => one('js/yj/' + a + '.js' + q))); // async = false: they run in this order
   }
   const mark = () => document.body.classList.toggle('yjOn', typeof tab !== 'undefined' && tab === 'yamuna');
