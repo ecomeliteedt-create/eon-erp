@@ -111,7 +111,7 @@ const USES = [['yj_gl', 'party_id'], ['yj_bills', 'party_id'], ['yj_bills', 'bro
   ['yj_sale_challans', 'customer_id'], ['yj_sale_challans', 'broker_id'], ['yj_sale_challans', 'transport_id'], ['yj_invoices', 'customer_id'], ['yj_invoices', 'broker_id'], ['yj_invoices', 'transport_id'], ['yj_credit_notes', 'customer_id'],
   ['yj_vouchers', 'party_id'], ['yj_vouchers', 'broker_id'], ['yj_cheques', 'party_id'], ['yj_interest_notes', 'party_id'], ['yj_followups', 'party_id'], ['yj_rm_moves', 'party_id'], ['yj_stock_moves', 'party_id'],
   ['yj_tds_entries', 'party_id'], ['yj_parties', 'broker_id'], ['yj_parties', 'transporter_id'],
-  ['yj_ledger_letters', 'party_id'], ['yj_voucher_lines', 'party_id']];
+  ['yj_ledger_letters', 'party_id'], ['yj_voucher_lines', 'party_id'], ['yj_bank_rules', 'party_id'], ['yj_bank_lines', 'party_id']];
 async function usedIn(db, id) {
   const r = await first(db, 'SELECT ' + USES.map(([t, k], i) => `EXISTS(SELECT 1 FROM ${t} WHERE ${k}=?${i + 1}) AS u${i}`).join(', '), ...USES.map(() => id)).catch(() => null);
   if (!r) { // a table is missing in an old database: check one by one
@@ -137,6 +137,9 @@ function cleanParty(c, b, old, ctx) {
   for (const k of roles) if (!ROLE_COL[k]) throw err(400, 'Role must be one of: ' + ROLES.join(', '));
   if (!roles.length) throw err(400, 'Choose at least one role (Customer, Weaver, Mill, Jobber, Broker, Transport or Supplier)');
   for (const k of ROLES) r[ROLE_COL[k]] = roles.includes(k) ? 1 : 0;
+  // a party that is the default broker / transport of another party keeps that role until the other parties change
+  if (old && old.is_broker && !r.is_broker) { const dep = ctx.list.find(p => p.id !== id && p.broker_id === id); if (dep) throw err(409, 'The Broker role cannot be taken off: ' + dep.name + ' has ' + old.name + ' as default broker. Change its default broker first'); }
+  if (old && old.is_transport && !r.is_transport) { const dep = ctx.list.find(p => p.id !== id && p.transporter_id === id); if (dep) throw err(409, 'The Transport role cannot be taken off: ' + dep.name + ' has ' + old.name + ' as default transport. Change its default transport first'); }
   r.gstin = up(V.str(b, 'gstin', { max: 20, label: 'GSTIN' })); r.pan = up(V.str(b, 'pan', { max: 12, label: 'PAN' }));
   r.state_code = V.str(b, 'state_code', { max: 2, label: 'State' });
   if (r.gstin) {
@@ -196,7 +199,7 @@ function cleanParty(c, b, old, ctx) {
   return r;
 }
 async function saveCtx(c) {
-  const [list, rules, company, settings] = await Promise.all([all(c.db, 'SELECT id, name, gstin, is_broker, is_transport, active FROM yj_parties'), all(c.db, "SELECT code FROM yj_tax_rules WHERE kind='tds'"), first(c.db, "SELECT state_code FROM yj_company WHERE id='YJ'"), c.settings()]);
+  const [list, rules, company, settings] = await Promise.all([all(c.db, 'SELECT id, name, gstin, is_broker, is_transport, active, broker_id, transporter_id FROM yj_parties'), all(c.db, "SELECT code FROM yj_tax_rules WHERE kind='tds'"), first(c.db, "SELECT state_code FROM yj_company WHERE id='YJ'"), c.settings()]);
   return { list, sections: new Set(rules.map(r => String(r.code).toUpperCase())), company, settings };
 }
 
@@ -242,6 +245,7 @@ async function openingStmts(c, p, list, isNew) {
     const old = x.id ? byId.get(String(x.id)) : null;
     if (x.id && !old) throw err(409, 'Opening bill ' + o.bill_no + ' was changed by someone else. Open the party again.');
     if (!old) {
+      if (!p.active) throw err(400, 'Party ' + p.name + ' is switched off. Switch it on before adding an opening bill');
       o.id = newId('ob'); locks.add(o.date); added++;
       st.push(bill(c, { id: o.id, side: o.side, party_id: p.id, doc_type: 'opening', doc_id: o.id, doc_no: o.bill_no, doc_date: o.date, credit_days: o.credit_days, due_date: o.due_date, amount: o.amount, interest_bp, broker_id: o.side === 'R' ? p.broker_id : null }).stmt, openingEntry(c, p, o));
       continue;
@@ -414,7 +418,7 @@ async function partyImport(c) {
         work.push({ kind: prev ? 'upd' : 'ins', id, r, name, rowNo, st: [prev ? upd(c, 'yj_parties', id, r) : ins(c, 'yj_parties', row)] });
         if (prev) updated++; else added++;
         // later lines of the same file see this party (broker names, repeated GSTIN / name)
-        const lite = { id, name: r.name, gstin: r.gstin, is_broker: r.is_broker, is_transport: r.is_transport, active: r.active };
+        const lite = { id, name: r.name, gstin: r.gstin, is_broker: r.is_broker, is_transport: r.is_transport, active: r.active, broker_id: r.broker_id, transporter_id: r.transporter_id };
         const at = ctx.list.findIndex(p => p.id === id); if (at >= 0) ctx.list[at] = lite; else ctx.list.push(lite);
         touched.set(id, row); full.set(id, { ...(prev || {}), ...row });
       }

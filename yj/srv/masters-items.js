@@ -148,6 +148,8 @@ const godownRoutes = master({ path: 'godowns', table: 'yj_godowns', prefix: 'gd'
   canOff: async (c, g) => {
     const n = await cnt(c.db, `yj_rolls WHERE godown_id=? AND ${IN_GODOWN}`, g.id); if (n) throw err(409, n + ' roll(s) are lying in ' + g.name + '. Transfer them first.');
     if (await cnt(c.db, 'yj_godowns WHERE active=1 AND id<>?', g.id) === 0) throw err(409, 'At least one godown must stay active');
+    const gr = await cnt(c.db, "yj_grey_tps t JOIN yj_grey_lots l ON l.id=t.lot_id WHERE t.stage='grey' AND l.cancelled=0 AND l.godown_id=?", g.id);
+    if (gr) throw err(409, gr + ' grey piece(s) are lying in ' + g.name + '. Move them first.');
   } });
 const rackRoutes = master({ path: 'racks', table: 'yj_racks', prefix: 'rk', label: 'Rack', screen: 'Other Masters', cols: ['name', 'godown_id'],
   listSql: `SELECT r.*, g.name AS godown_name, (SELECT COUNT(*) FROM yj_rolls x WHERE x.rack_id=r.id AND x.${IN_GODOWN}) AS rolls FROM yj_racks r LEFT JOIN yj_godowns g ON g.id=r.godown_id ORDER BY g.name, r.name`,
@@ -159,7 +161,9 @@ const rackRoutes = master({ path: 'racks', table: 'yj_racks', prefix: 'rk', labe
     if (old && old.godown_id !== godown_id && await cnt(c.db, `yj_rolls WHERE rack_id=? AND ${IN_GODOWN}`, old.id)) throw err(409, 'Rolls are lying on this rack. It cannot move to another godown.');
     return { name, godown_id };
   },
-  canOff: async (c, r) => { const n = await cnt(c.db, `yj_rolls WHERE rack_id=? AND ${IN_GODOWN}`, r.id); if (n) throw err(409, n + ' roll(s) are lying on rack ' + r.name + '. Transfer them first.'); } });
+  canOff: async (c, r) => { const n = await cnt(c.db, `yj_rolls WHERE rack_id=? AND ${IN_GODOWN}`, r.id); if (n) throw err(409, n + ' roll(s) are lying on rack ' + r.name + '. Transfer them first.');
+    const gr = await cnt(c.db, "yj_grey_tps t JOIN yj_grey_lots l ON l.id=t.lot_id WHERE t.stage='grey' AND l.cancelled=0 AND COALESCE(t.rack_id, l.rack_id)=?", r.id);
+    if (gr) throw err(409, gr + ' grey piece(s) are lying on rack ' + r.name + '. Move them first.'); } });
 
 /* ---------- bank accounts: each has its own ledger (group Bank Accounts, kind bank) ---------- */
 const bankLedgerName = (name, ac) => name + (ac ? ' A/c ' + ac.slice(-4) : '');
@@ -190,6 +194,7 @@ async function bankAdd(c) {
 }
 async function bankEdit(c) {
   const old = await mustGet(c.db, 'yj_banks', c.p.id, 'Bank account'), row = await bankIn(c, old);
+  if (row.on_invoice && !old.active) throw err(409, old.bank_name + ' is switched off. Switch it on before printing it on the invoice.');
   const led = old.ledger_id ? await first(c.db, 'SELECT * FROM yj_ledgers WHERE id=?', old.ledger_id) : null;
   const S = [], money = { opening_dr: c.body.opening_dr != null, opening_cr: c.body.opening_cr != null };
   const lockedOpening = async () => { const s = await c.settings(); if (s.lock_date && s.books_start && s.books_start <= s.lock_date) throw err(423, 'Period is locked up to ' + calc.dmy(s.lock_date) + '. The opening balance cannot be changed.'); };

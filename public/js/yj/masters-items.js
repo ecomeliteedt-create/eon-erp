@@ -167,7 +167,9 @@
     const sys = old && old.system;
     const gOpts = subs.map(g => `<option value="${esc(g.id)}"${old && old.group_id === g.id ? ' selected' : ''}>${esc(groupLabel(g))}</option>`).join('');
     form({ title: old ? 'Edit Ledger' : '+ New Ledger', sub: sys ? 'System ledger: name and group are fixed. Opening balance and flags can change.' : 'Opening balance: enter Dr or Cr, not both.', reboot: true, done: old ? 'Ledger saved' : 'Ledger added', cls: 'big',
-      body: txt('name', 'Ledger name', old && old.name, { req: 1, ro: sys }) + YJ.field('Group', `<select name="group_id">${gOpts}</select>`)
+      body: txt('name', 'Ledger name', old && old.name, { req: 1, ro: sys }) + (sys
+        ? YJ.field('Group', `<input type="hidden" name="group_id" value="${esc(old.group_id)}"><b>${esc(groupLabel(D.groups.find(g => g.id === old.group_id) || { name: old.group_id }))}</b>`)
+        : YJ.field('Group', `<select name="group_id">${gOpts}</select>`))
         + money('opening_dr', 'Opening balance Dr (Rs)', old ? old.opening_dr : 0) + money('opening_cr', 'Opening balance Cr (Rs)', old ? old.opening_cr : 0)
         + chk('gst_on', 'GST applies to this ledger (Y)', old && old.gst_on) + chk('tds_on', 'TDS applies to this ledger (Y)', old && old.tds_on),
       save: d => YJ.api(old ? 'PUT' : 'POST', 'ledgers' + (old ? '/' + old.id : ''), { name: d.name, group_id: d.group_id, opening_dr: d.opening_dr || 0, opening_cr: d.opening_cr || 0, gst_on: d.gst_on ? 1 : 0, tds_on: d.tds_on ? 1 : 0 }) });

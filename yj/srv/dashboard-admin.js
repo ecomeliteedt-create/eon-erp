@@ -26,8 +26,9 @@ const FIGURE_OF = { sales: 'sales/invoices', purchase: 'purchase/bills', grey: '
 /* ---------- DASHBOARD (13 cards, one source per figure: the same queries the screens use) ---------- */
 async function dashboard(c) {
   const db = c.db, { from, to } = periodOf(c), t = c.today, money = canMoney(c.u), s = await c.settings(), end30 = addDays(t, 30);
-  const [sales, purch, lotsIn, stock, tpRows, finRows, millOpen, jobOpen, recAll, payAll, recToday, payToday, pendLots, unb, cashLeds, pdcOut, pdcIn] = await Promise.all([
+  const [sales, cnSales, purch, lotsIn, stock, tpRows, finRows, millOpen, jobOpen, recAll, payAll, recToday, payToday, pendLots, unb, cashLeds, pdcOut, pdcIn] = await Promise.all([
     first(db, "SELECT COALESCE(SUM(taxable),0) AS s, COUNT(*) AS n FROM yj_invoices WHERE status='posted' AND date BETWEEN ? AND ?", from, to),
+    first(db, 'SELECT COALESCE(SUM(taxable),0) AS s FROM yj_credit_notes WHERE cancelled=0 AND date BETWEEN ? AND ?', from, to),
     first(db, "SELECT COALESCE(SUM(taxable),0) AS s FROM yj_purchase_bills WHERE type='grey' AND cancelled=0 AND bill_date BETWEEN ? AND ?", from, to),
     all(db, 'SELECT total_mtr, rate FROM yj_grey_lots WHERE cancelled=0 AND date BETWEEN ? AND ?', from, to),
     stockByStage(db, to),
@@ -59,7 +60,7 @@ async function dashboard(c) {
   const pendEst = sum(pendLots, r => calc.amt(r.total_mtr, r.rate));
   const M = (v, extra) => ({ v: money ? v : null, ...extra });
   const f = {
-    sales: M(sales.s, { n: sales.n, s: sales.n + ' invoices' }),
+    sales: M(sales.s - cnSales.s, { n: sales.n, s: sales.n + ' invoices' + (cnSales.s ? ' · less credit notes' : '') }),
     purchase: M(purch.s, { s: lotsIn.length + ' lots · ' + calc.fmtMtr(lotsMtr) + ' mtr inwarded' }),
     grey: { v: stock.grey, s: tpRows.length + ' TP' },
     mill: { v: stock.mill, s: millOpen.n + ' challans open' },
@@ -71,7 +72,7 @@ async function dashboard(c) {
     pendingBills: { v: pendLots.length, s: 'est. ' + (money ? 'Rs ' + calc.fmtRs(pendEst) : 'count only'), val: money ? pendEst : null },
     unbilled: { v: unb.n, s: 'Sale challans', val: money ? unb.a : null },
     cash: M(cashTotal, { s: cashLeds.length + ' cash / bank ledgers' }),
-    cashflow: M(recDue30 - payDue30 - pdcOut.a, { s: 'Receivable due by ' + calc.dmy(end30) + ' − payable − PDC issued', recDue30, payDue30, pdcOut: pdcOut.a, pdcIn: pdcIn.a })
+    cashflow: M(recDue30 - payDue30 - pdcOut.a, { s: 'Receivable due by ' + calc.dmy(end30) + ' − payable − PDC issued', ...(money ? { recDue30, payDue30, pdcOut: pdcOut.a, pdcIn: pdcIn.a } : {}) })
   };
   // Top overdue parties (bill-wise overdue receivable, grouped)
   const byParty = new Map();
@@ -290,7 +291,8 @@ async function openingImport(c) {
     const seen = new Set();
     for (const [i, r] of rows.entries()) {
       const side = V.one(r, 'side', ['R', 'P'], { req: true, label: 'Side (row ' + (i + 1) + ')' }), party_id = V.id(r, 'party_id', { req: true, label: 'Party (row ' + (i + 1) + ')' });
-      const p = await first(c.db, 'SELECT id, name, credit_days FROM yj_parties WHERE id=?', party_id); if (!p) throw err(400, 'Row ' + (i + 1) + ': party not found');
+      const p = await first(c.db, 'SELECT id, name, credit_days, active FROM yj_parties WHERE id=?', party_id); if (!p) throw err(400, 'Row ' + (i + 1) + ': party not found');
+      if (!p.active) throw err(400, 'Row ' + (i + 1) + ': ' + p.name + ' is switched off in Party Master');
       const doc_no = V.str(r, 'doc_no', { req: true, max: 40, label: 'Bill no (row ' + (i + 1) + ')' }), doc_date = V.date(r, 'doc_date', { req: true, label: 'Bill date' });
       if (doc_date > date) throw err(400, 'Row ' + (i + 1) + ': bill date is after the opening date');
       await checkLock(c, doc_date);   // each bill posts on its own date: that date must be open too
@@ -307,10 +309,10 @@ async function openingImport(c) {
       count++; amount += amountP;
     }
   } else if (kind === 'grey') {
-    const quals = new Set((await all(c.db, 'SELECT id FROM yj_qualities WHERE active=1')).map(r => r.id)), weav = new Set((await all(c.db, 'SELECT id FROM yj_parties WHERE is_weaver=1')).map(r => r.id));
+    const quals = new Set((await all(c.db, 'SELECT id FROM yj_qualities WHERE active=1')).map(r => r.id)), weav = new Map((await all(c.db, 'SELECT id, name, active FROM yj_parties WHERE is_weaver=1')).map(r => [r.id, r]));
     const lots = rows.map((r, i) => {
       const weaver_id = V.id(r, 'weaver_id', { req: true, label: 'Weaver (row ' + (i + 1) + ')' }), quality_id = V.id(r, 'quality_id', { req: true, label: 'Quality (row ' + (i + 1) + ')' });
-      if (!weav.has(weaver_id)) throw err(400, 'Row ' + (i + 1) + ': weaver not found'); if (!quals.has(quality_id)) throw err(400, 'Row ' + (i + 1) + ': quality not found');
+      const wv = weav.get(weaver_id); if (!wv) throw err(400, 'Row ' + (i + 1) + ': weaver not found'); if (!wv.active) throw err(400, 'Row ' + (i + 1) + ': ' + wv.name + ' is switched off in Party Master'); if (!quals.has(quality_id)) throw err(400, 'Row ' + (i + 1) + ': quality not found');
       const rate = V.int(r, 'rate', { req: true, min: 0, max: 1e9, label: 'Rate (paise per metre)' }), tps = V.arr(r, 'tps', { req: true, max: 500, label: 'TP metres' });
       const tpm = tps.map((m, j) => { const v = Number(m); if (!Number.isSafeInteger(v) || v <= 0) throw err(400, 'Row ' + (i + 1) + ', TP ' + (j + 1) + ': metres must be more than zero'); return v; });
       return { weaver_id, quality_id, rate, tpm };

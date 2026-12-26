@@ -117,7 +117,7 @@ async function readInput(c, b, old) {
   const rate = money ? V.int(b, 'rate', { max: 100000000, label: 'Rate / Mtr' }) : (old ? old.rate : 0);
   if (money && rate <= 0) throw err(400, 'Rate / Mtr is needed');
   let rack_id = V.id(b, 'rack_id', { label: 'Rack' }), godown_id = V.id(b, 'godown_id', { label: 'Godown' });
-  if (rack_id) { const r = await first(c.db, 'SELECT id, godown_id FROM yj_racks WHERE id = ?', rack_id); if (!r) throw err(400, 'Rack is not in the master'); godown_id = r.godown_id; }
+  if (rack_id) { const r = await first(c.db, 'SELECT id, godown_id, name, active FROM yj_racks WHERE id = ?', rack_id); if (!r) throw err(400, 'Rack is not in the master'); if (!r.active && !(old && old.rack_id === rack_id)) throw err(409, 'Rack ' + r.name + ' is switched off. Choose another rack.'); godown_id = r.godown_id; }
   if (!godown_id) { const g = await first(c.db, 'SELECT id FROM yj_godowns WHERE active = 1 ORDER BY created_at, id LIMIT 1'); godown_id = g ? g.id : null; }
   else if (!(await first(c.db, 'SELECT id FROM yj_godowns WHERE id = ?', godown_id))) throw err(400, 'Godown is not in the master');
   const partyOf = async (key, col, label) => { const id = V.id(b, key, { label }); if (!id) return null; const p = await first(c.db, `SELECT id, ${col} AS ok FROM yj_parties WHERE id = ?`, id); if (!p || !p.ok) throw err(400, label + ' is not in the party master'); return id; };
@@ -354,8 +354,9 @@ async function rack(c) {
   need(c, 'owner', 'accountant', 'godown');
   const lot = await mustGet(c.db, 'yj_grey_lots', c.p.id, 'Lot');
   if (lot.cancelled) throw err(409, lot.lot_no + ' is cancelled');
-  const rack_id = V.id(c.body, 'rack_id', { req: true, label: 'Rack' }), r = await first(c.db, 'SELECT id, godown_id, name FROM yj_racks WHERE id = ?', rack_id);
+  const rack_id = V.id(c.body, 'rack_id', { req: true, label: 'Rack' }), r = await first(c.db, 'SELECT id, godown_id, name, active FROM yj_racks WHERE id = ?', rack_id);
   if (!r) throw err(400, 'Rack is not in the master');
+  if (!r.active) throw err(409, 'Rack ' + r.name + ' is switched off. Choose another rack.');
   const ids = V.arr(c.body, 'tp_ids', { max: MAX_TPS }).map(String);
   const tps = await all(c.db, "SELECT id FROM yj_grey_tps WHERE lot_id = ? AND stage = 'grey'", lot.id), mine = new Set(tps.map(t => t.id));
   const pick = ids.length ? ids.filter(i => mine.has(i)) : tps.map(t => t.id);

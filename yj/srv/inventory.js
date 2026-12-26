@@ -351,8 +351,9 @@ async function checkStart(c) {
 // a rack found in a stock check must be a rack of the godown being checked
 async function rackInGodown(db, rackId, godownId) {
   if (!rackId) return;
-  const r = await first(db, 'SELECT godown_id FROM yj_racks WHERE id = ?', rackId);
+  const r = await first(db, 'SELECT godown_id, name, active FROM yj_racks WHERE id = ?', rackId);
   if (!r || r.godown_id !== godownId) throw err(400, 'That rack is not in the godown being checked');
+  if (!r.active) throw err(409, 'Rack ' + r.name + ' is switched off. Choose another rack.');
 }
 // scan a roll number or barcode: counts it in this godown
 async function checkScan(c) {
