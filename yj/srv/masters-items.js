@@ -305,7 +305,9 @@ async function ledgerIn(c, old) {
   if (!sys) { kind = group_id === 'G_CASH' ? 'cash' : group_id === 'G_BANK' ? 'bank' : (old && (old.kind === 'cash' || old.kind === 'bank') ? null : kind); }
   const party = old && (old.kind === 'debtors' || old.kind === 'creditors');
   if (party && (b.opening_dr || b.opening_cr)) throw err(400, 'This ledger is the total of the parties. Give the opening balance party-wise (opening bills).');
-  return { name, group_id, kind, ...openingIn(b), gst_on: V.bool(b, 'gst_on') ? 1 : 0, tds_on: V.bool(b, 'tds_on') ? 1 : 0 };
+  // a save that does not send the opening figures keeps the ones the ledger has (only a sent figure changes it)
+  const op = old && b.opening_dr === undefined && b.opening_cr === undefined ? { opening_dr: old.opening_dr, opening_cr: old.opening_cr } : openingIn(b);
+  return { name, group_id, kind, ...op, gst_on: V.bool(b, 'gst_on') ? 1 : 0, tds_on: V.bool(b, 'tds_on') ? 1 : 0 };
 }
 const L_COLS = ['name', 'group_id', 'opening_dr', 'opening_cr', 'gst_on', 'tds_on', 'kind'];
 async function ledgerAdd(c) {
@@ -327,6 +329,7 @@ async function ledgerUse(db, id) { return { entries: await cnt(db, 'yj_gl WHERE 
 async function ledgerActive(c) {
   const old = await mustGet(c.db, 'yj_ledgers', c.p.id, 'Ledger'), on = activeIn(c);
   if (old.system && !on) throw err(409, 'A system ledger cannot be switched off');
+  if (await first(c.db, 'SELECT id FROM yj_banks WHERE ledger_id=?', old.id)) throw err(409, 'This is the ledger of a bank account. Switch the bank account on or off in Other Masters instead.');
   if (!on) { const bal = old.opening_dr - old.opening_cr + (await first(c.db, 'SELECT COALESCE(SUM(dr),0) - COALESCE(SUM(cr),0) AS b FROM yj_gl WHERE ledger_id=?', old.id)).b; if (bal) throw err(409, 'This ledger has a balance of ' + calc.fmtRs(Math.abs(bal)) + (bal > 0 ? ' Dr' : ' Cr') + '. Make it zero first.'); }
   await batch(c.db, [upd(c, 'yj_ledgers', old.id, { active: on }), audit(c, { action: 'edit', screen: 'Ledger & Groups', tbl: 'yj_ledgers', row_id: old.id, doc_no: old.name, old: { active: old.active }, new: { active: on }, note: on ? 'Activated' : 'Deactivated' })]);
   return { id: old.id, active: on };

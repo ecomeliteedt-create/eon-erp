@@ -63,14 +63,15 @@ function needStatus(r, ok, what) {
 }
 
 /* roll history: every document the roll went through, oldest first (weaver -> mill -> checking -> job -> sample -> sale) */
-async function rollHistory(db, r) {
+async function rollHistory(db, r, withRates = true) {
   const h = [];
+  const rt = (x) => withRates ? x : '';   // a godown user never sees a rate or a value
   if (r.mill_challan_id) {
     const lots = await all(db, `SELECT DISTINCT g.lot_no, g.date, g.rate, g.challan_no, w.name AS party FROM yj_mill_challan_items mi
       JOIN yj_grey_lots g ON g.id = mi.lot_id LEFT JOIN yj_parties w ON w.id = g.weaver_id WHERE mi.challan_id = ?`, r.mill_challan_id);
-    for (const l of lots) h.push({ date: l.date, stage: 'Weaver', doc_no: l.lot_no, party: l.party || '', detail: `Grey inward, weaver challan ${l.challan_no || '—'}, grey rate Rs ${calc.fmtRs(l.rate)} per mtr` });
+    for (const l of lots) h.push({ date: l.date, stage: 'Weaver', doc_no: l.lot_no, party: l.party || '', detail: `Grey inward, weaver challan ${l.challan_no || '—'}${rt(`, grey rate Rs ${calc.fmtRs(l.rate)} per mtr`)}` });
     const mc = await first(db, 'SELECT mc.challan_no, mc.date, mc.rate, p.name AS mill FROM yj_mill_challans mc LEFT JOIN yj_parties p ON p.id = mc.mill_id WHERE mc.id = ?', r.mill_challan_id);
-    if (mc) h.push({ date: mc.date, stage: 'Mill', doc_no: mc.challan_no, party: mc.mill || '', detail: `Sent to mill, mill rate Rs ${calc.fmtRs(mc.rate)} per mtr` });
+    if (mc) h.push({ date: mc.date, stage: 'Mill', doc_no: mc.challan_no, party: mc.mill || '', detail: 'Sent to mill' + rt(`, mill rate Rs ${calc.fmtRs(mc.rate)} per mtr`) });
   }
   if (r.receipt_id) {
     const rc = await first(db, 'SELECT rc.rfd_lot_no, rc.date, rc.suffix, p.name AS mill FROM yj_rfd_receipts rc LEFT JOIN yj_mill_challans mc ON mc.id = rc.challan_id LEFT JOIN yj_parties p ON p.id = mc.mill_id WHERE rc.id = ?', r.receipt_id);
@@ -111,7 +112,7 @@ async function finishView(c) {
   const r = await first(c.db, ROLL_SQL + ' WHERE r.id = ?', c.p.id);
   if (!r) throw err(404, 'Roll not found');
   const roll = stripMoney(c, shapeRoll(r, c.today), ['cost_rate', 'value']);
-  return { roll, history: await rollHistory(c.db, r), today: c.today };
+  return { roll, history: await rollHistory(c.db, r, money(c)), today: c.today };
 }
 
 // Transfer roll(s) to another godown / rack. No stage change: only the location moves (logged in yj_roll_transfers).
@@ -123,6 +124,7 @@ async function finishTransfer(c) {
   await checkLock(c, date);
   const rack = await first(c.db, 'SELECT * FROM yj_racks WHERE id = ?', toRk);
   if (!rack || rack.godown_id !== toGd) throw err(400, 'That rack is not in the chosen godown');
+  if (!rack.active) throw err(409, 'Rack ' + rack.name + ' is switched off. Choose another rack.');
   const gd = await first(c.db, 'SELECT name, active FROM yj_godowns WHERE id = ?', toGd);
   if (gd && !gd.active) throw err(409, 'Godown ' + gd.name + ' is switched off. Choose another godown.');
   const rolls = await rollsOf(c.db, ids);
@@ -204,6 +206,8 @@ async function sampleNew(c) {
   const cust = await party(c.db, customer_id);
   if (!cust || !cust.is_customer) throw err(400, 'Choose a party with the customer role');
   const broker_id = V.id(b, 'broker_id', { label: 'Broker' }), expected = V.date(b, 'expected_date', { label: 'Expected return date' }), remarks = V.str(b, 'remarks', { max: 300 });
+  if (broker_id) { const br = await party(c.db, broker_id); if (!br || !br.is_broker) throw err(400, 'Broker must be a party with the Broker role'); }
+  if (expected && expected < date) throw err(400, 'Expected return date is before the sample date');
   const ids = idList(b, 'roll_ids', 'Roll(s)');
   await checkLock(c, date);
   const rolls = await rollsOf(c.db, ids);
@@ -230,6 +234,7 @@ async function sampleReturn(c) {
   const s = await mustGet(c.db, 'yj_samples', c.p.id, 'Sample');
   if (s.cancelled) throw err(409, 'This sample is cancelled');
   const b = c.body, date = V.date(b, 'date', { def: c.today }), ids = idList(b, 'roll_ids', 'Roll(s)');
+  if (date < s.date) throw err(400, 'The return date is before the date the sample went out');
   await checkLock(c, date);
   const items = await all(c.db, 'SELECT * FROM yj_sample_items WHERE sample_id = ?', s.id);
   const stmts = [];
@@ -470,7 +475,7 @@ async function rmList(c) {
   const rows = items.map(i => ({ id: i.id, name: i.name, unit: i.unit, hsn: i.hsn || '', gst_bp: i.gst_bp, min_qty: i.min_qty, active: i.active,
     balance: i.balance, inward: i.inward, issued: i.issued, last_date: i.last_date || null, low: i.min_qty > 0 && i.balance < i.min_qty }));
   const cnt = t => (mo.find(x => x.type === t) || { n: 0 }).n;
-  return { rows, kpi: { items: rows.filter(r => r.active).length, low: rows.filter(r => r.low).length, inward_month: cnt('in'), issued_month: cnt('out') } };
+  return { rows, kpi: { items: rows.filter(r => r.active).length, low: rows.filter(r => r.low && r.active).length, inward_month: cnt('in'), issued_month: cnt('out') } };
 }
 
 async function rmView(c) {
@@ -533,6 +538,7 @@ async function rmMove(c) {
   const qty = V.int(b, 'qty', { req: true, min: type === 'adjust' ? -1e10 : 1, max: 1e10, label: 'Quantity' });
   if (qty === 0) throw err(400, 'Quantity cannot be zero');
   const rate = V.int(b, 'rate', { max: 1e10, label: 'Rate' }), remarks = V.str(b, 'remarks', { max: 200 });
+  if (type === 'in' && rate > 0 && !money(c)) throw err(403, 'A godown user records the quantity only. The rate and the supplier bill are entered by the owner or accountant.');
   const bal = (await first(c.db, 'SELECT COALESCE(SUM(qty), 0) AS b FROM yj_rm_moves WHERE item_id = ?', item.id)).b;
   const signed = type === 'out' ? -qty : qty;
   if (type === 'out' && qty > bal) throw err(400, `Only ${calc.fmtMtr(bal)} ${item.unit} in stock`);
@@ -544,6 +550,7 @@ async function rmMove(c) {
     bill_no = V.str(b, 'bill_no', { req: true, max: 40, label: 'Bill number' });
     const p = await party(c.db, party_id);
     if (!p) throw err(400, 'Supplier not found');
+    if (await first(c.db, "SELECT id FROM yj_rm_moves WHERE party_id = ? AND lower(bill_no) = lower(?) AND type = 'in'", party_id, bill_no)) throw err(409, 'Bill ' + bill_no + ' is already entered for ' + p.name);
     amount = calc.amt(qty, rate);
     const g = await gstFor(c, party_id, amount, item.gst_bp || 0);
     const total = amount + g.tax;

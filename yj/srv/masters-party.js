@@ -158,7 +158,7 @@ function cleanParty(c, b, old, ctx) {
   r.address = V.str(b, 'address', { max: 300, label: 'Address' }); r.city = V.str(b, 'city', { max: 60, label: 'City' }); r.pin = V.str(b, 'pin', { max: 6, label: 'PIN' });
   if (r.pin && !/^\d{6}$/.test(r.pin)) throw err(400, 'PIN must be 6 digits');
   r.phone = V.str(b, 'phone', { max: 40, label: 'Phone' });
-  if (r.phone) { const d = r.phone.replace(/\D/g, ''); if (d.length < 10 || d.length > 13) throw err(400, 'Phone must have 10 digits'); }
+  if (r.phone) { const d = r.phone.replace(/\D/g, ''); if (d.length < 10 || d.length > 13) throw err(400, 'Phone must have 10 to 13 digits'); }
   r.email = V.str(b, 'email', { max: 120, label: 'Email' });
   if (r.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email)) throw err(400, 'Email is not valid');
   r.contact = V.str(b, 'contact', { max: 80, label: 'Contact person' });
@@ -364,7 +364,7 @@ async function partyImport(c) {
   const rows = V.arr(c.body, 'rows', { req: true, max: 2000, label: 'Rows' }), dry = V.bool(c.body, 'dry');
   const ctx = await saveCtx(c), full = new Map((await all(c.db, 'SELECT * FROM yj_parties')).map(p => [p.id, p]));
   const haveOp = new Set((await all(c.db, "SELECT party_id, side, doc_no FROM yj_bills WHERE doc_type='opening' AND cancelled=0")).map(o => o.party_id + '|' + o.side + '|' + String(o.doc_no).toLowerCase()));
-  const errors = [], work = [], touched = new Map(), fileOps = new Set(); let added = 0, updated = 0, openings = 0;
+  const errors = [], work = [], touched = new Map(), fileOps = new Set(), firstLine = new Map(); let added = 0, updated = 0, openings = 0;
   for (let i = 0; i < rows.length; i++) {
     const raw = rows[i], x = {}, rowNo = i + 2;
     if (!raw || typeof raw !== 'object') continue;
@@ -379,7 +379,14 @@ async function partyImport(c) {
       const again = old && touched.has(old.id);                         // same party on a later line: only its opening bill is read
       const prev = old ? full.get(old.id) || null : null;
       let row = again ? touched.get(old.id) : null, id = old ? old.id : newId('pt');
+      if (again) {
+        // the details come from the party's first line: a later line may repeat them (an export does) but not change them
+        const f1 = firstLine.get(old.id) || {};
+        const differs = Object.keys(x).some(k => !k.startsWith('op_') && k !== 'name' && cell(x[k]).toUpperCase() !== cell(f1[k]).toUpperCase());
+        if (differs) throw err(400, 'Party ' + name + ' is on an earlier line of this file. Its details are taken from that line: only the opening bill can be given here');
+      }
       if (!again) {
+        firstLine.set(id, x);
         const b = prev ? { ...prev, roles: rolesOf(prev) } : {};
         b.name = name;
         if (x.roles !== undefined) b.roles = rolesCell(x.roles);
@@ -411,7 +418,9 @@ async function partyImport(c) {
       if (x.op_amount !== undefined) {
         const amount = numCell(x.op_amount, calc.toPaise, 'Opening amount');
         if (amount > 0) {
-          const sideTxt = cell(x.op_side).toLowerCase(), side = /^(cr|p|payable|credit)/.test(sideTxt) ? 'P' : /^(dr|r|receivable|debit)/.test(sideTxt) ? 'R' : row.is_customer ? 'R' : 'P';
+          const sideTxt = cell(x.op_side).toLowerCase();
+          if (sideTxt && !/^(cr|p|payable|credit|dr|r|receivable|debit)/.test(sideTxt)) throw err(400, 'Opening Dr/Cr must be Dr or Cr (or left empty for the party\'s usual side)');
+          const side = /^(cr|p|payable|credit)/.test(sideTxt) ? 'P' : /^(dr|r|receivable|debit)/.test(sideTxt) ? 'R' : row.is_customer ? 'R' : 'P';
           const o = { bill_no: cell(x.op_no) || 'OPENING', date: dateCell(x.op_date, 'Opening date') || (ctx.settings.books_start && calc.isDate(ctx.settings.books_start) ? calc.addDays(ctx.settings.books_start, -1) : c.today), amount, side, due_date: dateCell(x.op_due, 'Opening due date') };
           const key = id + '|' + side + '|' + o.bill_no.toLowerCase();
           if (fileOps.has(key)) throw err(400, 'Opening bill ' + o.bill_no + ' is twice in the file for this party');
