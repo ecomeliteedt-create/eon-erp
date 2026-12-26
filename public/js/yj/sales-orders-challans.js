@@ -136,7 +136,7 @@
       const f = YJ.formData(dd); cust = f.customer_id || cust;
       if (!locked) readLines(dd);
       const cu = cust ? YJ.party(cust) : null;
-      if (cu) { YJ.$('[data-n="credit"]', dd).value = cu.credit_days || 0; YJ.$('[data-n="interest"]', dd).value = YJ.inVal(cu.interest_bp || 0); }
+      if (cu) { YJ.$('[data-n="credit"]', dd).value = cu.credit_days || 0; YJ.$('[data-n="interest"]', dd).value = YJ.inVal(cu.interest_on ? cu.interest_bp || 0 : 0); }
       const q = lines.reduce((s, l) => s + (l.qty || 0), 0), a = lines.reduce((s, l) => s + calc1(l), 0);
       YJ.$('[data-o="qty"]', dd).textContent = C.plain2(q);
       if (YJ.$('[data-o="amt"]', dd)) YJ.$('[data-o="amt"]', dd).textContent = C.plain2(a);
@@ -237,6 +237,12 @@
       const v = e.target.value.trim().toLowerCase(); const hit = pool.find(r => r.roll_no.toLowerCase() === v || String(r.barcode || '').toLowerCase() === v);
       if (hit && !sel.has(hit.id)) { sel.add(hit.id); e.target.value = ''; }
       paint(); } });
+    // Enter on a roll number that is not in the list: say so (it was ignored without a word)
+    d.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.n === 'scan') {
+      e.preventDefault(); const typed = e.target.value.trim(); if (!typed) return;
+      const hit = pool.find(r => r.roll_no.toLowerCase() === typed.toLowerCase() || String(r.barcode || '').toLowerCase() === typed.toLowerCase());
+      YJ.dlgError(d, hit ? '' : 'Roll "' + typed + '" is not on this list: it is not free for this customer, or it is not of this order.');
+    } });
     paint();
   }
 
@@ -346,19 +352,31 @@
       const q = { customer_id: customer || '' }; if (sampleId) q.sample_id = sampleId;
       pool = (await YJ.get('sale-challans/rolls', q)).rows; paint(d);
     }
+    let orderBroker = '', autoBroker = '';
     async function loadOrderLines() {
-      orderLines = orderId ? (await YJ.get('sales-orders/' + orderId)).lines : [];
+      const ov = orderId ? await YJ.get('sales-orders/' + orderId) : null;
+      orderLines = ov ? ov.lines : []; orderBroker = ov && ov.order.broker_id || '';
+    }
+    // the save uses the order's broker, else the customer's default broker (a switched-off one is not used):
+    // the box shows that broker when the user has not typed one, so what is saved is what is on screen
+    function fillBroker() {
+      if (isEdit) return;
+      const h = YJ.$('input[type=hidden][name=broker_id]', d);
+      if (!h || (h.value && h.value !== autoBroker)) return;
+      const want = orderBroker || (customer && (YJ.party(customer) || {}).broker_id) || '', bp = want ? YJ.party(want) : null;
+      autoBroker = bp && bp.active ? want : '';
+      YJ.pickValue(d, 'broker_id', autoBroker);
     }
     setPickers();
     await loadOrders(); await loadOrderLines(); await loadPool();
-    ready = true;
+    ready = true; fillBroker();
 
     d.addEventListener('change', async e => {
       if (e.target.name === 'customer_id') {
         const next = e.target.value;
         if (items.length && !await YJ.confirm('Changing the customer clears the rolls picked so far. Continue?', { ok: 'Clear rolls' })) { YJ.pickValue(d, 'customer_id', prevCustomer); return; }
-        customer = next; prevCustomer = next; items = []; orderId = ''; orderLines = []; await loadOrders(); await loadPool(); paint(d); }
-      if (e.target.name === 'order_id') { orderId = e.target.value; await loadOrderLines();
+        customer = next; prevCustomer = next; items = []; orderId = ''; orderLines = []; orderBroker = ''; await loadOrders(); await loadPool(); fillBroker(); paint(d); }
+      if (e.target.name === 'order_id') { orderId = e.target.value; await loadOrderLines(); fillBroker();
         // rolls already picked take the order line's rate (or lose it when the order has no line for them)
         items = items.map(i => { const line = orderId ? orderLines.find(l => l.quality_id === i.quality_id && (!l.colour_id || l.colour_id === i.colour_id) && (!l.design_id || l.design_id === i.design_id)) : null;
           return { ...i, order_line_id: line ? line.id : null, rate: line ? line.rate : i.rate, not_in_order: !!orderId && !line }; });

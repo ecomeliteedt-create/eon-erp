@@ -99,19 +99,27 @@ async function prepareInvoice(c, b) {
     const key = String(x && x.key || '');
     if (!keys.has(key)) throw err(400, 'An item line was not found: reload the challans');
     const o = {};
-    if (x.rate != null && x.rate !== '') o.rate = V.int(x, 'rate', { min: 0, max: 100000000, label: 'Rate' });
+    if (x.rate != null && x.rate !== '') {
+      o.rate = V.int(x, 'rate', { min: 0, max: 100000000, label: 'Rate' });
+      // a zero rate would bill the rolls at no value (a challan refuses a zero rate too)
+      if (o.rate === 0) { const g = groups.find(gr => gr.key === key); throw err(400, 'Rate must be more than zero for ' + (g ? g.description + ' (' + g.challan_no + ')' : 'this item line')); }
+    }
     if (x.discount != null && x.discount !== '') o.discount = V.int(x, 'discount', { min: 0, max: 1000000000, label: 'Discount' });
     overrides.set(key, o);
   }
   const credit_days = V.int(b, 'credit_days', { def: cu.credit_days != null ? cu.credit_days : s.default_credit_days, max: 3650, label: 'Credit days' });
-  const interest_bp = V.int(b, 'interest_bp', { def: cu.interest_bp || 0, max: 10000, label: 'Interest' });
+  // interest is only for a customer whose master says interest applies (the bill and the invoice show none otherwise)
+  const interest_bp = V.int(b, 'interest_bp', { def: cu.interest_on ? cu.interest_bp || 0 : 0, max: 10000, label: 'Interest' });
   const broker_id = V.id(b, 'broker_id'), brokerRow = broker_id ? await party(c.db, broker_id) : null;
   if (broker_id && !brokerRow) throw err(400, 'Broker not found');
   if (broker_id && !brokerRow.is_broker) throw err(400, brokerRow.name + ' is not marked as a broker (mark it in Party Master first)');
+  if (broker_id && !brokerRow.active) throw err(400, brokerRow.name + ' is switched off in Party Master');
   const brokerage_bp = V.int(b, 'brokerage_bp', { def: brokerRow ? brokerRow.brokerage_bp || 0 : 0, max: 10000, label: 'Brokerage %' });
+  // a brokerage % typed with no broker would be dropped without a word
+  if (!broker_id && brokerage_bp > 0) throw err(400, 'Choose the broker for the brokerage %');
   const bank_id = V.id(b, 'bank_id'), transport_id = V.id(b, 'transport_id');
-  if (transport_id) { const tr = await party(c.db, transport_id); if (!tr || !tr.is_transport) throw err(400, 'Transport is not valid (mark it in Party Master first)'); }
-  if (bank_id && !(await first(c.db, 'SELECT id FROM yj_banks WHERE id=?', bank_id))) throw err(400, 'Bank not found');
+  if (transport_id) { const tr = await party(c.db, transport_id); if (!tr || !tr.is_transport) throw err(400, 'Transport is not valid (mark it in Party Master first)'); if (!tr.active) throw err(400, tr.name + ' is switched off in Party Master'); }
+  if (bank_id) { const bk = await first(c.db, 'SELECT id, active FROM yj_banks WHERE id=?', bank_id); if (!bk) throw err(400, 'Bank not found'); if (!bk.active) throw err(400, 'This bank account is switched off'); }
   const toState = stateOf(cu, co ? co.state_code : '24');
   const p = priceLines(groups, overrides, co, toState);
   if (p.taxable <= 0) throw err(400, 'Invoice amount must be more than zero');
@@ -184,6 +192,7 @@ function shapeInv(r, c) {
 async function listInvoices(c) {
   need(c, ...READ);
   const fy = calc.fyRange(c.today), from = V.date(c.q, 'from', { def: fy[0] }), to = V.date(c.q, 'to', { def: fy[1] });
+  if (from > to) throw err(400, 'From date is after the To date');
   const rows = await all(c.db, INV_SELECT + ' WHERE i.date BETWEEN ? AND ? ORDER BY i.date DESC, i.invoice_no DESC', from, to);
   const ms = c.today.slice(0, 8) + '01';
   const m = await first(c.db, "SELECT COALESCE(SUM(taxable),0) AS tx, COUNT(*) AS n, COALESCE(SUM(mtr),0) AS mtr FROM yj_invoices WHERE status='posted' AND date>=? AND date<=?", ms, c.today);
@@ -260,6 +269,14 @@ async function createInvoice(c) {
   return { id, invoice_no: res.no, total: p.total, warnings: pr.warnings };
 }
 
+// an IRN belongs to one invoice or credit note: the same number can not be typed on a second one
+async function irnOwner(db, irn, exceptId) {
+  const inv = await first(db, 'SELECT invoice_no FROM yj_invoices WHERE irn=? AND id<>?', irn, exceptId);
+  if (inv) return 'invoice ' + inv.invoice_no;
+  const cn = await first(db, 'SELECT cn_no FROM yj_credit_notes WHERE irn=? AND id<>?', irn, exceptId);
+  return cn ? 'credit note ' + cn.cn_no : null;
+}
+
 // POST invoices/:id/irn : IRN and acknowledgement typed in by the user (no call to the portal)
 async function setIrn(c) {
   need(c, ...WRITE);
@@ -267,6 +284,8 @@ async function setIrn(c) {
   if (inv.status !== 'posted') throw err(409, 'Invoice is cancelled');
   const irn = V.str(c.body, 'irn', { req: true, max: 100, label: 'IRN' });
   if (!/^[A-Za-z0-9-]{8,100}$/.test(irn)) throw err(400, 'IRN is not valid: use the number from the e-invoice portal');
+  const other = await irnOwner(c.db, irn, inv.id);
+  if (other) throw err(409, 'This IRN is already on ' + other);
   const ack_no = V.str(c.body, 'ack_no', { max: 40, label: 'Ack no' }), ack_date = V.date(c.body, 'ack_date', {});
   await batch(c.db, [upd(c, 'yj_invoices', inv.id, { irn, ack_no: ack_no || null, ack_date: ack_date || null, irn_status: 'done' }),
     audit(c, { action: 'edit', screen: SCREEN_INV, tbl: 'yj_invoices', row_id: inv.id, doc_no: inv.invoice_no, old: { irn_status: inv.irn_status }, new: { irn, irn_status: 'done' } })]);
@@ -367,6 +386,7 @@ async function prepareCredit(c, b) {
     for (const x of lines) {
       const amount = V.int(x, 'amount', { req: true, min: 1, label: 'Amount' });
       const lid = V.id(x, 'invoice_line_id');
+      if (lid && !invLines.some(l => l.id === lid)) throw err(400, 'That invoice line is not on this invoice');
       const il = (lid && invLines.find(l => l.id === lid)) || invLines[0];
       if (!il) throw err(400, 'The invoice has no lines');
       out.push({ roll_id: null, roll: null, it: null, invoice_line_id: il.id, challan_id: null, challan_item_id: null, hsn: il.hsn || '', mtr: 0, rate: 0, amount, gst_bp: il.gst_bp, grade: null, godown_id: null, rack_id: null });
@@ -397,6 +417,7 @@ async function previewCn(c) { need(c, ...WRITE); c.preview = true; const p = awa
 async function listCn(c) {
   need(c, ...READ);
   const fy = calc.fyRange(c.today), from = V.date(c.q, 'from', { def: fy[0] }), to = V.date(c.q, 'to', { def: fy[1] });
+  if (from > to) throw err(400, 'From date is after the To date');
   const rows = await all(c.db, `SELECT n.*, cu.name AS customer_name, i.invoice_no AS invoice_no, i.date AS invoice_date
     FROM yj_credit_notes n LEFT JOIN yj_parties cu ON cu.id=n.customer_id LEFT JOIN yj_invoices i ON i.id=n.invoice_id
     WHERE n.date BETWEEN ? AND ? ORDER BY n.date DESC, n.cn_no DESC`, from, to);
@@ -462,6 +483,8 @@ async function setCnIrn(c) {
   if (cn.cancelled) throw err(409, 'Credit note is cancelled');
   const irn = V.str(c.body, 'irn', { req: true, max: 100, label: 'IRN' });
   if (!/^[A-Za-z0-9-]{8,100}$/.test(irn)) throw err(400, 'IRN is not valid: use the number from the e-invoice portal');
+  const other = await irnOwner(c.db, irn, cn.id);
+  if (other) throw err(409, 'This IRN is already on ' + other);
   const ack_no = V.str(c.body, 'ack_no', { max: 40, label: 'Ack no' }), ack_date = V.date(c.body, 'ack_date', {});
   await batch(c.db, [upd(c, 'yj_credit_notes', cn.id, { irn, ack_no: ack_no || null, ack_date: ack_date || null, irn_status: 'done' }),
     audit(c, { action: 'edit', screen: SCREEN_CN, tbl: 'yj_credit_notes', row_id: cn.id, doc_no: cn.cn_no, old: { irn_status: cn.irn_status }, new: { irn, irn_status: 'done' } })]);
