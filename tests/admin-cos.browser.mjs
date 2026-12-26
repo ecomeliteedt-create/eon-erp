@@ -288,7 +288,7 @@ try {
   await app.write([{ col: 'ops', id: 'yj1', data: { ...app.doc('ops', 'yj1'), cos: ['yamuna'] } }]);
   const pq = await openAs('yj1', '', PH);
   check('phone, Yamuna Ji user: lands in Yamuna Ji', (await pq.evaluate(() => location.hash)) === '#yamuna', await pq.evaluate(() => location.hash));
-  check('phone, Yamuna Ji user: bottom bar has no EON or EDP button', JSON.stringify(await pq.evaluate(() => [...document.querySelectorAll('#bnav a')].filter(a => a.offsetParent).map(a => a.dataset.t || a.id))) === '["chat","bnMore"]', await pq.evaluate(() => [...document.querySelectorAll('#bnav a')].filter(a => a.offsetParent).map(a => a.dataset.t || a.id)));
+  check('phone, Yamuna Ji user: bottom bar has its own company button (like EDP), no EON or EDP', JSON.stringify(await pq.evaluate(() => [...document.querySelectorAll('#bnav a')].filter(a => a.offsetParent).map(a => a.dataset.t || a.id))) === '["yamuna","chat","bnMore"]', await pq.evaluate(() => [...document.querySelectorAll('#bnav a')].filter(a => a.offsetParent).map(a => a.dataset.t || a.id)));
   await pq.tap('#bnMore'); await pq.waitForSelector('#mnDlg[open]');
   const menu = await pq.evaluate(() => [...document.querySelectorAll('#mnGrid button')].map(b => b.dataset.mt || b.dataset.ma));
   check('phone, Yamuna Ji user: More lists Yamuna Ji, Chat, Tasks and no other company', JSON.stringify(menu) === '["yamuna","chat","tasks","search","set","out"]', menu);
