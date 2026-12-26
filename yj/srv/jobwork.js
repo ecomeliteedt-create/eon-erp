@@ -465,7 +465,7 @@ async function billCreate(c) {
   need(c, ...MONEY);
   const b = c.body, k = await billCalc(c, b, null); await checkLock(c, k.bill_date);
   const id = newId('pb'), row = billRow(k, b, await scanOf(c, b, null));
-  if (await first(c.db, "SELECT id FROM yj_purchase_bills WHERE party_id=? AND bill_no=? AND type='jobber' AND cancelled=0", k.party_id, row.bill_no)) throw err(409, 'Bill no ' + row.bill_no + ' is already entered for this jobber');
+  if (await first(c.db, "SELECT id FROM yj_purchase_bills WHERE party_id=? AND LOWER(bill_no)=LOWER(?) AND type='jobber' AND cancelled=0", k.party_id, row.bill_no)) throw err(409, 'Bill no ' + row.bill_no + ' is already entered for this jobber');
   const ob = bill(c, { side: 'P', party_id: k.party_id, doc_type: 'jobber_bill', doc_id: id, doc_no: row.bill_no, doc_date: k.bill_date, credit_days: k.credit_days, amount: k.total - k.tds, itc: k.tax });
   await guarded(async () => batch(c.db, [
     guardIds(c, k.links.map(l => l.challan_id), '(SELECT COUNT(*) FROM yj_job_challans WHERE id IN (??) AND cancelled=0 AND bill_id IS NULL)'),
@@ -488,7 +488,7 @@ async function billEdit(c) {
   const { old, ob, oldChallans } = await billLoad(c), b = c.body; await checkLock(c, old.bill_date);
   const k = await billCalc(c, b, old); await checkLock(c, k.bill_date);
   const row = billRow(k, b, await scanOf(c, b, old));
-  if (await first(c.db, "SELECT id FROM yj_purchase_bills WHERE party_id=? AND bill_no=? AND type='jobber' AND cancelled=0 AND id<>?", k.party_id, row.bill_no, old.id)) throw err(409, 'Bill no ' + row.bill_no + ' is already entered for this jobber');
+  if (await first(c.db, "SELECT id FROM yj_purchase_bills WHERE party_id=? AND LOWER(bill_no)=LOWER(?) AND type='jobber' AND cancelled=0 AND id<>?", k.party_id, row.bill_no, old.id)) throw err(409, 'Bill no ' + row.bill_no + ' is already entered for this jobber');
   const nb = ob ? null : bill(c, { side: 'P', party_id: k.party_id, doc_type: 'jobber_bill', doc_id: old.id, doc_no: row.bill_no, doc_date: k.bill_date, credit_days: k.credit_days, amount: k.total - k.tds, itc: k.tax }), obId = ob ? ob.id : nb.id;
   await guarded(async () => batch(c.db, [
     ob ? guard(c, "(SELECT COUNT(*) FROM yj_allocs WHERE bill_id=? AND kind<>'debit_note') = 0", ob.id) : null,
