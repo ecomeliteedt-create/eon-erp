@@ -65,7 +65,8 @@ VIEWS.returns = () => {
   $('rtSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.rt === RT.seg));
   ({ scan: rtScanPane, all: rtAllPane, claims: rtClaimPane, rep: rtRepPane })[RT.seg](all, t);
 };
-const rtAct = r => !canWrite ? '' : r.claim === 'raise' ? `<button class="xs" data-rtedit="${esc(r.id)}">Raise claim</button>` : `<button class="xs" data-rtedit="${esc(r.id)}">Edit</button>`;
+const rtMay = a => canWrite && canS('returns', a);
+const rtAct = r => !rtMay('e') ? '' : r.claim === 'raise' ? `<button class="xs" data-rtedit="${esc(r.id)}">Raise claim</button>` : `<button class="xs" data-rtedit="${esc(r.id)}">Edit</button>`;
 const rtSku = r => r.sku ? esc(r.sku) : '<span class="neg">Not matched</span>';
 const rtTypeChip = r => rtChip(r.type === 'rto' ? 'RTO' : 'Customer return', r.type === 'rto' ? 'mut' : 'ch');
 const rtOpt = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${k}"${v === k ? ' selected' : ''}>${n}</option>`).join('');
@@ -74,7 +75,7 @@ function rtScanPane(all, t) {
   const act = document.activeElement && document.activeElement.id, keep = id => $(id) ? $(id).value : '', kA = keep('rtAwb'), kP = keep('rtPc'), kF = $('rtFac') ? $('rtFac').value : null;
   const list = t.slice().sort((a, b) => (b.at || 0) - (a.at || 0)), g = kA ? rtChOf(kA.trim()) : '';
   $('rtBody').innerHTML = `<div class="card pad"><h3>Scan a return parcel</h3>
-    ${canWrite ? `<div class="rtform"><label>AWB / tracking number<input id="rtAwb" class="mono" autocomplete="off" autocapitalize="characters" maxlength="40" placeholder="Scan AWB"></label>
+    ${rtMay('a') ? `<div class="rtform"><label>AWB / tracking number<input id="rtAwb" class="mono" autocomplete="off" autocapitalize="characters" maxlength="40" placeholder="Scan AWB"></label>
       <label>Channel<select id="rtCh"><option value="">Find from AWB</option>${RT_CH.map(c => `<option${RT.ch === c ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
       <label>Return type<select id="rtType">${rtOpt(RT_TYPE, RT.type)}</select></label>
       <label>Condition<select id="rtCond">${rtOpt(RT_COND, RT.cond)}</select></label>
@@ -126,7 +127,7 @@ function rtAllPane(all) {
       <label>From<input id="rtFrom" type="date" value="${esc(RT.from)}"></label><label>To<input id="rtTo" type="date" value="${esc(RT.to)}"></label></div>
     <p class="note" id="rtN"></p><div class="scroll" tabindex="0"><table id="tRtAll"><thead><tr><th>Date</th><th>AWB / tracking</th><th>Channel</th><th>Order ID</th><th>SKU</th><th>Type</th><th>Condition</th><th>Stock</th><th>Claim</th><th><span class="sr">Actions</span></th></tr></thead><tbody></tbody></table></div><div id="rtMore"></div></div>`;
   $('rtN').textContent = `${num(rows.length)} of ${num(all.length)} returns`;
-  $('tRtAll').querySelector('tbody').innerHTML = rows.slice(0, RT.lim).map(r => `<tr><td>${esc(fD(r.date))}</td><td class="mono">${esc(r.awb)}</td><td>${esc(r.ch)}</td><td class="mono">${esc(r.order || '')}</td><td>${esc(r.sku || '')}</td><td>${esc(RT_TYPE[r.type])}</td><td>${rtCondChip(r)}</td><td>${esc(rtStockTxt(r))}</td><td>${rtClaimChip(r)}</td><td>${canWrite ? `<button class="xs" data-rtedit="${esc(r.id)}">Edit</button>` : ''}</td></tr>`).join('')
+  $('tRtAll').querySelector('tbody').innerHTML = rows.slice(0, RT.lim).map(r => `<tr><td>${esc(fD(r.date))}</td><td class="mono">${esc(r.awb)}</td><td>${esc(r.ch)}</td><td class="mono">${esc(r.order || '')}</td><td>${esc(r.sku || '')}</td><td>${esc(RT_TYPE[r.type])}</td><td>${rtCondChip(r)}</td><td>${esc(rtStockTxt(r))}</td><td>${rtClaimChip(r)}</td><td>${rtMay('e') ? `<button class="xs" data-rtedit="${esc(r.id)}">Edit</button>` : ''}</td></tr>`).join('')
     || `<tr><td colspan="10" class="note">${all.length ? 'Nothing matches.' : 'No returns yet. Scan the first parcel in “Today · scan”.'}</td></tr>`;
   $('rtMore').innerHTML = rows.length > RT.lim ? `<button id="rtMoreB">Show ${num(Math.min(200, rows.length - RT.lim))} more</button>` : '';
   cardify($('tRtAll'));
@@ -138,14 +139,14 @@ function rtClaimPane(all) {
   $('rtBody').innerHTML = `<div class="card pad"><div class="head2"><div><h3>Claims</h3><p class="note">A damaged or wrong parcel is listed here to raise a claim with the channel. Add the ticket ID, then mark it paid with the amount, or rejected.</p></div></div>
     <div class="stchips">${[['open', 'Open', n('raise') + n('wait')], ['raise', 'To raise', n('raise')], ['wait', 'Waiting', n('wait')], ['paid', 'Paid', n('paid')], ['rej', 'Rejected', n('rej')]].map(([k, l, c]) => `<button type="button" class="chip${RT.claim === k ? ' on' : ''}" data-rtcl="${k}">${l} · ${num(c)}</button>`).join('')}</div>
     <div class="scroll" tabindex="0" style="margin-top:10px"><table id="tRtCl"><thead><tr><th>Return date</th><th>AWB / tracking</th><th>Channel</th><th>Reason</th><th>Ticket ID</th><th>Status</th><th class="n">Amount ₹</th><th><span class="sr">Actions</span></th></tr></thead>
-    <tbody>${rows.map(r => `<tr><td>${esc(fD(r.date))}</td><td class="mono">${esc(r.awb)}</td><td>${esc(r.ch)}</td><td>${esc(RT_COND[r.cond] || '')}</td><td class="mono">${esc(r.ticket || '')}</td><td>${rtClaimChip(r)}</td><td class="n">${r.amt != null && seeMoney ? inr(r.amt) : '<span class="note">—</span>'}</td><td>${canWrite ? `<button class="xs" data-rtedit="${esc(r.id)}">Update</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="note">No claims here.</td></tr>'}</tbody>
+    <tbody>${rows.map(r => `<tr><td>${esc(fD(r.date))}</td><td class="mono">${esc(r.awb)}</td><td>${esc(r.ch)}</td><td>${esc(RT_COND[r.cond] || '')}</td><td class="mono">${esc(r.ticket || '')}</td><td>${rtClaimChip(r)}</td><td class="n">${r.amt != null && seeMoney ? inr(r.amt) : '<span class="note">—</span>'}</td><td>${rtMay('e') ? `<button class="xs" data-rtedit="${esc(r.id)}">Update</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="note">No claims here.</td></tr>'}</tbody>
     ${rows.length && seeMoney ? `<tfoot><tr><td colspan="6"><b>Total</b></td><td class="n"><b>${inr(total)}</b></td><td></td></tr></tfoot>` : ''}</table></div></div>`;
   cardify($('tRtCl'));
 }
 
 let rtBusy = false;
 async function rtSaveScan() {
-  if (rtBusy || !canWrite) return; const el = $('rtAwb'), awb = el.value.trim().toUpperCase().replace(/\s+/g, '');
+  if (rtBusy || !rtMay('a')) return; const el = $('rtAwb'), awb = el.value.trim().toUpperCase().replace(/\s+/g, '');
   if (!awb) return el.focus();
   if (!/^[A-Z0-9_\-]{4,40}$/.test(awb)) return toast('This does not look like an AWB: use 4 to 40 letters or digits.');
   const dup = rtAll().find(r => r.awb === awb);
@@ -170,7 +171,7 @@ async function rtSaveScan() {
   } catch (x) { toast(failMsg(x)); } finally { rtBusy = false; refresh(); }
 }
 function rtEdit(id) {
-  const r = D.returns[id]; if (!r) return; const t = rtTxn(r);
+  const r = D.returns[id]; if (!r) return; if (!rtMay('e')) return toast('You do not have permission for this.'); const t = rtTxn(r);
   $('rtDlgT').textContent = 'Return ' + r.awb;
   $('rtDlgB').innerHTML = `<div class="g2"><label>Channel<select id="rtEch">${RT_CH.map(c => `<option${r.ch === c ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
     <label>Return date<input id="rtEdate" type="date" required value="${esc(r.date)}" max="${esc(srvToday())}"${t ? ' disabled' : ''}></label>
@@ -188,7 +189,7 @@ function rtEdit(id) {
 }
 $('rtForm').onsubmit = async e => {
   e.preventDefault(); const id = $('rtDlg').dataset.id, r = D.returns[id]; if (!r || rtBusy) return;
-  if (!canWrite) return $('rtErr').textContent = 'You have view-only access.'; /* R271 */
+  if (!rtMay('e')) return $('rtErr').textContent = 'You have view-only access.'; /* R271 */
   const v = i => $(i).value.trim(), cond = v('rtEcond'), had = rtTxn(r); let claim = v('rtEclaim');
   if (cond !== 'good' && !claim && r.cond === 'good') claim = 'raise';
   if (cond === 'good' && r.cond !== 'good' && claim === 'raise' && r.claim === 'raise' && !v('rtEticket')) claim = ''; // back to Good: the claim that was listed by itself goes away
@@ -236,5 +237,5 @@ $('rtBody').addEventListener('change', e => { const t = e.target;
   else if (t.dataset.rtpan) { const p = lsGet(rtPanelKey(), {}); p[t.dataset.rtpan] = t.value; lsSet(rtPanelKey(), p); refresh(); }
   else if (['rtFch', 'rtFtype', 'rtFcond', 'rtFrom', 'rtTo'].includes(t.id)) { RT.fch = $('rtFch').value; RT.ftype = $('rtFtype').value; RT.fcond = $('rtFcond').value; RT.from = $('rtFrom').value; RT.to = $('rtTo').value; RT.lim = 200; refresh(); } });
 $('rtBody').addEventListener('input', e => { if (e.target.id === 'rtQ') { RT.q = e.target.value; RT.lim = 200; renderTab(); } }); // only the list is redrawn, not the whole screen
-EXPORTS.returns = () => RT.seg !== 'all' || !can('export') /* no download without the export right */ ? null : { title: 'Returns register', sheet: 'Returns', h: ['Date', 'AWB / tracking', 'Channel', 'Order ID', 'SKU', 'Type', 'Condition', 'Stock', 'Claim', 'Ticket ID', 'Claim amount', 'Note', 'By'],
+EXPORTS.returns = () => RT.seg !== 'all' || !can('export') || !canS('returns') /* no download without the export right */ ? null : { title: 'Returns register', sheet: 'Returns', h: ['Date', 'AWB / tracking', 'Channel', 'Order ID', 'SKU', 'Type', 'Condition', 'Stock', 'Claim', 'Ticket ID', 'Claim amount', 'Note', 'By'],
   rows: rtFilterRows(rtAll()).map(r => [r.date, r.awb, r.ch, r.order || '', r.sku || '', RT_TYPE[r.type], RT_COND[r.cond], rtStockTxt(r), RT_CLAIM[r.claim] || '', r.ticket || '', seeMoney && r.amt != null ? r.amt : '', r.note || '', rtBy(r)]) };

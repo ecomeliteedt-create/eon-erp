@@ -424,8 +424,9 @@
 <p class="note" id="pSerN"></p>
 <div class="g3"><label>Size set<select id="pSet"><option>M,L,XL,XXL</option><option>S,M,L,XL,XXL</option><option>M,L,XL,2XL,3XL</option><option>XS,S,M,L,XL,XXL,3XL</option><option>28,30,32,34,36,38,40</option><option>Free</option><option value="custom">Custom…</option></select></label>
 <label id="pCustL">Custom sizes, comma separated<input id="pCust" placeholder="M, L, XL, 2XL"></label>
-<label>Fill all sizes<span style="display:flex;gap:6px"><input id="pAllBuy" class="mny" type="number" min="0" step="0.01" placeholder="Buy ₹"><input id="pAllSale" type="number" min="0" step="0.01" placeholder="Sale ₹"><input id="pAllMrp" type="number" min="0" step="0.01" placeholder="MRP ₹"></span></label></div>
+<label class="mny">Fill all sizes<span style="display:flex;gap:6px"><input id="pAllBuy" class="mny" type="number" min="0" step="0.01" placeholder="Buy ₹"><input id="pAllSale" type="number" min="0" step="0.01" placeholder="Sale ₹"><input id="pAllMrp" type="number" min="0" step="0.01" placeholder="MRP ₹"></span></label></div>
 <div class="scroll bordered" tabindex="0"><table class="ptab"><thead id="pHead"></thead><tbody id="pSizes"></tbody></table></div>
+<p class="note" id="pNoPrice" hidden>Sale price and MRP can be set only by users who may see prices. Saved prices stay as they are.</p>
 <p class="err" id="pErr"></p>
 <div class="foot"><button type="button" id="pCancel">Cancel</button><button class="b-ind">Save product</button></div>
 </form></dialog>
@@ -463,6 +464,7 @@
 <p id="bTxt"></p>
 <div class="scroll bprev" tabindex="0"><table><thead id="bHead" hidden><tr><th>Photo</th><th>Item</th><th>Code</th><th>Sizes</th><th>Rack</th><th>Action</th></tr></thead><tbody id="bPrev"></tbody></table></div>
 <p class="note">Photos: a web link (https://…) in the Image Link column is shown in the app as the photo. You can also add the photo files themselves: pick them below, named with the item code (e.g. 266.jpg).</p>
+<p class="note" id="bNoPrice" hidden>Sale price and MRP in the file are ignored: only users who may see prices can set them.</p>
 <p class="err" id="bErr"></p>
 <div class="foot"><button id="bCancel">Close</button><button class="b-ind" id="bGo" disabled>Import</button></div></div></dialog>
 <dialog id="dupDlg" class="bulk" aria-label="Duplicate products · Merge styles"><div class="dlg"><h2>Duplicate products · Merge styles</h2>

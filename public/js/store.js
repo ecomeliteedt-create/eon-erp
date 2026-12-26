@@ -36,13 +36,14 @@ VIEWS.store = () => {
   $('stGrpL').innerHTML = grps.map(g => `<option value="${esc(g)}">`).join('');
   const q = STF.q.trim().toLowerCase();
   const rows = items.filter(i => (!STF.g || i.grp === STF.g) && (!STF.loc || i.loc === STF.loc) && (!q || (i.name + ' ' + (i.grp || '') + ' ' + (i.loc || '')).toLowerCase().includes(q)));
-  $('stAdd').hidden = $('stUse').hidden = $('stNew').hidden = !canWrite;
+  const mayAdd = canWrite && canS('store', 'a'), mayEdit = canWrite && canS('store', 'e');
+  $('stAdd').hidden = $('stUse').hidden = $('stNew').hidden = !mayAdd;
   $('tStore').querySelector('thead').innerHTML = `<tr><th>Item</th><th>Group</th><th>Kept at</th><th class="n">In store</th><th class="n">Alert below</th><th class="n">Used (30 days)</th><th>Last bought</th><th><span class="sr">Actions</span></th></tr>`;
   $('tStore').querySelector('tbody').innerHTML = rows.map(i => { const o = L[i.id] || { qty: 0, used30: 0 }, isLow = o.qty <= (+i.min || 0), u = esc(i.unit || 'pcs');
     return `<tr${isLow ? ' class="stlow"' : ''}><td><b>${esc(i.name)}</b>${isLow ? ' <span class="stbad">LOW</span>' : ''}${i.note ? `<small class="small">${esc(i.note)}</small>` : ''}</td><td>${esc(i.grp || '')}</td><td>${esc(i.loc || '')}</td>
       <td class="n"><b>${num(o.qty)}</b> ${u}</td><td class="n">${num(i.min || 0)}</td><td class="n">${num(o.used30)}</td>
       <td>${o.last ? `${esc(fD(o.last.date)) /* dates as on the other screens */}${seeMoney && o.last.rate ? ' · ' + inr(o.last.rate) : ''}` : '<span class="note">—</span>'}</td>
-      <td class="nowrap">${canWrite ? `<button class="xs" data-stuse="${esc(i.id)}">− Use</button> <button class="xs" data-stadd="${esc(i.id)}">+ Add</button> <button class="xs" data-stedit="${esc(i.id)}">Edit</button>` : ''} <button class="xs" data-sthis="${esc(i.id)}">History</button></td></tr>`; }).join('')
+      <td class="nowrap">${mayAdd ? `<button class="xs" data-stuse="${esc(i.id)}">− Use</button> <button class="xs" data-stadd="${esc(i.id)}">+ Add</button> ` : ''}${mayEdit ? `<button class="xs" data-stedit="${esc(i.id)}">Edit</button>` : ''} <button class="xs" data-sthis="${esc(i.id)}">History</button></td></tr>`; }).join('')
     || `<tr><td colspan="8" class="note">${items.length ? 'Nothing matches.' : 'No store items yet. Press “+ New item” to add packaging boxes, cello tape, pens, pencils…'}</td></tr>`;
   const mv = Object.values(D.storemv || {}).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 30);
   $('tStoreMv').querySelector('thead').innerHTML = `<tr><th>Date</th><th>Item</th><th>Type</th><th class="n">Qty</th><th>Note</th><th>By</th>${admin ? '<th><span class="sr">Actions</span></th>' : ''}</tr>`;
@@ -52,6 +53,7 @@ VIEWS.store = () => {
   cardify($('tStore')); cardify($('tStoreMv')); /* v1211v */
 };
 function stItemDlg(id) {
+  if (!canS('store', id ? 'e' : 'a')) return toast('You do not have permission for this.');
   const it = id ? D.store[id] : {}; $('stDlgT').textContent = id ? 'Edit store item' : 'New store item';
   $('stBody').innerHTML = `<div class="g2"><label>Item name<input id="stN" required maxlength="120" value="${esc(it.name || '')}" placeholder="Cello tape 2 inch"></label>
     <label>Group<input id="stG" list="stGrpL" maxlength="40" value="${esc(it.grp || '')}" placeholder="Packaging"></label>
@@ -65,6 +67,7 @@ function stItemDlg(id) {
   $('stDlg').dataset.mode = 'item'; $('stDlg').dataset.id = id || ''; $('stErr').textContent = ''; $('stDlg').showModal(); $('stN').focus();
 }
 function stMvDlg(type, id) {
+  if (!canS('store', 'a')) return toast('You do not have permission for this.');
   const items = Object.values(D.store || {}).filter(i => i.active !== false).sort((a, b) => cmp(a.name, b.name));
   if (!items.length) return toast('Add a store item first: click “+ New item”.');
   const L = stLevels();
