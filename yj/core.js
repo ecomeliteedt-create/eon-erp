@@ -45,6 +45,11 @@ export function ins(c, table, row) { const r = { ...row, created_by: c.u.id, cre
 export const insMany = (c, table, rows) => rows.map(r => ins(c, table, r));
 // upd(c, 'yj_parties', id, { name }) -> statement; adds updated_by / updated_at. where: extra SQL condition text, e.g. "cancelled = 0"
 export function upd(c, table, id, set, where) { const r = { ...set, updated_by: c.u.id, updated_at: c.now }; colsOk(r); const k = Object.keys(r); return c.db.prepare(`UPDATE ${TBL(table)} SET ${k.map(x => x + '=?').join(',')} WHERE id=?${where ? ' AND (' + where + ')' : ''}`).bind(...k.map(x => r[x] === undefined ? null : r[x]), id); }
+/* guard(c, 'yj_sale_challans', "id=? AND status<>'unbilled'", id) -> a statement that stops the WHOLE batch when a row matches
+   (it copies the row onto itself, which the primary key refuses). Put it before the writes: two saves that arrive together cannot
+   both pass, because the second batch runs after the first is stored. raced(e) tells such a stop from other errors. */
+export const guard = (c, table, where, ...args) => c.db.prepare(`INSERT INTO ${TBL(table)} SELECT * FROM ${TBL(table)} WHERE ${where} LIMIT 1`).bind(...args);
+export const raced = e => !(e instanceof YjError) && /UNIQUE|PRIMARY|constraint/i.test(String(e && e.message));
 export const del = (c, table, id) => c.db.prepare(`DELETE FROM ${TBL(table)} WHERE id=?`).bind(id);
 // row by id or 404
 export async function mustGet(db, table, id, label) { const r = id ? await first(db, `SELECT * FROM ${TBL(table)} WHERE id=?`, id) : null; if (!r) throw err(404, (label || 'Record') + ' not found'); return r; }

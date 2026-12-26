@@ -10,7 +10,7 @@
    Bank rows: Receipt / Payment (party, bills settled oldest first), Contra (bank or cash ledger), Expense / Journal (other ledger).
    Fixed assets: purchase = journal (Dr Fixed Assets, Cr bank/cash); depreciation = journal per FY (Dr Depreciation, Cr Fixed Assets);
    sale / scrap = journal (bank Dr, Fixed Assets Cr the written-down value, loss on L_LOSS_SALE, gain on L_GAIN_SALE; scrap writes off the whole value, so it is a loss too). Old entries are not moved. */
-import { err, V, all, first, batch, ins, upd, audit, checkLock, need, withNo, takeNo, giveBack, post, unpost, uncost, costItem,
+import { guard, raced, err, V, all, first, batch, ins, upd, audit, checkLock, need, withNo, takeNo, giveBack, post, unpost, uncost, costItem,
   bill, alloc, unalloc, cancelBill, outstanding, billPending, tdsFor, tdsEntry, untds, gstFor, party, ledgerBalance, allIn, mustGet, newId, LED, calc, stmt } from '../core.js';
 
 const SCREEN_V = 'Journal / Contra / Expense', SCREEN_B = 'Bank Import', SCREEN_A = 'Fixed Assets';
@@ -334,10 +334,12 @@ async function listImports(c) {
 async function postLines(c) {
   need(c, ...WRITE);
   const req = V.arr(c.body, 'lines', { req: true, max: 300, label: 'Lines' });
-  const taken = [], stmts = [], outBal = new Map(), allocs = new Map();
+  const taken = [], stmts = [], outBal = new Map(), allocs = new Map(), seen = new Set();
   try {
     for (const rq of req) {
       const id = V.id(rq, 'id', { req: true, label: 'Line' }), ln = await mustGet(c.db, 'yj_bank_lines', id, 'Bank line');
+      if (seen.has(id)) throw err(400, 'The line dated ' + calc.dmy(ln.date) + ' is listed twice. Post it once.');   // YM12
+      seen.add(id);
       if (ln.status !== 'new') throw err(409, 'The line dated ' + calc.dmy(ln.date) + ' is already posted or ignored');
       const ledger_id = V.id(rq, 'ledger_id') || ln.ledger_id, party_id = V.id(rq, 'party_id') || ln.party_id;
       if (!ledger_id && !party_id) throw err(400, 'Pick a ledger or a party for the line dated ' + calc.dmy(ln.date));
@@ -380,6 +382,7 @@ async function postLines(c) {
         voucherBody(c, vid, no, vtype, d, header, lines, [
           ...allocRows.map(a => alloc(c, { bill_id: a.bill_id, date: ln.date, kind: 'payment', amount: a.amount, src_type: 'voucher', src_id: vid, src_no: no })),
           audit(c, { action: 'add', screen: SCREEN_B, tbl: 'yj_bank_lines', row_id: id, doc_no: no, new: { vtype, amount: drTotal } })])];
+      stmts.push(guard(c, 'yj_bank_lines', "id=? AND status<>'new'", id));   // YM12: stops the batch when another save posted this line a moment ago
       stmts.push(stm);
       stmts.push(upd(c, 'yj_bank_lines', id, { status: 'posted', voucher_id: vid, ledger_id: party_id ? null : ledger_id, party_id: party_id || null, alloc_json: allocRows.length ? JSON.stringify(allocRows.map(a => ({ bill_id: a.bill_id, amount: a.amount }))) : null }, "status='new'"));
       if (V.bool(rq, 'remember') && keywordOf(ln.narration)) stmts.push(rememberStmt(c, ln.narration, ledger_id, party_id));
@@ -387,7 +390,7 @@ async function postLines(c) {
     }
     await batch(c.db, stmts);
     return { ok: true, posted: req.length, voucher_ids: [...allocs.values()] };
-  } catch (e) { for (const t of [...taken].reverse()) await giveBack(c.db, t); throw e; } // YJ6-003: last taken first, so every number goes back (no gap)
+  } catch (e) { for (const t of [...taken].reverse()) await giveBack(c.db, t); if (raced(e)) throw err(409, 'A line was posted by someone else just now. Open the statement again and check.'); throw e; } // YJ6-003: last taken first, so every number goes back (no gap)
 }
 function rememberStmt(c, narr, ledger_id, party_id) {
   return c.db.prepare(`INSERT INTO yj_bank_rules (id, keyword, ledger_id, party_id, created_by, created_at, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?)
