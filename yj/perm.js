@@ -199,7 +199,9 @@ export function refuse(perm, method, pattern) {
   if (pattern === 'boot') return null; // the screen must open even with nothing ticked (it then says so; boot sends empty lists)
   const [screens, act, money] = rule;
   if (act === 'admin') return 'Only an Admin can do this';
-  if (money && !perm.money) return 'Your role cannot see rates and amounts';
+  // YM3: a route whose screens are all money screens (Finance, GST, TDS, invoices, bills ...) needs the money right, whatever the ticks say
+  const allMoney = screens[0] !== '*' && screens.every(k => (YJR.BY[k] || {}).m === 'all');
+  if ((money || allMoney) && !perm.money) return 'Your role cannot see rates and amounts';
   const list = screens[0] === '*' ? '*' : screens;
   if (has(perm, list, act)) return null;
   const names = screens[0] === '*' ? '' : screens.map(k => (YJR.BY[k] || {}).l || k).join(' / ');

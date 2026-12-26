@@ -696,8 +696,21 @@ async function runDef(def, x) {
   return rows;
 }
 
+/* YM1: who may not see rates and amounts (the godown role, or ticks without "See rates & amounts") gets no rupee figure from a report.
+   The report groups that are money all through (Outstanding, Accounts, GST, TDS, MIS: the screens marked 'all' in yj-rights.js) are
+   refused. The others (Stock, Purchase, Mill / Job, Sales) come without their rupee columns, totals, cards and last-year figures:
+   the rows keep only the fields of the columns that stay (and ids, links and chip colours). */
+const moneyGroup = g => (globalThis.YJR.BY[globalThis.YJR.reportKey(g)] || {}).m === 'all';
+const moneyCol = col => col.t === 'rs' || !!col.money || (col.t === 'p' && col.k === 'share');
+function noMoneyView(def, rows, cards) {
+  const cols = def.cols.filter(col => !moneyCol(col)).map(col => ({ ...col })), keep = new Set(cols.map(col => col.k));
+  const ok = k => keep.has(k) || k[0] === '_' || /_id$/.test(k) || (k.endsWith('_c') && keep.has(k.slice(0, -2)));
+  return { cols, totals: def.totals.filter(k => keep.has(k)), rows: rows.map(r => Object.fromEntries(Object.entries(r).filter(([k]) => ok(k)))),
+    cards: cards.filter(cd => cd.t !== 'rs' && !cd.money).map(({ cmp, ...cd }) => (cmp && cmp.t !== 'rs' ? { ...cd, cmp } : cd)) };
+}
 async function list(c) {
-  return { groups: GROUP_ORDER.filter(g => !c.u.perm || (c.u.perm.s[globalThis.YJR.reportKey(g)] || '').includes('v')).map(g => ({ name: g, reports: DEFS.filter(d => d.group === g).map(d => ({ id: d.id, name: d.name, asOn: !!d.asOn, role: !!d.roles, compare: !!d.cmp, money: !!d.money, filters: d.filters })) })) };
+  const money = canMoney(c.u);
+  return { groups: GROUP_ORDER.filter(g => money || !moneyGroup(g)).filter(g => !c.u.perm || (c.u.perm.s[globalThis.YJR.reportKey(g)] || '').includes('v')).map(g => ({ name: g, reports: DEFS.filter(d => d.group === g).map(d => ({ id: d.id, name: d.name, asOn: !!d.asOn, role: !!d.roles, compare: !!d.cmp, money: !!d.money, filters: d.filters })) })) };
 }
 
 async function run(c) {
@@ -705,7 +718,8 @@ async function run(c) {
   if (!def) throw err(404, 'This report is not in the list');
   if (c.u.perm && !(c.u.perm.s[globalThis.YJR.reportKey(def.group)] || '').includes('v')) throw err(403, 'Your role has no right to see ' + def.group + ' reports');
   if (def.roles && !def.roles.includes(c.u.role)) throw err(403, 'Only the owner or the accountant can open this report');
-  if (def.money && !canMoney(c.u)) throw err(403, 'Your role cannot see amounts in this report');
+  const money = canMoney(c.u);
+  if ((def.money || moneyGroup(def.group)) && !money) throw err(403, 'Your role cannot see amounts in this report');
   const p = periodOf(c);
   const f = { party_id: c.q.party || '', quality_id: c.q.quality || '', broker_id: c.q.broker || '', mill_id: c.q.mill || '' };
   const L = await lookups(c.db);
@@ -714,7 +728,7 @@ async function run(c) {
   const compare = c.q.compare === '1' || c.q.compare === 'true';
   let cols = def.cols.map(col => ({ ...col }));
   let cmpInfo = null;
-  if (compare && def.cmp) {
+  if (compare && def.cmp && (money || def.cmp.t !== 'rs')) {
     const lyX = { ...x, from: yb(p.from), to: yb(p.to), asOn: yb(p.to) };
     const lyRows = applyFilters(await def.rows(lyX), f);
     const ly = new Map(); for (const r of lyRows) ly.set(r[def.cmp.key], (ly.get(r[def.cmp.key]) || 0) + (Number(r[def.cmp.val]) || 0));
@@ -726,8 +740,10 @@ async function run(c) {
   let cards = def.cards ? def.cards(rows, x) : [];
   if (cmpInfo && cards.length) cards[0] = { ...cards[0], cmp: { cur: cmpInfo.curTotal, ly: cmpInfo.lyTotal, bad: !!def.cmp.bad, t: def.cmp.t, lyFrom: cmpInfo.lyFrom, lyTo: cmpInfo.lyTo } };
   if (def.asyncCards) cards = await def.asyncCards(x)(rows);
-  return { id: def.id, group: def.group, name: def.name, asOn: !!def.asOn, roles: def.roles || null, from: p.from, to: p.to, compare, cmpTitle: def.cmp ? def.cmp.l : null,
-    filters: def.filters, cols, totals: def.totals, rows, cards, cmpTotals: cmpInfo, cmpBad: !!(def.cmp && def.cmp.bad), note: def.note || '' };
+  let totals = def.totals, outRows = rows;
+  if (!money) { const v = noMoneyView(def, rows, cards), extra = cols.filter(col => col.k[0] === '_'); cols = v.cols.concat(extra); totals = v.totals; outRows = v.rows; cards = v.cards; }
+  return { id: def.id, group: def.group, name: def.name, asOn: !!def.asOn, roles: def.roles || null, from: p.from, to: p.to, compare, cmpTitle: def.cmp && (money || def.cmp.t !== 'rs') ? def.cmp.l : null,
+    filters: def.filters, cols, totals, rows: outRows, cards, cmpTotals: cmpInfo, cmpBad: !!(def.cmp && def.cmp.bad), note: def.note || '' };
 }
 
 // ---------- Tally export: vouchers and masters, as XML or CSV ----------
@@ -768,3 +784,4 @@ export const routes = [
   ['GET', 'reports/:id', run]
 ];
 export const REPORT_IDS = DEFS.map(d => d.id);
+export const REPORT_DEFS = DEFS;   // for tests: every definition (columns, cards, flags)
