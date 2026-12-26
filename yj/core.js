@@ -324,7 +324,7 @@ export async function billPending(db, billId) { const r = await first(db, 'SELEC
 export async function creditCheck(c, partyId, addAmount = 0, date) {
   const s = await c.settings(), p = await first(c.db, 'SELECT credit_limit, name FROM yj_parties WHERE id=?', partyId);
   const rows = await outstanding(c.db, { side: 'R', party_id: partyId, asOn: date || today() });
-  const used = rows.reduce((t, r) => t + r.pending, 0), overdue = rows.filter(r => r.over_days > 0).reduce((t, r) => t + r.pending, 0), reasons = [];
+  const used = rows.reduce((t, r) => t + r.pending, 0), overdue = rows.filter(r => r.over_days > 0 && r.doc_type !== 'interest_note').reduce((t, r) => t + r.pending, 0), reasons = [];   // an interest debit note is never an overdue bill
   const limit = p ? p.credit_limit : 0, over_limit = limit > 0 && used + addAmount > limit;
   if (over_limit) reasons.push('Credit limit Rs ' + calc.fmtRs(limit) + ' is crossed: outstanding Rs ' + calc.fmtRs(used) + (addAmount ? ' + this Rs ' + calc.fmtRs(addAmount) : ''));
   if (overdue > 0) reasons.push('Rs ' + calc.fmtRs(overdue) + ' is overdue beyond dhara');

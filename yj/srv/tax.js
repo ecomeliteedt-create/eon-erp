@@ -99,6 +99,10 @@ async function purchaseBooks(db, from, to) {
   return all(db, `SELECT b.id, b.type, b.party_id, b.bill_no, b.bill_date, b.taxable, b.cgst, b.sgst, b.igst, b.total, b.hsn, p.name AS party_name, p.gstin AS gstin
     FROM yj_purchase_bills b LEFT JOIN yj_parties p ON p.id=b.party_id WHERE b.cancelled=0 AND b.bill_date>=? AND b.bill_date<=? ORDER BY b.bill_date, b.bill_no`, from, to);
 }
+// GST paid on expense vouchers (freight, transport, ...) is input tax credit too
+async function expenseBooks(db, from, to) {
+  return all(db, "SELECT taxable, cgst, sgst, igst FROM yj_vouchers WHERE vtype='expense' AND status='posted' AND date>=? AND date<=?", from, to);
+}
 // matches books against 2B rows of the same period: key = supplier GSTIN + invoice no (letters and digits only)
 async function twoBCompare(db, from, to) {
   const [books, rows] = await Promise.all([
@@ -144,8 +148,8 @@ async function reversalRows(c, asOn) {
   const rows = await outstanding(c.db, { side: 'P', asOn });
   const ids = rows.map(r => r.doc_id).filter(Boolean);
   const pb = new Map(); if (ids.length) for (const x of await all(c.db, 'SELECT id, cgst, sgst, igst FROM yj_purchase_bills WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids))) pb.set(x.id, x);
-  return rows.filter(r => r.pending > 0 && r.days >= s.itc_reversal_days && r.doc_id && pb.has(r.doc_id)).map(r => {
-    const g = pb.get(r.doc_id), gst = g.cgst + g.sgst + g.igst, p = pm.get(r.party_id) || {};
+  return rows.filter(r => r.pending > 0 && r.days >= s.itc_reversal_days && r.doc_id && (pb.has(r.doc_id) || r.doc_type === 'expense')).map(r => {
+    const g = pb.get(r.doc_id) || {}, gst = r.doc_type === 'expense' ? (r.itc || 0) : (g.cgst || 0) + (g.sgst || 0) + (g.igst || 0), p = pm.get(r.party_id) || {};
     const itc = r.amount > 0 ? calc.mulDiv(gst, r.pending, r.amount) : 0;
     return { id: r.id, bill_id: r.id, party_id: r.party_id, party_name: r.party_name || p.name || '', gstin: p.gstin || '', bill_no: r.doc_no, bill_date: r.doc_date, amount: r.amount, pending: r.pending, days: r.days, itc, doc_type: r.doc_type };
   });
@@ -155,7 +159,7 @@ async function reversalRows(c, asOn) {
 async function gstSummary(c) {
   const { from, to } = range(c);
   const { docs, s } = await salesDocs(c, from, to), out = outTotals(docs);
-  const books = await purchaseBooks(c.db, from, to);
+  const books = (await purchaseBooks(c.db, from, to)).concat(await expenseBooks(c.db, from, to));
   const itc = { taxable: sumBy(books, r => r.taxable), cgst: sumBy(books, r => r.cgst), sgst: sumBy(books, r => r.sgst), igst: sumBy(books, r => r.igst) };
   itc.gst = itc.cgst + itc.sgst + itc.igst;
   const cmp = await twoBCompare(c.db, from, to);
@@ -222,7 +226,7 @@ async function gstr1Json(c) {
 async function gstr3b(c) {
   const { from, to } = range(c);
   const { docs } = await salesDocs(c, from, to), out = outTotals(docs);
-  const books = await purchaseBooks(c.db, from, to);
+  const books = (await purchaseBooks(c.db, from, to)).concat(await expenseBooks(c.db, from, to));
   const itc = { taxable: sumBy(books, r => r.taxable), cgst: sumBy(books, r => r.cgst), sgst: sumBy(books, r => r.sgst), igst: sumBy(books, r => r.igst) };
   itc.gst = itc.cgst + itc.sgst + itc.igst;
   return { from, to, out, itc, payable: { cgst: out.cgst - itc.cgst, sgst: out.sgst - itc.sgst, igst: out.igst - itc.igst, gst: out.gst - itc.gst } };

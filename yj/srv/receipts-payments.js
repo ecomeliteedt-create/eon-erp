@@ -59,7 +59,8 @@ async function checkTds(c, rows, party, section, date) {
       if (pb && pb.tds > 0) throw err(400, 'TDS was already deducted on bill ' + bl.doc_no + ' when it was entered. Enter 0 here');
     }
     const base0 = (r.amt.pay || 0) + (r.amt.dn || 0) + (r.amt.disc || 0);
-    const tr = await tdsFor(c, { party_id: party.id, section, base: base0 + t, date });
+    // the year base is the other bills of the party: the bill being paid is not counted twice
+    const tr = await tdsFor(c, { party_id: party.id, section, base: base0 + t, date, exclude_src_id: bl.doc_id || '' });
     if (!tr.applies) throw err(400, 'TDS section ' + section + ' does not apply to this party for bill ' + bl.doc_no + '. Enter 0');
     const exp = Math.round(base0 * tr.bp / (10000 - tr.bp));
     if (Math.abs(exp - t) > 1) throw err(400, 'TDS on bill ' + bl.doc_no + ' should be Rs ' + fmt(exp) + ' at ' + calc.fmtPct(tr.bp) + ' (on the amount paid plus deductions)');

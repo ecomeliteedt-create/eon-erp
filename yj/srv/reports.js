@@ -293,7 +293,8 @@ D('profit-lot', 'Sales', 'Profit per lot', { roles: FIN, money: true, totals: ['
 
 // ===== Outstanding =====
 const ageCols = [{ k: 'b0', l: '0-30', t: 'rs' }, { k: 'b1', l: '31-60', t: 'rs' }, { k: 'b2', l: '61-90', t: 'rs' }, { k: 'b3', l: '90+', t: 'rs', red: true }];
-const billRows = async (x, side, extra) => (await outstanding(x.db, { side, asOn: x.asOn, ...extra })).map(b => ({ ...b, balance: b.pending, age: days(b.doc_date, x.asOn) }));
+// an interest debit note is a receivable but never an overdue bill (same rule as the Outstanding list)
+const billRows = async (x, side, extra) => (await outstanding(x.db, { side, asOn: x.asOn, ...extra })).filter(b => !(extra && extra.overdueOnly && b.doc_type === 'interest_note')).map(b => ({ ...b, balance: b.pending, age: days(b.doc_date, x.asOn) }));
 const withBuckets = rows => rows.map(r => ({ ...r, b0: r.age <= 30 ? r.balance : 0, b1: r.age > 30 && r.age <= 60 ? r.balance : 0, b2: r.age > 60 && r.age <= 90 ? r.balance : 0, b3: r.age > 90 ? r.balance : 0 }));
 const recvCards = rows => { const od = rows.filter(r => r.over_days > 0); return [{ l: 'Total Receivable', v: sum(rows, 'balance'), t: 'rs', s: rows.length + ' bills', c: 'c-ind' }, { l: 'Overdue beyond धारा', v: sum(od, 'balance'), t: 'rs', s: od.length + ' bills past due date', c: 'c-red' }, { l: 'Not Due Yet', v: sum(rows.filter(r => !(r.over_days > 0)), 'balance'), t: 'rs', s: 'inside credit days', c: 'c-grn' }, { l: '90+ days', v: sum(rows, 'b3'), t: 'rs', s: 'age from invoice date', c: 'c-org' }]; };
 D('recv-bill', 'Outstanding', 'Receivable bill-wise with ageing', { asOn: true, filters: ['party_id', 'broker_id'], totals: ['balance', 'b0', 'b1', 'b2', 'b3'],
@@ -501,7 +502,9 @@ D('gstr3b', 'GST', 'GSTR-3B', { roles: FIN, money: true, totals: [],
     const s3 = await getSettings(x.db), co3 = await first(x.db, "SELECT state_code FROM yj_company WHERE id='YJ'") || {};
     const inotes = await all(x.db, `SELECT n.amount, p.state_code, p.gstin FROM yj_interest_notes n LEFT JOIN yj_parties p ON p.id=n.party_id WHERE n.status='posted' AND n.date>=? AND n.date<=?`, x.from, x.to);
     const nt = inotes.map(n => calc.gstSplit({ taxable: n.amount, gstBp: s3.interest_gst_bp | 0, fromState: co3.state_code || '24', toState: n.state_code || calc.stateOfGstin(n.gstin) || co3.state_code || '24' }));
-    const o = { taxable: sum(inv, 'taxable') - sum(cn, 'taxable') + sum(inotes, 'amount'), igst: sum(inv, 'igst') - sum(cn, 'igst') + sum(nt, 'igst'), cgst: sum(inv, 'cgst') - sum(cn, 'cgst') + sum(nt, 'cgst'), sgst: sum(inv, 'sgst') - sum(cn, 'sgst') + sum(nt, 'sgst') }, itc = { taxable: sum(pb, 'taxable'), igst: sum(pb, 'igst'), cgst: sum(pb, 'cgst'), sgst: sum(pb, 'sgst') };
+    const ev = await all(x.db, "SELECT taxable, cgst, sgst, igst FROM yj_vouchers WHERE vtype='expense' AND status='posted' AND date>=? AND date<=?", x.from, x.to);   // GST on expense vouchers is ITC too
+    const pbAll = pb.concat(ev);
+    const o = { taxable: sum(inv, 'taxable') - sum(cn, 'taxable') + sum(inotes, 'amount'), igst: sum(inv, 'igst') - sum(cn, 'igst') + sum(nt, 'igst'), cgst: sum(inv, 'cgst') - sum(cn, 'cgst') + sum(nt, 'cgst'), sgst: sum(inv, 'sgst') - sum(cn, 'sgst') + sum(nt, 'sgst') }, itc = { taxable: sum(pbAll, 'taxable'), igst: sum(pbAll, 'igst'), cgst: sum(pbAll, 'cgst'), sgst: sum(pbAll, 'sgst') };
     return [{ table: '3.1', particulars: 'Outward taxable supplies (net of sales returns)', ...o }, { table: '4', particulars: 'Input tax credit (purchase bills)', ...itc },
       { table: '6', particulars: 'Net GST payable (output minus ITC)', taxable: 0, igst: o.igst - itc.igst, cgst: o.cgst - itc.cgst, sgst: o.sgst - itc.sgst }];
   },
@@ -555,7 +558,7 @@ D('rev180', 'GST', '180-day reversal', { asOn: true, roles: FIN, money: true, to
     const ids = bills.map(b => b.doc_id);
     const pbs = ids.length ? await allIn(x.db, 'SELECT id, cgst, sgst, igst FROM yj_purchase_bills WHERE id IN (??)', ids) : [];
     const pm = new Map(pbs.map(p => [p.id, p]));
-    return bills.map(b => { const p = pm.get(b.doc_id) || { cgst: 0, sgst: 0, igst: 0 }, gst = cgstOf(p), itc = b.amount ? calc.mulDiv(gst, b.balance, b.amount) : 0, dd = b.age - 180;
+    return bills.map(b => { const p = pm.get(b.doc_id) || { cgst: 0, sgst: 0, igst: 0 }, gst = b.doc_type === 'expense' ? (b.itc || 0) : cgstOf(p), itc = b.amount ? calc.mulDiv(gst, b.balance, b.amount) : 0, dd = b.age - 180;
       return { supplier: b.party_name, doc_no: b.doc_no, doc_date: b.doc_date, unpaid: b.balance, age: b.age, itc, interest: calc.mulDiv(itc, ITC_INTEREST_BP * dd, 10000 * 365), _doc: { type: b.doc_type, id: b.doc_id } }; });
   },
   cards: rows => [{ l: 'Bills over 180 days', v: rows.length, t: 'i', s: 'unpaid', c: 'c-red' }, { l: 'ITC to reverse', v: sum(rows, 'itc'), t: 'rs', s: 'GST on unpaid part', c: 'c-amb' }, { l: 'Interest', v: sum(rows, 'interest'), t: 'rs', s: '18% a year after 180 days', c: 'c-org' }],
