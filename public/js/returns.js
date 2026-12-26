@@ -4,7 +4,7 @@
 const RT_CH = ['Myntra', 'Shopdeck', 'Flipkart', 'Meesho', 'Other'];
 const RT_TYPE = { cr: 'Customer return', rto: 'RTO', wrong: 'Wrong RTO' }, RT_COND = { good: 'Good', worn: 'Worn or tried', dmg: 'Damaged', wrong: 'Wrong item' };
 const RT_CLAIM = { raise: 'To raise', wait: 'Waiting', paid: 'Paid', rej: 'Rejected' };
-const RT = { seg: 'scan', type: 'cr', ch: '', cond: 'good', rf: '', rt: '', q: '', fch: '', ftype: '', fcond: '', from: '', to: '', claim: 'open', lim: 200, pk: {} };
+const RT = { seg: 'scan', type: 'cr', ch: '', cond: 'good', rf: '', rt: '', q: '', fch: '', ftype: '', fcond: '', from: '', to: '', claim: 'open', lim: 200, pk: {}, rb: {} };
 // Which channel an AWB belongs to, from how it starts (Myntra MYS…, Flipkart FMP…, Meesho couriers VL… / SF…; plain numbers are Shopdeck couriers).
 function rtChOf(awb) { const a = String(awb).toUpperCase(); return /^MYS/.test(a) ? 'Myntra' : /^FMP/.test(a) ? 'Flipkart' : /^(VL|SF|R\d+FPL)/.test(a) || /FPL$/.test(a) ? 'Meesho' : /^\d{8,}$/.test(a) ? 'Shopdeck' : ''; }
 const rtAll = () => Object.values(D.returns || {});
@@ -142,20 +142,56 @@ function rtClaimPane(all) {
   cardify($('tRtCl'));
 }
 
-// Repacking: worn or tried parcels go out in a challan and come back. This is the screen only; the challan is the next step.
+// Repacking: worn or tried parcels go out in a challan and come back. Saving is not built yet: nothing here writes a challan or changes stock.
+const RP_SAMPLE = { no: 'RP-SAMPLE', lines: [{ k: 'S1a', awb: 'SAMPLE-0001', sku: 'SKU-205', sent: 2 }, { k: 'S1b', awb: 'SAMPLE-0002', sku: 'SKU-101', sent: 5 }] };
+const rpStatus = (sent, back) => back >= sent ? 'closed' : back > 0 ? 'part' : 'open';
+const RP_ST = { open: ['Open', 'amb'], part: ['Partly back', 'ch'], closed: ['Closed', 'grn'] };
+
 function rtPackPane(all) {
+  const ae = document.activeElement, aKey = ae && $('rtBody').contains(ae) ? (ae.dataset.pkn ? 'n:' + ae.dataset.pkn : ae.dataset.rbin ? 'b:' + ae.dataset.rbin : '') : ''; // a typed count keeps its place across a redraw
+  const td = srvToday(), rpd = RT.rpd || td;
   const waiting = all.filter(r => r.cond === 'worn' && !rtTxn(r)).sort((a, b) => cmp(b.date, a.date) || (b.at || 0) - (a.at || 0));
-  const sel = waiting.filter(r => RT.pk[r.awb] != null), pcs = sel.reduce((a, r) => a + (+RT.pk[r.awb] || 0), 0);
+  const lines = waiting.filter(r => (+RT.pk[r.awb] || 0) > 0).map(r => ({ r, n: +RT.pk[r.awb] })), pcs = lines.reduce((a, l) => a + l.n, 0);
   const q = (r, n) => `<button type="button" class="xs${(+RT.pk[r.awb] || 0) === n ? ' on' : ''}" data-pkq="${esc(r.awb)}" data-n="${n}" aria-label="${n} pieces for ${esc(r.awb)}">${n}</button>`;
-  $('rtBody').innerHTML = `<div class="card pad"><div class="head2"><div><h3>Send out to repacking</h3><p class="note">Worn or tried pieces from “Today · scan”. Tick the AWBs, then pick how many pieces go: 2, 5 or 10.</p></div></div>
+  const rpNo = 'RP-' + td.slice(2, 4) + td.slice(5, 7) + '-NNN';
+  // Receive back: no challan is saved yet, so the made-up sample shows, with a clear empty note above it.
+  const savedChallans = [], shown = savedChallans.length ? savedChallans : [RP_SAMPLE];
+  const got = l => Math.max(0, Math.min(l.sent, RT.rb[l.k] || 0));
+  const counts = { open: 0, part: 0, closed: 0 };
+  const rbCards = shown.map(c => { const sent = c.lines.reduce((a, l) => a + l.sent, 0), back = c.lines.reduce((a, l) => a + got(l), 0), st = rpStatus(sent, back); counts[st]++;
+    const tid = 'tRb' + c.no.replace(/\W/g, '');
+    return `<div class="card pad" style="margin-top:12px"><div class="head2"><div><h3 class="mono" style="margin:0">${esc(c.no)}</h3><p class="note">${savedChallans.length ? '' : 'Sample · made-up · not saved'}</p></div><div class="sp">${rtChip(RP_ST[st][0], RP_ST[st][1])}</div></div>
+      <div class="scroll" tabindex="0"><table id="${tid}"><thead><tr><th>AWB / tracking</th><th>SKU</th><th class="n">Sent</th><th>Received back</th><th class="n">Still with repacking</th></tr></thead>
+      <tbody>${c.lines.map(l => `<tr><td class="mono">${esc(l.awb)}</td><td>${esc(l.sku)}</td><td class="n">${num(l.sent)}</td><td><input class="rtpan" type="number" min="0" max="${l.sent}" inputmode="numeric" data-rbin="${l.k}" value="${got(l)}" aria-label="Received back for ${esc(l.awb)}"> <button type="button" class="xs" data-rbq="${l.k}" data-n="all">All</button> <button type="button" class="xs" data-rbq="${l.k}" data-n="0">0</button></td><td class="n">${num(l.sent - got(l))}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td><b>Total</b></td><td></td><td class="n"><b>${num(sent)}</b></td><td class="n"><b>${num(back)}</b></td><td class="n"><b>${num(sent - back)}</b></td></tr></tfoot></table></div>
+      <p class="rtinfo" style="margin-top:10px">Still with repacking: ${num(sent - back)} · Received back: ${num(back)}. A short piece stays open on this challan. When nothing is left, the challan is closed.</p>
+      <div style="margin-top:10px"><button class="b-ind" disabled>Save receipt</button></div>
+      <p class="note" style="margin-top:10px">Not saved yet. A received piece goes to the stock picked above; that stock change is the next step.</p></div>`; });
+  const ch = Object.entries(RP_ST).map(([k, [l, c]]) => rtChip(`${l} · ${num(counts[k] || 0)}`, c)).join(' ');
+
+  $('rtBody').innerHTML = `<div class="card pad"><div class="head2"><div><h3>Send out to repacking</h3><p class="note">Worn or tried pieces from “Today · scan”. Tick the AWBs, then give the pieces: type a number or pick 2, 5 or 10.</p></div></div>
     ${waiting.length ? `<div class="scroll" tabindex="0"><table id="tPkOut"><thead><tr><th>Send</th><th>AWB / tracking</th><th>Channel</th><th>SKU</th><th class="n">Pieces</th><th>Quick pick</th></tr></thead>
-      <tbody>${waiting.map(r => `<tr><td><input type="checkbox" data-pkchk="${esc(r.awb)}"${RT.pk[r.awb] != null ? ' checked' : ''} aria-label="Send ${esc(r.awb)}"></td><td class="mono">${esc(r.awb)}</td><td>${esc(r.ch)}</td><td>${rtSku(r)}</td><td class="n">${RT.pk[r.awb] != null ? num(+RT.pk[r.awb] || 0) : '<span class="note">—</span>'}</td><td class="quick">${[2, 5, 10].map(n => q(r, n)).join(' ')}</td></tr>`).join('')}</tbody></table></div>`
+      <tbody>${waiting.map(r => `<tr><td><input type="checkbox" data-pkchk="${esc(r.awb)}"${RT.pk[r.awb] != null ? ' checked' : ''} aria-label="Send ${esc(r.awb)}"></td><td class="mono">${esc(r.awb)}</td><td>${esc(r.ch)}</td><td>${rtSku(r)}</td><td class="n"><input class="rtpan" type="number" min="0" max="10000" inputmode="numeric" data-pkn="${esc(r.awb)}" value="${(+RT.pk[r.awb] || 0) || ''}" aria-label="Pieces for ${esc(r.awb)}"></td><td class="quick">${[2, 5, 10].map(n => q(r, n)).join(' ')}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="note">No worn or tried parcel is waiting. Scan one in “Today · scan” with condition “Worn or tried”.</p>'}
-    <p class="rtinfo" style="margin-top:12px">Selected: ${num(sel.length)} AWB · ${num(pcs)} pieces</p>
-    <div style="margin-top:10px"><button class="b-ind" data-pkgo="1"${sel.length ? '' : ' disabled'}>Create repacking challan</button></div>
-    <p class="note" style="margin-top:10px">Not saved yet. The challan and the stock side are the next step.</p></div>
-    <div class="card pad"><h3>Back from repacking</h3><p class="note">When pieces come back, the count is entered per challan. Pieces that come back go into the stock chosen on the return.</p><p class="note">No repacking challan yet.</p></div>`;
-  if ($('tPkOut')) cardify($('tPkOut'));
+    <h3 style="margin-top:14px">Challan preview</h3>
+    <div class="rtfil"><label>Challan no. · given on save<input class="mono" value="${esc(rpNo)}" readonly></label>
+      <label>Repacking unit<input id="rpUnit" maxlength="40" value="${esc(RT.rpu || '')}" placeholder="Unit name, e.g. Repack bench 1"></label>
+      <label>Date<input id="rpDate" type="date" value="${esc(rpd)}" max="${esc(td)}"></label></div>
+    <div class="scroll" tabindex="0" style="margin-top:8px"><table id="tPkPrev"><thead><tr><th>AWB / tracking</th><th>SKU</th><th class="n">Pieces sent</th></tr></thead>
+      <tbody>${lines.map(l => `<tr><td class="mono">${esc(l.r.awb)}</td><td>${rtSku(l.r)}</td><td class="n">${num(l.n)}</td></tr>`).join('') || '<tr><td colspan="3" class="note">Pick pieces above. The AWBs with pieces show here.</td></tr>'}</tbody>
+      ${lines.length ? `<tfoot><tr><td><b>${num(lines.length)} ${lines.length === 1 ? 'AWB' : 'AWBs'}</b></td><td></td><td class="n"><b>${num(pcs)} pieces</b></td></tr></tfoot>` : ''}</table></div>
+    <p class="rtinfo" style="margin-top:10px">Selected: ${num(lines.length)} AWB · ${num(pcs)} pieces</p>
+    <div style="margin-top:10px"><button class="b-ind" data-pkgo="1"${lines.length ? '' : ' disabled'}>Create repacking challan</button></div>
+    <p class="note" style="margin-top:10px">Not saved yet. Worn pieces leave the warehouse count only when the challan is saved; until then the count does not change.</p></div>
+    <div class="card pad" style="margin-top:12px"><h3>Back from repacking</h3>
+      <p class="note">Pieces come back against their challan. A received piece goes to the stock picked here (Warehouse or a facility). Short pieces stay open on the challan.</p>
+      <div class="rtfil"><label>Received pieces go to${rtFacSel('rbFac')}</label></div>
+      ${savedChallans.length ? '' : '<p class="note">No repacking challan is saved yet. Once one is saved it shows here with its lines, so you can enter what comes back.</p>'}
+      <div class="stchips" style="margin-top:8px">${ch}</div>
+      ${rbCards.join('')}
+      <p class="note" style="margin-top:10px">Not saved yet. Received counts are kept only on this screen until saving is built.</p></div>`;
+  ['tPkOut', 'tPkPrev', ...shown.map(c => 'tRb' + c.no.replace(/\W/g, ''))].forEach(id => { if ($(id)) cardify($(id)); });
+  if (aKey) { const el = $('rtBody').querySelector(aKey.startsWith('n:') ? `[data-pkn="${CSS.escape(aKey.slice(2))}"]` : `[data-rbin="${CSS.escape(aKey.slice(2))}"]`); if (el) el.focus({ preventScroll: true }); }
 }
 
 let rtBusy = false;
@@ -233,11 +269,16 @@ $('rtBody').addEventListener('click', e => {
   if (g('[data-rtcl]')) { RT.claim = g('[data-rtcl]').dataset.rtcl; return refresh(); }
   if (g('[data-pkq]')) { const b = g('[data-pkq]'); RT.pk[b.dataset.pkq] = +b.dataset.n; return refresh(); }
   if (g('[data-pkgo]')) return toast('Saving the repacking challan is the next step. Nothing is saved yet.');
+  if (g('[data-rbq]')) { const b = g('[data-rbq]'), l = RP_SAMPLE.lines.find(x => x.k === b.dataset.rbq); if (l) RT.rb[l.k] = b.dataset.n === 'all' ? l.sent : 0; return refresh(); }
   if (g('#rtMoreB')) { RT.lim += 200; return refresh(); }
 });
 // Enter after the AWB goes to the piece box; Enter there (even empty) saves. A scanner sends Enter by itself.
 $('rtBody').addEventListener('keydown', e => { if (e.key !== 'Enter') return; if (e.target.id === 'rtAwb') { e.preventDefault(); if (e.target.value.trim()) $('rtPc').focus(); } else if (e.target.id === 'rtPc') { e.preventDefault(); rtSaveScan(); } });
 $('rtBody').addEventListener('change', e => { const t = e.target;
+  if (t.dataset.pkn) { const a = t.dataset.pkn, v = Math.min(10000, Math.floor(+t.value || 0)); if (v > 0) RT.pk[a] = v; else delete RT.pk[a]; return refresh(); }
+  if (t.dataset.rbin) { const l = RP_SAMPLE.lines.find(x => x.k === t.dataset.rbin); if (l) RT.rb[l.k] = Math.max(0, Math.min(l.sent, Math.floor(+t.value || 0))); return refresh(); }
+  if (t.id === 'rpUnit') { RT.rpu = t.value.trim(); return; }
+  if (t.id === 'rpDate') { RT.rpd = t.value && t.value <= srvToday() ? t.value : srvToday(); return refresh(); }
   if (t.dataset.pkchk) { const a = t.dataset.pkchk; if (t.checked) RT.pk[a] = RT.pk[a] || 2; else delete RT.pk[a]; return refresh(); }
   if (t.id === 'rtType') RT.type = t.value; else if (t.id === 'rtCh') RT.ch = t.value; else if (t.id === 'rtCond') RT.cond = t.value;
   if ((t.id === 'rtType' || t.id === 'rtCond') && $('rtHint')) $('rtHint').textContent = rtHintTxt(RT.type, RT.cond);
