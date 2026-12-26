@@ -2,14 +2,14 @@
    One record per parcel (returns): AWB, channel, RTO or customer return, condition, and its claim if the piece is damaged or wrong.
    With a piece ID or SKU, a good piece goes back into stock and a damaged one into Damaged, through a normal sales-return entry (r.txn). */
 const RT_CH = ['Myntra', 'Shopdeck', 'Flipkart', 'Meesho', 'Other'];
-const RT_TYPE = { cr: 'Customer return', rto: 'RTO' }, RT_COND = { good: 'Good', dmg: 'Damaged', wrong: 'Wrong item' };
+const RT_TYPE = { cr: 'Customer return', rto: 'RTO', wrong: 'Wrong RTO' }, RT_COND = { good: 'Good', worn: 'Worn or tried', dmg: 'Damaged', wrong: 'Wrong item' };
 const RT_CLAIM = { raise: 'To raise', wait: 'Waiting', paid: 'Paid', rej: 'Rejected' };
-const RT = { seg: 'scan', type: 'cr', ch: '', cond: 'good', rf: '', rt: '', q: '', fch: '', ftype: '', fcond: '', from: '', to: '', claim: 'open', lim: 200 };
+const RT = { seg: 'scan', type: 'cr', ch: '', cond: 'good', rf: '', rt: '', q: '', fch: '', ftype: '', fcond: '', from: '', to: '', claim: 'open', lim: 200, pk: {}, rb: {} };
 // Which channel an AWB belongs to, from how it starts (Myntra MYS…, Flipkart FMP…, Meesho couriers VL… / SF…; plain numbers are Shopdeck couriers).
 function rtChOf(awb) { const a = String(awb).toUpperCase(); return /^MYS/.test(a) ? 'Myntra' : /^FMP/.test(a) ? 'Flipkart' : /^(VL|SF|R\d+FPL)/.test(a) || /FPL$/.test(a) ? 'Meesho' : /^\d{8,}$/.test(a) ? 'Shopdeck' : ''; }
 const rtAll = () => Object.values(D.returns || {});
 const rtChip = (t, c) => `<span class="chip rt-${c}">${esc(t)}</span>`;
-const rtCondChip = r => rtChip(RT_COND[r.cond] || r.cond, r.cond === 'good' ? 'grn' : 'red');
+const rtCondChip = r => rtChip(RT_COND[r.cond] || r.cond, r.cond === 'good' ? 'grn' : r.cond === 'worn' ? 'amb' : 'red');
 const rtClaimChip = r => r.claim ? rtChip(RT_CLAIM[r.claim] || r.claim, r.claim === 'paid' ? 'grn' : r.claim === 'rej' ? 'mut' : r.claim === 'wait' ? 'amb' : 'red') : '<span class="note">—</span>';
 const rtBy = r => r.byName || (/^op:/.test(String(r.by || '')) ? ((D.ops[String(r.by).slice(3)] || {}).name || '') : '');
 const rtPanelKey = () => 'erpRtPanel:' + srvToday();
@@ -18,7 +18,7 @@ const rtPanelKey = () => 'erpRtPanel:' + srvToday();
 // If the link (r.txn) was not saved (connection lost after the stock entry), the entry is found by its note, so the piece is not added twice.
 const rtByNote = () => { if (!V._rtN) { V._rtN = {}; V.txns.forEach(t => { if (t.type === 'sret' && (live(t) || t.status === 'pending') && /^Return parcel /.test(t.note || '')) V._rtN[t.note] = t; }); } return V._rtN; };
 const rtTxn = r => { const t = (r.txn && D.txns[r.txn]) || (!r.txn && r.awb && rtByNote()['Return parcel ' + r.awb]); return t && t.type === 'sret' && (live(t) || t.status === 'pending') ? t : null; };
-function rtStockTxt(r) { const t = rtTxn(r); if (!t) return r.cond === 'wrong' ? 'Not added' : r.cond === 'dmg' ? 'Not added · claim due' : 'Not added';
+function rtStockTxt(r) { const t = rtTxn(r); if (!t && r.type === 'wrong') return 'Held · send back to courier'; if (!t && r.cond === 'worn') return 'Waiting for repacking'; if (!t) return r.cond === 'wrong' ? 'Not added' : r.cond === 'dmg' ? 'Not added · claim due' : 'Not added';
   if (t.status === 'pending') return 'Waiting for approval'; const l = (t.lines || [])[0] || {}; return l.loc === DMG ? 'In Damaged' + (r.claim === 'raise' ? ' · claim due' : '') : 'Back in ' + l.loc; }
 const rtFacs = () => facAll().filter(f => !myFacs || myFacs.includes(f));
 const rtFacSel = id => { const fs = rtFacs(), cur = lsGet('erpRtFac', ''); return `<select id="${id}">${fs.length === 1 ? '' : '<option value="">Choose…</option>'}${fs.map(f => `<option${f === cur ? ' selected' : ''}>${esc(f)}</option>`).join('')}</select>`; };
@@ -56,19 +56,21 @@ function rtSave1(r, item, fac, no) {
 VIEWS.returns = () => {
   const all = rtAll(), td = srvToday() /* returns are saved with the server date */, t = all.filter(r => r.date === td), n = k => all.filter(r => r.claim === k).length;
   const back = t.filter(r => { const x = rtTxn(r); return x && live(x) && ((x.lines || [])[0] || {}).loc !== DMG; }), paid = all.filter(r => r.claim === 'paid').reduce((a, r) => a + (+r.amt || 0), 0);
+  const worn = t.filter(r => r.cond === 'worn').length, bad = t.filter(r => r.cond === 'dmg' || r.cond === 'wrong').length;
   const fl = {}; back.forEach(r => fl[rtTxn(r).lines[0].loc] = 1);
-  $('rtKpi').innerHTML = `<div class="kpi card"><small>Returns today</small><b>${num(t.length)}</b><span>${num(t.filter(r => r.cond === 'good').length)} good · ${num(t.filter(r => r.cond !== 'good').length)} damaged or wrong</span></div>
+  $('rtKpi').innerHTML = `<div class="kpi card"><small>Returns today</small><b>${num(t.length)}</b><span>${num(t.filter(r => r.cond === 'good').length)} good · ${num(worn)} worn or tried · ${num(bad)} damaged or wrong</span></div>
     <div class="kpi card"><small>Back in stock today</small><b class="pos">${num(back.length)}</b><span>${back.length ? 'added to ' + esc(Object.keys(fl).join(', ')) : 'scan the piece ID or SKU to add'}</span></div>
     <div class="kpi card"><small>Claims to raise</small><b class="neg">${num(n('raise'))}</b><span>damaged or wrong item</span></div>
     <div class="kpi card"><small>Claims waiting</small><b class="rtamb">${num(n('wait'))}</b><span>ticket open with channel</span></div>
     <div class="kpi card"><small>Claims paid</small><b>${seeMoney ? inr0(paid) : '—'}</b><span>${num(n('paid'))} ${n('paid') === 1 ? 'claim' : 'claims'} · ${num(all.length)} returns in all</span></div>`;
   $('rtSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.rt === RT.seg));
-  ({ scan: rtScanPane, all: rtAllPane, claims: rtClaimPane, rep: rtRepPane })[RT.seg](all, t);
+  ({ scan: rtScanPane, all: rtAllPane, claims: rtClaimPane, rep: rtRepPane, pack: rtPackPane })[RT.seg](all, t);
 };
 const rtMay = a => canWrite && canS('returns', a);
 const rtAct = r => !rtMay('e') ? '' : r.claim === 'raise' ? `<button class="xs" data-rtedit="${esc(r.id)}">Raise claim</button>` : `<button class="xs" data-rtedit="${esc(r.id)}">Edit</button>`;
 const rtSku = r => r.sku ? esc(r.sku) : '<span class="neg">Not matched</span>';
-const rtTypeChip = r => rtChip(r.type === 'rto' ? 'RTO' : 'Customer return', r.type === 'rto' ? 'mut' : 'ch');
+const rtTypeChip = r => rtChip(RT_TYPE[r.type] || r.type, r.type === 'rto' ? 'mut' : r.type === 'wrong' ? 'red' : 'ch');
+const rtHintTxt = (type, cond) => type === 'wrong' ? 'Wrong RTO: the courier sent this by mistake. It is held apart from RTO and is not added to stock; it goes back to the courier.' : cond === 'worn' ? 'Worn or tried on: this goes to Repacking, not to the warehouse. Repacking is in the Repacking tab.' : 'Scan the AWB: the channel is found from it. Scan the piece ID too and the SKU and order number fill in; a good piece goes back into stock, a damaged one goes to Damaged, and a claim is listed to raise for damaged or wrong pieces.';
 const rtOpt = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${k}"${v === k ? ' selected' : ''}>${n}</option>`).join('');
 
 function rtScanPane(all, t) {
@@ -82,7 +84,7 @@ function rtScanPane(all, t) {
       <label>Piece ID or SKU (optional)<input id="rtPc" class="mono" autocomplete="off" maxlength="60" list="dlSku" placeholder="${esc(pcCode(0))}"></label>
       <label>Stock goes to${rtFacSel('rtFac')}</label>
       <button class="b-ind big" id="rtGo">Save return</button></div>
-    <p class="rtinfo" id="rtHint">Scan the AWB: the channel is found from it. Scan the piece ID too and the SKU and order number fill in; a good piece goes back into stock, a damaged one goes to Damaged, and a claim is listed to raise for damaged or wrong pieces.</p>` : '<p class="note">You can see returns but not add them.</p>'}
+    <p class="rtinfo" id="rtHint">${esc(rtHintTxt(RT.type, RT.cond))}</p>` : '<p class="note">You can see returns but not add them.</p>'}
     <h3 style="margin-top:14px">Scanned today · ${esc(fD(srvToday()))}</h3><div class="scroll" tabindex="0"><table id="tRtToday"><thead><tr><th>#</th><th>AWB / tracking</th><th>Channel</th><th>Order ID</th><th>SKU</th><th>Type</th><th>Condition</th><th>Stock</th><th>Action</th></tr></thead>
       <tbody>${list.map((r, i) => `<tr><td>${list.length - i}</td><td class="mono">${esc(r.awb)}</td><td>${rtChip(r.ch, 'c' + RT_CH.indexOf(r.ch))}</td><td class="mono">${esc(r.order || '')}</td><td>${rtSku(r)}</td><td>${rtTypeChip(r)}</td><td>${rtCondChip(r)}</td><td>${esc(rtStockTxt(r))}</td><td>${rtAct(r)}</td></tr>`).join('') || '<tr><td colspan="9" class="note">No parcel scanned today.</td></tr>'}</tbody></table></div></div>`;
   cardify($('tRtToday'));
@@ -94,15 +96,15 @@ function rtRepPane(all) {
   const ae = document.activeElement, aKey = ae && $('rtBody').contains(ae) ? (ae.dataset.rtpan ? 'p:' + ae.dataset.rtpan : ae.id) : '', aVal = aKey ? ae.value : ''; // what is being typed survives a redraw
   const td = srvToday(); if (RT.rd !== td) { /* a new day: dates that were still the automatic ones move with it */ if (!RT.rf || RT.rf === String(RT.rd || '').slice(0, 8) + '01') RT.rf = td.slice(0, 8) + '01'; if (!RT.rt || RT.rt === RT.rd) RT.rt = td; RT.rd = td; }
   const rows = all.filter(r => r.date >= RT.rf && r.date <= RT.rt), by = {}, tday = {}; RT_CH.forEach(c => tday[c] = 0); all.forEach(r => { if (r.date === td) tday[r.ch] = (tday[r.ch] || 0) + 1; });
-  const Z = () => ({ n: 0, rto: 0, cr: 0, good: 0, dmg: 0, wrong: 0, back: 0, open: 0, paid: 0 }), T = Z();
+  const Z = () => ({ n: 0, rto: 0, cr: 0, wr: 0, good: 0, worn: 0, dmg: 0, wrong: 0, back: 0, open: 0, paid: 0 }), T = Z();
   rows.forEach(r => { const o = by[r.ch] = by[r.ch] || Z(), x = rtTxn(r), bk = x && live(x) && ((x.lines || [])[0] || {}).loc !== DMG ? 1 : 0;
-    [o, T].forEach(m => { m.n++; m[r.type]++; m[r.cond]++; m.back += bk; if (r.claim === 'raise' || r.claim === 'wait') m.open++; if (r.claim === 'paid') m.paid += +r.amt || 0; }); });
-  const tr = (c, o, b) => `<tr><td>${b ? '<b>' + c + '</b>' : c}</td>${[o.n, o.cr, o.rto, o.good, o.dmg, o.wrong, o.back, o.open].map(v => `<td class="n">${num(v)}</td>`).join('')}<td class="n">${seeMoney ? inr(o.paid) : '—'}</td></tr>`;
+    [o, T].forEach(m => { m.n++; m[r.type === 'wrong' ? 'wr' : r.type]++; m[r.cond]++; m.back += bk; if (r.claim === 'raise' || r.claim === 'wait') m.open++; if (r.claim === 'paid') m.paid += +r.amt || 0; }); });
+  const tr = (c, o, b) => `<tr><td>${b ? '<b>' + c + '</b>' : c}</td>${[o.n, o.cr, o.rto, o.wr, o.good, o.worn, o.dmg, o.wrong, o.back, o.open].map(v => `<td class="n">${num(v)}</td>`).join('')}<td class="n">${seeMoney ? inr(o.paid) : '—'}</td></tr>`;
   const panel = lsGet(rtPanelKey(), {});
   $('rtBody').innerHTML = `<div class="card pad"><h3>Returns by channel</h3>
     <div class="rtfil"><label>From<input id="rtRf" type="date" value="${esc(RT.rf)}" max="${esc(td)}"></label><label>To<input id="rtRt" type="date" value="${esc(RT.rt)}" max="${esc(td)}"></label></div>
-    <div class="scroll" tabindex="0"><table id="tRtRep"><thead><tr><th>Channel</th><th class="n">Returns</th><th class="n">Customer</th><th class="n">RTO</th><th class="n">Good</th><th class="n">Damaged</th><th class="n">Wrong item</th><th class="n">Back in stock</th><th class="n">Claims open</th><th class="n">Claims paid ₹</th></tr></thead>
-    <tbody>${[...RT_CH, ...Object.keys(by).filter(c => !RT_CH.includes(c))].filter(c => by[c]).map(c => tr(c, by[c])).join('') || '<tr><td colspan="10" class="note">No returns in these dates.</td></tr>'}</tbody>${rows.length ? `<tfoot>${tr('Total', T, 1)}</tfoot>` : ''}</table></div></div>
+    <div class="scroll" tabindex="0"><table id="tRtRep"><thead><tr><th>Channel</th><th class="n">Returns</th><th class="n">Customer</th><th class="n">RTO</th><th class="n">Wrong RTO</th><th class="n">Good</th><th class="n">Worn or tried</th><th class="n">Damaged</th><th class="n">Wrong item</th><th class="n">Back in stock</th><th class="n">Claims open</th><th class="n">Claims paid ₹</th></tr></thead>
+    <tbody>${[...RT_CH, ...Object.keys(by).filter(c => !RT_CH.includes(c))].filter(c => by[c]).map(c => tr(c, by[c])).join('') || '<tr><td colspan="12" class="note">No returns in these dates.</td></tr>'}</tbody>${rows.length ? `<tfoot>${tr('Total', T, 1)}</tfoot>` : ''}</table></div></div>
     <div class="card pad"><h3>Panel check · today</h3><p class="note">Type how many returns each channel's panel shows for today. The difference is the parcels that have not reached you. These counts stay on this device for today.</p>
       <div class="scroll" tabindex="0"><table id="tRtPanel"><thead><tr><th>Channel</th><th class="n">Panel shows</th><th class="n">Scanned</th><th class="n">Difference</th></tr></thead>
       <tbody>${RT_CH.filter(c => c !== 'Other').map(c => { const p = panel[c], d = p === '' || p == null ? null : (+p || 0) - tday[c];
@@ -144,6 +146,58 @@ function rtClaimPane(all) {
   cardify($('tRtCl'));
 }
 
+// Repacking: worn or tried parcels go out in a challan and come back. Saving is not built yet: nothing here writes a challan or changes stock.
+const RP_SAMPLE = { no: 'RP-SAMPLE', lines: [{ k: 'S1a', awb: 'SAMPLE-0001', sku: 'SKU-205', sent: 2 }, { k: 'S1b', awb: 'SAMPLE-0002', sku: 'SKU-101', sent: 5 }] };
+const rpStatus = (sent, back) => back >= sent ? 'closed' : back > 0 ? 'part' : 'open';
+const RP_ST = { open: ['Open', 'amb'], part: ['Partly back', 'ch'], closed: ['Closed', 'grn'] };
+
+function rtPackPane(all) {
+  const ae = document.activeElement, aKey = ae && $('rtBody').contains(ae) ? (ae.dataset.pkn ? 'n:' + ae.dataset.pkn : ae.dataset.rbin ? 'b:' + ae.dataset.rbin : '') : ''; // a typed count keeps its place across a redraw
+  const td = srvToday(), rpd = RT.rpd || td;
+  const waiting = all.filter(r => r.cond === 'worn' && !rtTxn(r)).sort((a, b) => cmp(b.date, a.date) || (b.at || 0) - (a.at || 0));
+  const lines = waiting.filter(r => (+RT.pk[r.awb] || 0) > 0).map(r => ({ r, n: +RT.pk[r.awb] })), pcs = lines.reduce((a, l) => a + l.n, 0);
+  const q = (r, n) => `<button type="button" class="xs${(+RT.pk[r.awb] || 0) === n ? ' on' : ''}" data-pkq="${esc(r.awb)}" data-n="${n}" aria-label="${n} pieces for ${esc(r.awb)}">${n}</button>`;
+  const rpNo = 'RP-' + td.slice(2, 4) + td.slice(5, 7) + '-NNN';
+  // Receive back: no challan is saved yet, so the made-up sample shows, with a clear empty note above it.
+  const savedChallans = [], shown = savedChallans.length ? savedChallans : [RP_SAMPLE];
+  const got = l => Math.max(0, Math.min(l.sent, RT.rb[l.k] || 0));
+  const counts = { open: 0, part: 0, closed: 0 };
+  const rbCards = shown.map(c => { const sent = c.lines.reduce((a, l) => a + l.sent, 0), back = c.lines.reduce((a, l) => a + got(l), 0), st = rpStatus(sent, back); counts[st]++;
+    const tid = 'tRb' + c.no.replace(/\W/g, '');
+    return `<div class="card pad" style="margin-top:12px"><div class="head2"><div><h3 class="mono" style="margin:0">${esc(c.no)}</h3><p class="note">${savedChallans.length ? '' : 'Sample · made-up · not saved'}</p></div><div class="sp">${rtChip(RP_ST[st][0], RP_ST[st][1])}</div></div>
+      <div class="scroll" tabindex="0"><table id="${tid}"><thead><tr><th>AWB / tracking</th><th>SKU</th><th class="n">Sent</th><th>Received back</th><th class="n">Still with repacking</th></tr></thead>
+      <tbody>${c.lines.map(l => `<tr><td class="mono">${esc(l.awb)}</td><td>${esc(l.sku)}</td><td class="n">${num(l.sent)}</td><td><input class="rtpan" type="number" min="0" max="${l.sent}" inputmode="numeric" data-rbin="${l.k}" value="${got(l)}" aria-label="Received back for ${esc(l.awb)}"> <button type="button" class="xs" data-rbq="${l.k}" data-n="all">All</button> <button type="button" class="xs" data-rbq="${l.k}" data-n="0">0</button></td><td class="n">${num(l.sent - got(l))}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td><b>Total</b></td><td></td><td class="n"><b>${num(sent)}</b></td><td class="n"><b>${num(back)}</b></td><td class="n"><b>${num(sent - back)}</b></td></tr></tfoot></table></div>
+      <p class="rtinfo" style="margin-top:10px">Still with repacking: ${num(sent - back)} · Received back: ${num(back)}. A short piece stays open on this challan. When nothing is left, the challan is closed.</p>
+      <div style="margin-top:10px"><button class="b-ind" disabled>Save receipt</button></div>
+      <p class="note" style="margin-top:10px">Not saved yet. A received piece goes to the stock picked above; that stock change is the next step.</p></div>`; });
+  const ch = Object.entries(RP_ST).map(([k, [l, c]]) => rtChip(`${l} · ${num(counts[k] || 0)}`, c)).join(' ');
+
+  $('rtBody').innerHTML = `<div class="card pad"><div class="head2"><div><h3>Send out to repacking</h3><p class="note">Worn or tried pieces from “Today · scan”. Tick the AWBs, then give the pieces: type a number or pick 2, 5 or 10.</p></div></div>
+    ${waiting.length ? `<div class="scroll" tabindex="0"><table id="tPkOut"><thead><tr><th>Send</th><th>AWB / tracking</th><th>Channel</th><th>SKU</th><th class="n">Pieces</th><th>Quick pick</th></tr></thead>
+      <tbody>${waiting.map(r => `<tr><td><input type="checkbox" data-pkchk="${esc(r.awb)}"${RT.pk[r.awb] != null ? ' checked' : ''} aria-label="Send ${esc(r.awb)}"></td><td class="mono">${esc(r.awb)}</td><td>${esc(r.ch)}</td><td>${rtSku(r)}</td><td class="n"><input class="rtpan" type="number" min="0" max="10000" inputmode="numeric" data-pkn="${esc(r.awb)}" value="${(+RT.pk[r.awb] || 0) || ''}" aria-label="Pieces for ${esc(r.awb)}"></td><td class="quick">${[2, 5, 10].map(n => q(r, n)).join(' ')}</td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="note">No worn or tried parcel is waiting. Scan one in “Today · scan” with condition “Worn or tried”.</p>'}
+    <h3 style="margin-top:14px">Challan preview</h3>
+    <div class="rtfil"><label>Challan no. · given on save<input class="mono" value="${esc(rpNo)}" readonly></label>
+      <label>Repacking unit<input id="rpUnit" maxlength="40" value="${esc(RT.rpu || '')}" placeholder="Unit name, e.g. Repack bench 1"></label>
+      <label>Date<input id="rpDate" type="date" value="${esc(rpd)}" max="${esc(td)}"></label></div>
+    <div class="scroll" tabindex="0" style="margin-top:8px"><table id="tPkPrev"><thead><tr><th>AWB / tracking</th><th>SKU</th><th class="n">Pieces sent</th></tr></thead>
+      <tbody>${lines.map(l => `<tr><td class="mono">${esc(l.r.awb)}</td><td>${rtSku(l.r)}</td><td class="n">${num(l.n)}</td></tr>`).join('') || '<tr><td colspan="3" class="note">Pick pieces above. The AWBs with pieces show here.</td></tr>'}</tbody>
+      ${lines.length ? `<tfoot><tr><td><b>${num(lines.length)} ${lines.length === 1 ? 'AWB' : 'AWBs'}</b></td><td></td><td class="n"><b>${num(pcs)} pieces</b></td></tr></tfoot>` : ''}</table></div>
+    <p class="rtinfo" style="margin-top:10px">Selected: ${num(lines.length)} AWB · ${num(pcs)} pieces</p>
+    <div style="margin-top:10px"><button class="b-ind" data-pkgo="1"${lines.length ? '' : ' disabled'}>Create repacking challan</button></div>
+    <p class="note" style="margin-top:10px">Not saved yet. Worn pieces leave the warehouse count only when the challan is saved; until then the count does not change.</p></div>
+    <div class="card pad" style="margin-top:12px"><h3>Back from repacking</h3>
+      <p class="note">Pieces come back against their challan. A received piece goes to the stock picked here (Warehouse or a facility). Short pieces stay open on the challan.</p>
+      <div class="rtfil"><label>Received pieces go to${rtFacSel('rbFac')}</label></div>
+      ${savedChallans.length ? '' : '<p class="note">No repacking challan is saved yet. Once one is saved it shows here with its lines, so you can enter what comes back.</p>'}
+      <div class="stchips" style="margin-top:8px">${ch}</div>
+      ${rbCards.join('')}
+      <p class="note" style="margin-top:10px">Not saved yet. Received counts are kept only on this screen until saving is built.</p></div>`;
+  ['tPkOut', 'tPkPrev', ...shown.map(c => 'tRb' + c.no.replace(/\W/g, ''))].forEach(id => { if ($(id)) cardify($(id)); });
+  if (aKey) { const el = $('rtBody').querySelector(aKey.startsWith('n:') ? `[data-pkn="${CSS.escape(aKey.slice(2))}"]` : `[data-rbin="${CSS.escape(aKey.slice(2))}"]`); if (el) el.focus({ preventScroll: true }); }
+}
+
 let rtBusy = false;
 async function rtSaveScan() {
   if (rtBusy || !rtMay('a')) return; const el = $('rtAwb'), awb = el.value.trim().toUpperCase().replace(/\s+/g, '');
@@ -153,12 +207,12 @@ async function rtSaveScan() {
   if (dup) { el.select(); return toast(`${awb} was already scanned on ${fD(dup.date)}.`); }
   const ch = RT.ch || rtChOf(awb);
   if (!ch) { $('rtCh').focus(); return toast('Could not tell the channel from this AWB. Choose the channel, then press Save return.'); }
-  const cond = RT.cond, item = rtItem($('rtPc').value), fac = $('rtFac').value, toStock = item && cond !== 'wrong';
+  const cond = RT.cond, item = rtItem($('rtPc').value), fac = $('rtFac').value, toStock = item && cond !== 'wrong' && cond !== 'worn' && RT.type !== 'wrong';
   if (item && item.err) { $('rtPc').select(); return toast(item.err); }
   if (toStock && !canS('sret', 'a')) return toast('Scanning a piece back into stock needs the Sales return: Add right. Nothing was saved.'); /* R228: refused before the return is written, so no orphan record */
   if (toStock && !fac) { $('rtFac').focus(); return toast('Choose the facility the piece goes back to.'); }
   rtBusy = true; $('rtGo').disabled = true; const id = uid('rt');
-  const doc = { awb, ch, type: RT.type, cond, claim: cond === 'good' ? '' : 'raise', date: srvToday(), by: me, byName: (opNow() || {}).name || (typeof PROF !== 'undefined' && PROF[me] && PROF[me].name) || '', at: Date.now() };
+  const doc = { awb, ch, type: RT.type, cond, claim: cond === 'good' || cond === 'worn' || RT.type === 'wrong' ? '' : 'raise', date: srvToday(), by: me, byName: (opNow() || {}).name || (typeof PROF !== 'undefined' && PROF[me] && PROF[me].name) || '', at: Date.now() };
   if (item) { doc.sku = item.code; if (item.order) doc.order = String(item.order).slice(0, 80); if (item.n) doc.pc = item.n; }
   try {
     await put('returns', id, doc); el.value = ''; $('rtPc').value = ''; RT.cond = 'good'; if (typeof beep === 'function') beep();
@@ -167,7 +221,7 @@ async function rtSaveScan() {
     if (toStock) { const res = await rtStock(doc, item, fac);
       if (res.err) toast('Return saved, but the piece was not added to stock: ' + res.err);
       else { lsSet('erpRtFac', fac); await put('returns', id, { ...strip(D.returns[id] || doc), txn: res.id }); toast(res.pending ? 'Saved. The stock entry waits for approval.' : cond === 'dmg' ? 'Saved. Piece is in Damaged; a claim is listed to raise.' : 'Saved. Piece is back in ' + fac + '.'); } }
-    else toast(cond === 'good' ? 'Return saved.' : 'Return saved. A claim is listed to raise.');
+    else toast(cond === 'worn' ? 'Return saved. It waits for repacking.' : RT.type === 'wrong' ? 'Return saved. Wrong RTO: hold it for the courier.' : cond === 'good' ? 'Return saved.' : 'Return saved. A claim is listed to raise.');
   } catch (x) { toast(failMsg(x)); } finally { rtBusy = false; refresh(); }
 }
 function rtEdit(id) {
@@ -191,7 +245,7 @@ $('rtForm').onsubmit = async e => {
   e.preventDefault(); const id = $('rtDlg').dataset.id, r = D.returns[id]; if (!r || rtBusy) return;
   if (!rtMay('e')) return $('rtErr').textContent = 'You have view-only access.'; /* R271 */
   const v = i => $(i).value.trim(), cond = v('rtEcond'), had = rtTxn(r); let claim = v('rtEclaim');
-  if (cond !== 'good' && !claim && r.cond === 'good') claim = 'raise';
+  if (cond !== 'good' && cond !== 'worn' && !claim && r.cond === 'good') claim = 'raise';
   if (cond === 'good' && r.cond !== 'good' && claim === 'raise' && r.claim === 'raise' && !v('rtEticket')) claim = ''; // back to Good: the claim that was listed by itself goes away
   const doc = { ...strip(r), ch: v('rtEch'), date: v('rtEdate'), type: v('rtEtype'), cond, order: v('rtEorder'), sku: v('rtEsku'), claim, ticket: v('rtEticket'), note: v('rtEnote') };
   if ($('rtEamt')) { const a = $('rtEamt').value; if (a === '') delete doc.amt; else if (!(+a >= 0) || +a > 1e7) return $('rtErr').textContent = 'The amount must be a number from 0 to 10000000.'; else doc.amt = Math.round(+a * 100) / 100; } /* R271: no negative or unbounded claim amount */
@@ -227,12 +281,21 @@ $('rtBody').addEventListener('click', e => {
   if (g('#rtGo')) return rtSaveScan();
   if (g('[data-rtedit]')) return rtEdit(g('[data-rtedit]').dataset.rtedit);
   if (g('[data-rtcl]')) { RT.claim = g('[data-rtcl]').dataset.rtcl; return refresh(); }
+  if (g('[data-pkq]')) { const b = g('[data-pkq]'); RT.pk[b.dataset.pkq] = +b.dataset.n; return refresh(); }
+  if (g('[data-pkgo]')) return toast('Saving the repacking challan is the next step. Nothing is saved yet.');
+  if (g('[data-rbq]')) { const b = g('[data-rbq]'), l = RP_SAMPLE.lines.find(x => x.k === b.dataset.rbq); if (l) RT.rb[l.k] = b.dataset.n === 'all' ? l.sent : 0; return refresh(); }
   if (g('#rtMoreB')) { RT.lim += 200; return refresh(); }
 });
 // Enter after the AWB goes to the piece box; Enter there (even empty) saves. A scanner sends Enter by itself.
 $('rtBody').addEventListener('keydown', e => { if (e.key !== 'Enter') return; if (e.target.id === 'rtAwb') { e.preventDefault(); if (e.target.value.trim()) $('rtPc').focus(); } else if (e.target.id === 'rtPc') { e.preventDefault(); rtSaveScan(); } });
 $('rtBody').addEventListener('change', e => { const t = e.target;
+  if (t.dataset.pkn) { const a = t.dataset.pkn, v = Math.min(10000, Math.floor(+t.value || 0)); if (v > 0) RT.pk[a] = v; else delete RT.pk[a]; return refresh(); }
+  if (t.dataset.rbin) { const l = RP_SAMPLE.lines.find(x => x.k === t.dataset.rbin); if (l) RT.rb[l.k] = Math.max(0, Math.min(l.sent, Math.floor(+t.value || 0))); return refresh(); }
+  if (t.id === 'rpUnit') { RT.rpu = t.value.trim(); return; }
+  if (t.id === 'rpDate') { RT.rpd = t.value && t.value <= srvToday() ? t.value : srvToday(); return refresh(); }
+  if (t.dataset.pkchk) { const a = t.dataset.pkchk; if (t.checked) RT.pk[a] = RT.pk[a] || 2; else delete RT.pk[a]; return refresh(); }
   if (t.id === 'rtType') RT.type = t.value; else if (t.id === 'rtCh') RT.ch = t.value; else if (t.id === 'rtCond') RT.cond = t.value;
+  if ((t.id === 'rtType' || t.id === 'rtCond') && $('rtHint')) $('rtHint').textContent = rtHintTxt(RT.type, RT.cond);
   else if (t.id === 'rtRf' || t.id === 'rtRt') { fixSwap('rtRf', 'rtRt'); /* From after To: swapped and said, as on the other screens */ RT.rf = $('rtRf').value || RT.rf; RT.rt = $('rtRt').value || RT.rt; refresh(); }
   else if (t.dataset.rtpan) { const p = lsGet(rtPanelKey(), {}); p[t.dataset.rtpan] = t.value; lsSet(rtPanelKey(), p); refresh(); }
   else if (['rtFch', 'rtFtype', 'rtFcond', 'rtFrom', 'rtTo'].includes(t.id)) { RT.fch = $('rtFch').value; RT.ftype = $('rtFtype').value; RT.fcond = $('rtFcond').value; RT.from = $('rtFrom').value; RT.to = $('rtTo').value; RT.lim = 200; refresh(); } });
