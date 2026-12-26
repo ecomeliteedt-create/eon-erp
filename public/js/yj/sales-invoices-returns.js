@@ -339,8 +339,9 @@
     if (!p) { ['rolls', 'mtr', 'disc', 'tax', 'gst', 'tot'].forEach(k => o(k).textContent = k === 'mtr' ? '0.00' : '0'); o('due').textContent = '—'; o('gstline').textContent = '—'; o('gstsplit').textContent = ''; o('eway').innerHTML = ''; o('ewaynote').textContent = ''; w.textContent = ''; return; }
     o('rolls').textContent = p.rolls; o('mtr').textContent = mt(p.mtr); o('disc').textContent = rs(p.discount); o('tax').textContent = rs(p.taxable);
     o('gst').textContent = rs(p.tax); o('tot').textContent = rs(p.total); o('due').textContent = p.due_date ? dmy(p.due_date) : '—';
-    const rate = p.lines.length ? p.lines[0].gst_bp / 100 : 0;
-    o('gstline').textContent = `${rate}% on HSN · Rs ${rs(p.tax)}`;
+    const rates = [...new Set(p.lines.map(l => l.gst_bp))];
+    const rateTxt = rates.length > 1 ? 'Mixed GST rates' : `${(rates[0] || 0) / 100}%`;
+    o('gstline').textContent = `${rateTxt} on HSN · Rs ${rs(p.tax)}`;
     o('gstsplit').textContent = p.igst ? `Other state, so IGST Rs ${rs(p.igst)}` : `Same state, so CGST Rs ${rs(p.cgst)} + SGST Rs ${rs(p.sgst)}`;
     o('eway').innerHTML = p.eway_needed ? YJ.chip('Needed', 'rt-amb') : YJ.chip('Not needed', 'rt-mut');
     o('ewaynote').textContent = p.eway_needed ? 'Total is above the e-way limit: E-way Bill is needed before the goods leave (typed in after saving).' : 'Total is within the e-way limit: no E-way Bill.';

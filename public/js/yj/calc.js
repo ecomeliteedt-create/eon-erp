@@ -106,7 +106,8 @@ export function gstSplit({ taxable, gstBp, fromState, toState }) {
   if (inter) { const igst = pctOf(taxable, gstBp); return { cgst: 0, sgst: 0, igst, tax: igst, inter: true }; }
   const half = mulDiv(taxable, gstBp, 20000); return { cgst: half, sgst: half, igst: 0, tax: half * 2, inter: false };
 }
-export function roundOff(amount) { const r = Math.round(amount / 100) * 100; return { rounded: r, diff: r - amount }; } // to the rupee
+// to the rupee, half away from zero (same for plus and minus amounts)
+export function roundOff(amount) { const a = Math.abs(amount), r0 = Math.floor((a + 50) / 100) * 100, r = amount < 0 ? -r0 : r0; return { rounded: r, diff: r - amount }; }
 
 /* ---------- TDS ----------
    rule: { code, rate_ind_bp, rate_other_bp, threshold_single, threshold_year }  (row of yj_tax_rules)
@@ -144,5 +145,5 @@ export function numWords(n) {
 }
 export function amountInWords(paise) {
   const a = Math.abs(Math.round(paise)), r = Math.floor(a / 100), p = a % 100;
-  return 'Rupees ' + numWords(r) + (p ? ' and ' + two(p) + ' Paise' : '') + ' Only';
+  return (paise < 0 && a ? 'Minus ' : '') + 'Rupees ' + numWords(r) + (p ? ' and ' + two(p) + ' Paise' : '') + ' Only';
 }
