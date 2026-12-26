@@ -234,11 +234,13 @@ async function createInvoice(c) {
   const pr = await prepareInvoice(c, c.body), p = pr.p;
   await checkLock(c, pr.date);
   if (!pr.credit.ok && pr.credit.mode === 'block') throw err(409, pr.credit.reasons.join('. '));
+  if (pr.eway_no) await ewayFree(c, pr.eway_no, '');
   const id = newId('inv'), billId = newId('bl');
   const irnStatus = pr.s.einvoice_on ? 'pending' : 'na';
   const ewayStatus = pr.eway_no ? 'done' : p.total > pr.s.eway_limit ? 'pending' : 'na';
   const res = await withNo(c, 'invoice', pr.date, async no => {
     const stm = [];
+    if (pr.eway_no) stm.push(guard(c, 'yj_invoices', EWAY_LIVE, pr.eway_no, id));   // two saves at once with one e-way number: the second batch stops
     const lineRows = p.lines.map(l => ({ id: newId('il'), ...l }));
     stm.push(ins(c, 'yj_invoices', { id, invoice_no: no, date: pr.date, customer_id: pr.cu.id, broker_id: pr.broker_id, brokerage_bp: pr.brokerage_bp, brokerage: pr.brokerage,
       credit_days: pr.credit_days, due_date: pr.due_date, interest_bp: pr.interest_bp, bank_id: pr.bank_id, terms: pr.terms || null, pos_state_code: pr.toState,
@@ -273,10 +275,16 @@ async function createInvoice(c) {
     }
     stm.push(audit(c, { action: 'add', screen: SCREEN_INV, tbl: 'yj_invoices', row_id: id, doc_no: no, new: { total: p.total, taxable: p.taxable, challans: pr.chs.map(x => x.challan_no) } }));
     return stm;
-  }).catch(e => { if (raced(e)) throw err(409, 'A challan on this invoice is already billed (or was cancelled) just now. Open the list and check.'); throw e; });
+  }).catch(async e => { if (raced(e) && pr.eway_no) await ewayFree(c, pr.eway_no, id); if (raced(e)) throw err(409, 'A challan on this invoice is already billed (or was cancelled) just now. Open the list and check.'); throw e; });
   return { id, invoice_no: res.no, total: p.total, warnings: pr.warnings };
 }
 
+// One e-way bill belongs to one invoice: a number that is on another live (not cancelled) invoice is refused. The invoice itself may keep its number.
+const EWAY_LIVE = "eway_no=? AND status<>'cancelled' AND id<>?";
+async function ewayFree(c, eway_no, exceptId) {
+  const o = await first(c.db, `SELECT invoice_no FROM yj_invoices WHERE ${EWAY_LIVE}`, eway_no, exceptId || '');
+  if (o) throw err(400, 'E-way Bill no ' + eway_no + ' is already on invoice ' + o.invoice_no + '. One e-way bill is for one invoice: check the number.');
+}
 // an IRN belongs to one invoice or credit note: the same number can not be typed on a second one
 async function irnOwner(db, irn, exceptId) {
   const inv = await first(db, 'SELECT invoice_no FROM yj_invoices WHERE irn=? AND id<>?', irn, exceptId);
@@ -308,8 +316,10 @@ async function setEway(c) {
   if (!/^[0-9]{12}$/.test(eway_no)) throw err(400, 'E-way Bill no must be 12 digits');
   const eway_date = V.date(c.body, 'eway_date', {}), eway_valid = V.date(c.body, 'eway_valid', {});
   if (eway_date && eway_valid && eway_valid < eway_date) throw err(400, 'E-way Bill valid till is before the e-way date');
-  await batch(c.db, [upd(c, 'yj_invoices', inv.id, { eway_no, eway_date: eway_date || null, eway_valid: eway_valid || null, eway_status: 'done' }),
-    audit(c, { action: 'edit', screen: SCREEN_INV, tbl: 'yj_invoices', row_id: inv.id, doc_no: inv.invoice_no, old: { eway_no: inv.eway_no }, new: { eway_no } })]);
+  await ewayFree(c, eway_no, inv.id);
+  // the guard stops the batch when another invoice took this number in the meantime (two saves at once)
+  await batch(c.db, [guard(c, 'yj_invoices', EWAY_LIVE, eway_no, inv.id), upd(c, 'yj_invoices', inv.id, { eway_no, eway_date: eway_date || null, eway_valid: eway_valid || null, eway_status: 'done' }),
+    audit(c, { action: 'edit', screen: SCREEN_INV, tbl: 'yj_invoices', row_id: inv.id, doc_no: inv.invoice_no, old: { eway_no: inv.eway_no }, new: { eway_no } })]).catch(async e => { if (raced(e)) await ewayFree(c, eway_no, inv.id); throw e; });
   return { ok: 1 };
 }
 
