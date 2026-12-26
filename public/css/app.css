@@ -1343,6 +1343,19 @@ html{background:var(--bg);min-height:100%}
 #v-tasks .tk-lb{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:13px}
 #v-tasks .tk-row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 #v-tasks .tk-sheet .tk-foot{padding:10px 0 0}
+/* speak to type (New task): a microphone button beside Title, Description and the checklist box */
+#v-tasks .tk-mrow{display:flex;align-items:flex-start;gap:8px}
+#v-tasks .tk-mrow>input,#v-tasks .tk-mrow>textarea{flex:1 1 auto;min-width:0;width:auto;min-height:44px}
+#v-tasks .tk-mic{flex:none;width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;padding:0;border:1px solid var(--line);border-radius:10px;background:var(--solid);color:var(--ink);cursor:pointer}
+@media (hover:hover){#v-tasks .tk-mic:hover{border-color:var(--ind);color:var(--ind)}#v-tasks .tk-mic[aria-pressed=true]:hover{border-color:var(--red);color:#fff}}
+#v-tasks .tk-mic:focus-visible{outline:3px solid var(--ind);outline-offset:1px}
+#v-tasks .tk-mic[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
+#v-tasks .tk-mic[hidden],#v-tasks .tk-mlang[hidden]{display:none}
+#v-tasks .tk-lis{border-color:var(--red);box-shadow:0 0 0 2px color-mix(in srgb,var(--red) 25%,transparent)}
+#v-tasks .tk-mlang{display:inline-flex;align-items:center;gap:4px;color:var(--mute);font-weight:600;font-size:13px}
+#v-tasks .tk-mlang select{width:auto;max-width:130px;min-height:36px;padding:4px 6px}
+@media (prefers-reduced-motion:no-preference){#v-tasks .tk-mic[aria-pressed=true]{animation:tkMicP 1.4s ease-in-out infinite}}
+@keyframes tkMicP{50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--red) 28%,transparent)}}
 #v-tasks .tk-pplist{display:flex;flex-direction:column;max-height:60vh;overflow:auto;margin-top:6px}
 #v-tasks .tk-pr{display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 6px;border-bottom:1px solid var(--line);font-size:15px;cursor:pointer}
 #v-tasks .tk-pr input{width:22px;height:22px;min-height:0;flex:none;accent-color:var(--ind)}
