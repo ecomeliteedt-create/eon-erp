@@ -471,23 +471,27 @@ async function viewCn(c) {
 // cancelling the return delivers them again (sign +1). Challan items without an order line are skipped.
 async function orderMtrStatements(c, challanItemIds, sign) {
   if (!challanItemIds.length) return [];
-  const items = await allIn(c.db, 'SELECT id, order_line_id, mtr FROM yj_sale_challan_items WHERE id IN (??)', challanItemIds);
-  const per = items.filter(i => i.order_line_id);
+  const items = await allIn(c.db, `SELECT i.id, i.order_line_id, i.mtr, ch.order_id AS order_id FROM yj_sale_challan_items i
+    JOIN yj_sale_challans ch ON ch.id=i.challan_id WHERE i.id IN (??)`, challanItemIds);
+  const per = items.filter(i => i.order_id);
   if (!per.length) return [];
-  const lines = await allIn(c.db, 'SELECT id, order_id, delivered_mtr FROM yj_sales_order_lines WHERE id IN (??)', [...new Set(per.map(i => i.order_line_id))]);
+  const lineIds = [...new Set(per.map(i => i.order_line_id).filter(Boolean))];
+  const lines = lineIds.length ? await allIn(c.db, 'SELECT id, order_id, delivered_mtr FROM yj_sales_order_lines WHERE id IN (??)', lineIds) : [];
   const lineBy = new Map(lines.map(l => [l.id, l]));
   const lineDelta = new Map(), orderDelta = new Map();
   for (const i of per) {
+    // the order line was changed after the challan (only possible while nothing is delivered): the metres can not be placed
+    if (!lineBy.has(i.order_line_id)) throw err(409, 'The sales order was changed after this challan: its line is no longer there. Make a new challan on the order instead');
     const l = lineBy.get(i.order_line_id);
-    if (!l) continue;
     lineDelta.set(l.id, (lineDelta.get(l.id) || 0) + sign * i.mtr);
-    orderDelta.set(l.order_id, (orderDelta.get(l.order_id) || 0) + sign * i.mtr);
+    orderDelta.set(i.order_id, (orderDelta.get(i.order_id) || 0) + sign * i.mtr);
   }
   const orders = await allIn(c.db, 'SELECT id, qty_mtr, delivered_mtr, status FROM yj_sales_orders WHERE id IN (??)', [...orderDelta.keys()]);
   const stm = [];
   for (const l of lines) if (lineDelta.get(l.id)) stm.push(upd(c, 'yj_sales_order_lines', l.id, { delivered_mtr: l.delivered_mtr + lineDelta.get(l.id) }));
   for (const o of orders) {
     const tot = o.delivered_mtr + orderDelta.get(o.id);
+    if (tot > o.qty_mtr) throw err(409, 'The order quantity is less than the metres this would deliver again: change the order first');
     const status = o.status === 'cancelled' ? 'cancelled' : tot <= 0 ? 'open' : tot >= o.qty_mtr ? 'closed' : 'part';
     stm.push(upd(c, 'yj_sales_orders', o.id, { delivered_mtr: tot, status }));
   }

@@ -171,6 +171,8 @@ async function saveChallan(c, mode, old, b) {
     if (order.customer_id !== customer.id) throw err(400, 'This order belongs to another customer');
     const ownClosed = !!old && old.order_id === order.id && order.status === 'closed';  // editing the challan that closed it
     if (!OPEN_ORDER.includes(order.status) && !ownClosed) throw err(400, 'This order is ' + order.status + ' and takes no more challans');
+    // YJ4-002: a challan can not be dated before the order it is made on (same day is fine)
+    if (date < order.date) throw err(400, 'Challan date can not be before the order (' + calc.dmy(order.date) + ')');
     lines = await all(db, 'SELECT * FROM yj_sales_order_lines WHERE order_id=? ORDER BY created_at, id', order.id);
   }
   // the customer's default broker is only a default: a switched-off one is dropped, not refused
@@ -324,6 +326,8 @@ async function editChallan(c) {
   const old = await mustGet(c.db, 'yj_sale_challans', c.p.id, 'Sale challan');
   if (old.cancelled) throw err(409, 'This challan is cancelled');
   if (old.status === 'billed' || old.invoice_id) throw err(409, 'This challan is billed. Cancel the invoice before you change it.');
+  // YJS4-004: an edit made on an old copy (another user changed the challan since) is refused, not saved over it
+  if (c.body.updated_at != null && Number(c.body.updated_at) !== old.updated_at) throw err(409, 'This challan was changed by someone else. Open it again.');
   const p = await saveChallan(c, 'edit', old, c.body);
   try { await batch(c.db, await commit(c, p, old.id, old.challan_no, old)); }
   catch (e) { if (/NOT NULL|constraint/i.test(String(e && e.message))) throw err(409, 'A roll on this challan was just sold or booked by someone else. Reload and try again.'); throw e; }
@@ -410,6 +414,8 @@ async function editOrder(c) {
   const o = await mustGet(c.db, 'yj_sales_orders', c.p.id, 'Sales order');
   if (!OPEN_ORDER.includes(o.status)) throw err(409, 'Only an open order can be changed');
   const b = c.body, date = o.date;
+  // YJS4-003: an edit made on an old copy (another user changed the order since) is refused, not saved over it
+  if (b.updated_at != null && Number(b.updated_at) !== o.updated_at) throw err(409, 'This order was changed by someone else. Open it again.');
   // the customer is fixed once the order is made (the bookings and the rate are for that customer)
   if (b.customer_id != null && String(b.customer_id) !== o.customer_id) throw err(400, 'The customer of an order can not be changed: make a new order for the other customer');
   await checkLock(c, date);
