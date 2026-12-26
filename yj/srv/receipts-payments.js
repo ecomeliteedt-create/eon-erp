@@ -241,6 +241,8 @@ async function adjust(c, vt) {
   const req = V.arr(c.body, 'bills', { req: true, max: 300, label: 'Bills' }).map(r => ({ bill_id: V.id(r, 'bill_id', { req: true, label: 'Bill' }), amount: V.int(r, 'amount', { req: true, min: 1, label: 'Amount' }) }));
   const total = req.reduce((t, r) => t + r.amount, 0);
   if (total > rem) throw err(400, 'Only Rs ' + fmt(rem) + ' is on account. Adjust no more than that');
+  // each bill once: two rows for one bill would each pass the pending check and over-allocate it
+  if (new Set(req.map(r => r.bill_id)).size !== req.length) throw err(400, 'A bill is listed twice');
   const rows = await checkRows(c, req.map(r => ({ bill_id: r.bill_id, amt: { adj: r.amount }, total: r.amount })), v.vtype === 'receipt' ? 'R' : 'P', v.party_id, null);
   const st = rows.map(r => alloc(c, { bill_id: r.bill_id, date, kind: 'payment', amount: r.total, src_type: 'voucher', src_id: v.id, src_no: v.voucher_no }));
   st.push(audit(c, { action: 'adjust', screen: LABEL[vt] + 's', tbl: 'yj_allocs', row_id: v.id, doc_no: v.voucher_no, new: { adjusted: total, bills: rows.length } }));
@@ -315,12 +317,14 @@ async function cheqList(c) {
     FROM yj_cheques ch LEFT JOIN yj_vouchers v ON v.id=ch.voucher_id LEFT JOIN yj_parties p ON p.id=ch.party_id LEFT JOIN yj_banks bk ON bk.ledger_id=ch.deposit_ledger_id
     WHERE ch.direction=? ORDER BY ch.cheque_date, ch.created_at`, direction);
   const t = c.today, week = calc.addDays(t, 6);
+  // a cancelled entry also parks its cheque as 'returned' (reason 'Voucher cancelled'): that is not a bounced cheque
+  const bounced = rows.filter(r => r.status === 'returned' && !String(r.return_reason || '').startsWith('Voucher cancelled'));
   const inHand = rows.filter(r => r.status === 'in_hand');
   const kpi = {
     in_hand: inHand.reduce((s, r) => s + r.amount, 0), in_hand_n: inHand.length,
     due_today: inHand.filter(r => r.cheque_date === t).reduce((s, r) => s + r.amount, 0), due_today_n: inHand.filter(r => r.cheque_date === t).length,
     due_week: inHand.filter(r => r.cheque_date >= t && r.cheque_date <= week).reduce((s, r) => s + r.amount, 0), due_week_n: inHand.filter(r => r.cheque_date >= t && r.cheque_date <= week).length,
-    returned_n: rows.filter(r => r.status === 'returned').length, returned: rows.filter(r => r.status === 'returned').reduce((s, r) => s + r.amount, 0)
+    returned_n: bounced.length, returned: bounced.reduce((s, r) => s + r.amount, 0)
   };
   return { rows, kpi };
 }
@@ -354,7 +358,7 @@ async function listV(c, vt) {
   const kpi = { today: k.today, month: k.month, on_account: acc.reduce((s, x) => s + Math.max(0, x.rem), 0) };
   if (vt === 'receipt') {
     const pdc = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM yj_cheques WHERE direction='received' AND status='in_hand'");
-    const ret = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM yj_cheques WHERE direction='received' AND status='returned' AND return_date BETWEEN ? AND ?", from, to);
+    const ret = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM yj_cheques WHERE direction='received' AND status='returned' AND return_date BETWEEN ? AND ? AND NOT (return_reason LIKE 'Voucher cancelled%')", from, to);
     Object.assign(kpi, { pdc_in_hand: pdc.s, pdc_n: pdc.n, returned: ret.s, returned_n: ret.n });
   } else {
     const open = await outstanding(c.db, { side: 'P', asOn: c.today }), s = await getSettings(c.db), week = calc.addDays(c.today, 6);

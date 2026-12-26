@@ -438,8 +438,8 @@ function sumNature(x, tot, nat, rows, sec) {
 D('bsheet', 'Accounts', 'Balance sheet', { asOn: true, roles: FIN, money: true, totals: ['amount'],
   cols: [{ k: 'side', l: 'Side', t: 't' }, { k: 'ledger', l: 'Ledger', t: 't' }, { k: 'amount', l: 'Amount Rs', t: 'rs' }],
   rows: async x => {
-    const tot = await ledgerTotals(x, '0000-01-01', x.asOn), fy = calc.fyRange(x.asOn)[0];
-    const pl = await ledgerTotals(x, fy, x.asOn);
+    const tot = await ledgerTotals(x, '0000-01-01', x.asOn);
+    const pl = tot;   // all years to date: earlier years' profit is not moved to capital by year closing
     const out = [];
     let liab = 0, asset = 0;
     for (const l of x.L.L.values()) {
@@ -450,7 +450,7 @@ D('bsheet', 'Accounts', 'Balance sheet', { asOn: true, roles: FIN, money: true, 
       else { out.push({ side: 'Liabilities', ledger: l.name, amount: -bal }); liab += -bal; }
     }
     let pAmt = 0; for (const l of x.L.L.values()) { const t = pl.get(l.id); if (!t) continue; if (l.nature === 'income') pAmt += t.cr - t.dr; if (l.nature === 'expense') pAmt -= t.dr - t.cr; }
-    out.push({ side: 'Liabilities', ledger: 'Profit for the year (income minus expense)', amount: pAmt }); liab += pAmt;
+    out.push({ side: 'Liabilities', ledger: 'Profit to date, all years (income minus expense)', amount: pAmt }); liab += pAmt;
     out.push({ side: 'Check', ledger: 'Assets minus liabilities (must be zero)', amount: asset - liab, _bold: true });
     return out;
   },
@@ -486,9 +486,11 @@ D('gstr3b', 'GST', 'GSTR-3B', { roles: FIN, money: true, totals: [],
   cols: [{ k: 'table', l: 'Table', t: 't' }, { k: 'particulars', l: 'Particulars', t: 't' }, { k: 'taxable', l: 'Taxable Rs', t: 'rs' }, { k: 'igst', l: 'IGST Rs', t: 'rs' }, { k: 'cgst', l: 'CGST Rs', t: 'rs' }, { k: 'sgst', l: 'SGST Rs', t: 'rs' }],
   rows: async x => {
     const inv = await gstSec(x, x.from, x.to);
+    const cn = await all(x.db, 'SELECT taxable, cgst, sgst, igst FROM yj_credit_notes WHERE cancelled=0 AND date>=? AND date<=?', x.from, x.to);
     const pb = await all(x.db, "SELECT taxable, cgst, sgst, igst FROM yj_purchase_bills WHERE cancelled=0 AND type IN ('grey','mill','jobber','expense','rm') AND bill_date>=? AND bill_date<=?", x.from, x.to);
-    const o = { taxable: sum(inv, 'taxable'), igst: sum(inv, 'igst'), cgst: sum(inv, 'cgst'), sgst: sum(inv, 'sgst') }, itc = { taxable: sum(pb, 'taxable'), igst: sum(pb, 'igst'), cgst: sum(pb, 'cgst'), sgst: sum(pb, 'sgst') };
-    return [{ table: '3.1', particulars: 'Outward taxable supplies', ...o }, { table: '4', particulars: 'Input tax credit (purchase bills)', ...itc },
+    // outward supplies are net of sales returns (credit notes), as on the GST screen
+    const o = { taxable: sum(inv, 'taxable') - sum(cn, 'taxable'), igst: sum(inv, 'igst') - sum(cn, 'igst'), cgst: sum(inv, 'cgst') - sum(cn, 'cgst'), sgst: sum(inv, 'sgst') - sum(cn, 'sgst') }, itc = { taxable: sum(pb, 'taxable'), igst: sum(pb, 'igst'), cgst: sum(pb, 'cgst'), sgst: sum(pb, 'sgst') };
+    return [{ table: '3.1', particulars: 'Outward taxable supplies (net of sales returns)', ...o }, { table: '4', particulars: 'Input tax credit (purchase bills)', ...itc },
       { table: '6', particulars: 'Net GST payable (output minus ITC)', taxable: 0, igst: o.igst - itc.igst, cgst: o.cgst - itc.cgst, sgst: o.sgst - itc.sgst }];
   },
   cards: rows => [{ l: 'Output GST', v: rows[0].igst + rows[0].cgst + rows[0].sgst, t: 'rs', s: 'table 3.1', c: 'c-amb' }, { l: 'ITC', v: rows[1].igst + rows[1].cgst + rows[1].sgst, t: 'rs', s: 'table 4', c: 'c-blu' }, { l: 'Net payable', v: rows[2].igst + rows[2].cgst + rows[2].sgst, t: 'rs', s: 'table 6', c: 'c-red' }] });
@@ -596,13 +598,19 @@ D('cashflow', 'MIS', 'Cash-flow next 30 days', { asOn: true, roles: FIN, money: 
   cols: [{ k: 'week', l: 'Week', t: 't' }, { k: 'recv', l: 'Receivable due Rs', t: 'rs' }, { k: 'pdcIn', l: 'PDC in Rs', t: 'rs' }, { k: 'pay', l: 'Payable due Rs', t: 'rs' }, { k: 'pdcOut', l: 'PDC out Rs', t: 'rs' }, { k: 'net', l: 'Net Rs', t: 'rs' }, { k: 'run', l: 'Running Balance Rs', t: 'rs' }],
   rows: async x => {
     const rec = await outstanding(x.db, { side: 'R', asOn: x.asOn }), pay = await outstanding(x.db, { side: 'P', asOn: x.asOn });
-    const ch = await all(x.db, "SELECT direction, cheque_date, amount FROM yj_cheques WHERE status IN ('in_hand','deposited') AND cheque_date<=?", calc.addDays(x.asOn, 30));
+    const ch = await all(x.db, "SELECT direction, cheque_date, amount, status FROM yj_cheques WHERE status IN ('in_hand','deposited') AND cheque_date<=?", calc.addDays(x.asOn, 30));
     const cash = await first(x.db, "SELECT COALESCE(SUM(g.dr),0)-COALESCE(SUM(g.cr),0)+COALESCE((SELECT SUM(opening_dr-opening_cr) FROM yj_ledgers WHERE kind IN ('cash','bank')),0) AS b FROM yj_gl g JOIN yj_ledgers l ON l.id=g.ledger_id WHERE l.kind IN ('cash','bank') AND g.date<=?", x.asOn);
     const wk = d => { const n = days(x.asOn, d); return n <= 0 ? 0 : Math.min(5, Math.ceil(n / 7)); };
     const rows = [0, 1, 2, 3, 4, 5].map(i => ({ week: i === 0 ? 'Overdue' : 'Week ' + i, recv: 0, pdcIn: 0, pay: 0, pdcOut: 0 }));
     for (const b of rec) if (b.pending > 0) rows[wk(b.due_date)].recv += b.pending;
     for (const b of pay) if (b.pending > 0) rows[wk(b.due_date)].pay += b.pending;
-    for (const c of ch) { if (c.cheque_date < x.asOn) continue; const i = wk(c.cheque_date); if (c.direction === 'received') rows[i].pdcIn += c.amount; else rows[i].pdcOut += c.amount; }
+    for (const c of ch) {
+      // a cheque dated before the as-on date: still in hand = overdue; already deposited = in the bank already
+      const past = c.cheque_date < x.asOn;
+      if (past && c.status !== 'in_hand') continue;
+      const i = past ? 0 : wk(c.cheque_date);
+      if (c.direction === 'received') rows[i].pdcIn += c.amount; else rows[i].pdcOut += c.amount;
+    }
     let run = cash ? cash.b : 0;
     return rows.map(r => { const net = r.recv + r.pdcIn - r.pay - r.pdcOut; run += net; return { ...r, net, run }; });
   },
@@ -612,8 +620,18 @@ D('brokerage', 'MIS', 'Broker commission', { roles: FIN, money: true, totals: ['
   cols: [{ k: 'broker', l: 'Broker', t: 't' }, { k: 'invoices', l: 'Invoices', t: 'i' }, { k: 'sale', l: 'Sale Rs', t: 'rs' }, { k: 'comm', l: 'Commission Rs', t: 'rs' }, { k: 'tds', l: 'TDS 194H Rs', t: 'rs' }, { k: 'net', l: 'Net Payable Rs', t: 'rs' }],
   rows: async x => {
     const rs = await all(x.db, `SELECT broker_id, COUNT(*) AS n, SUM(taxable) AS sale, SUM(brokerage) AS comm FROM yj_invoices WHERE status<>'cancelled' AND broker_id IS NOT NULL AND date>=? AND date<=? GROUP BY broker_id`, x.from, x.to);
+    // sales returns: the returned part of the sale and of its commission come back (commission pro rata to the taxable value returned)
+    const ret = await all(x.db, `SELECT i.broker_id, i.brokerage, i.taxable AS inv_taxable, cn.taxable AS ret_taxable FROM yj_credit_notes cn JOIN yj_invoices i ON i.id=cn.invoice_id
+      WHERE cn.cancelled=0 AND cn.date>=? AND cn.date<=? AND i.broker_id IS NOT NULL AND i.status<>'cancelled'`, x.from, x.to);
+    const byB = new Map(rs.map(r => [r.broker_id, { broker_id: r.broker_id, n: r.n, sale: r.sale, comm: r.comm || 0 }]));
+    for (const k of ret) {
+      if (!byB.has(k.broker_id)) byB.set(k.broker_id, { broker_id: k.broker_id, n: 0, sale: 0, comm: 0 });
+      const b = byB.get(k.broker_id);
+      b.sale -= k.ret_taxable;
+      b.comm -= k.inv_taxable > 0 ? calc.mulDiv(k.brokerage || 0, k.ret_taxable, k.inv_taxable) : 0;
+    }
     const out = [];
-    for (const r of rs) {
+    for (const r of byB.values()) {
       const t = await tdsFor(x.c, { party_id: r.broker_id, section: '194H', base: r.comm, date: x.to }).catch(() => ({ amount: 0 }));
       const tds = t && t.amount ? t.amount : 0;
       out.push({ broker: x.L.pn(r.broker_id), party_id: r.broker_id, invoices: r.n, sale: r.sale, comm: r.comm, tds, net: r.comm - tds });
