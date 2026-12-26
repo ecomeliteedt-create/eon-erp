@@ -267,6 +267,19 @@ async function commit(c, p, id, number, old) {
     const stat = its.map(i => sampleRows.has(i.id) ? sampleRows.get(i.id).status : i.status);
     st.push(upd(c, 'yj_samples', sid, { status: sampleStatus(stat) }));
   }
+  // 4a the order this challan was on before the edit: its metres come back when the challan moves to another order or none
+  if (old && old.order_id && (!p.order || p.order.id !== old.order_id)) {
+    const oo = await first(c.db, 'SELECT * FROM yj_sales_orders WHERE id=?', old.order_id);
+    if (oo) {
+      const back = [...p.oldMtrByLine.values()].reduce((s, m) => s + m, 0);
+      for (const l of await all(c.db, 'SELECT * FROM yj_sales_order_lines WHERE order_id=?', oo.id)) {
+        const m = p.oldMtrByLine.get(l.id) || 0;
+        if (m) st.push(upd(c, 'yj_sales_order_lines', l.id, { delivered_mtr: l.delivered_mtr - m }));
+      }
+      const tot = oo.delivered_mtr - back;
+      st.push(upd(c, 'yj_sales_orders', oo.id, { delivered_mtr: tot, status: orderStatus(oo.qty_mtr, tot, oo.status) }));
+    }
+  }
   // 4 order delivered
   if (p.order) {
     const deltaPerLine = new Map(p.lineDelta), oldPer = p.oldMtrByLine;

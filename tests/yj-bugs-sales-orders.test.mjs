@@ -91,4 +91,24 @@ await test('YJS-012 a returned roll is not tied to the old customer booking', as
   ok(other.body.rows.some(x => x.id === r.id), 'the returned roll must be offered to another customer');
 });
 
+// ---- YJS-013: a challan that leaves an order gives its metres back to that order ----
+await test('YJS-013 moving or unlinking a challan returns its metres to the old order', async () => {
+  const oA = await order([{ quality_id: S.q1, qty_mtr: 10000, rate: 8400 }]);
+  const oB = await order([{ quality_id: S.q1, qty_mtr: 10000, rate: 8400 }]);
+  const [r] = await rolls(1);
+  const ch = await api('POST', 'sale-challans', { customer_id: S.custX, date: TODAY, order_id: oA.body.id, items: [{ roll_id: r.id }] }, 'acc');
+  eq(ch.status, 200, JSON.stringify(ch.body));
+  eq(yj.q1('SELECT status FROM yj_sales_orders WHERE id=?', oA.body.id).status, 'closed');
+  const mv = await api('PUT', 'sale-challans/' + ch.body.id, { customer_id: S.custX, date: TODAY, order_id: oB.body.id, items: [{ roll_id: r.id, rate: 8400 }] }, 'acc');
+  eq(mv.status, 200, JSON.stringify(mv.body));
+  const a = yj.q1('SELECT status, delivered_mtr FROM yj_sales_orders WHERE id=?', oA.body.id);
+  eq(a.delivered_mtr, 0, 'old order must have nothing delivered: ' + JSON.stringify(a));
+  eq(a.status, 'open');
+  eq(yj.q('SELECT delivered_mtr FROM yj_sales_order_lines WHERE order_id=?', oA.body.id)[0].delivered_mtr, 0);
+  eq(yj.q1('SELECT delivered_mtr, status FROM yj_sales_orders WHERE id=?', oB.body.id).delivered_mtr, 10000);
+  const un = await api('PUT', 'sale-challans/' + ch.body.id, { customer_id: S.custX, date: TODAY, items: [{ roll_id: r.id, rate: 8400 }] }, 'acc');
+  eq(un.status, 200, JSON.stringify(un.body));
+  eq(yj.q1('SELECT delivered_mtr FROM yj_sales_orders WHERE id=?', oB.body.id).delivered_mtr, 0, 'order B gives the metres back when the challan has no order');
+});
+
 done();
