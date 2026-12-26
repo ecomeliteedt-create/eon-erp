@@ -315,7 +315,7 @@ await test('sale with broker, sale return (credit note), edit and cancel', async
 await test('interest debit note on the overdue invoice, then cancelled', async () => {
   const n = await B('POST', 'interest/notes', { party_id: P.custX, date: TODAY, bill_ids: [bill.id] });
   const note = Q('SELECT * FROM yj_interest_notes WHERE id=?', n.id);
-  eq(note.total, calc.interest(1890000, 150, 10), '10 days late');
+  eq(note.amount, calc.interest(1890000, 150, 10), '10 days late'); eq(note.gst, Math.round(note.amount * 5 / 100), 'GST at the rate of the invoice goods (5%)'); eq(note.total, note.amount + note.gst);
   eq(bal(P.custX), 1890000 + note.total); eq(await pend('R', P.custX), 1890000 + note.total); eq(-led(core.LED.INTEREST_INCOME), note.amount); await invariants('interest note');
   await B('POST', `interest/notes/${n.id}/cancel`, { reason: 'e2e' });
   eq(bal(P.custX), 1890000); eq(await pend('R', P.custX), 1890000); eq(led(core.LED.INTEREST_INCOME), 0); await invariants('interest note cancelled');

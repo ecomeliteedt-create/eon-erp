@@ -353,6 +353,49 @@ export async function tdsFor(c, o) {
 export const tdsEntry = (c, t) => ins(c, 'yj_tds_entries', { id: newId('td'), date: t.date, fy: calc.fyOf(t.date), direction: t.direction || 'payable', section: t.section, party_id: t.party_id, pan: t.pan || null, base: t.base, rate_bp: t.rate_bp, amount: t.amount, src_type: t.src_type, src_id: t.src_id, doc_no: t.doc_no || null });
 export const untds = (c, src_type, src_id) => c.db.prepare('DELETE FROM yj_tds_entries WHERE src_type=? AND src_id=?').bind(src_type, src_id);
 
+/* ---------- GST of interest debit notes ----------
+   Interest on late payment is part of the value of supply (CGST Act Sec 15(2)(d)): it is taxed at the rate of the goods it is for.
+   interestGstPlan(c, partyId, picks): picks = [{ bill_id, interest }] -> { rates: [{ gst_bp, taxable, cgst, sgst, igst }], cgst, sgst, igst, gst, gst_bp }
+     Each bill's interest is split over the GST rates of its invoice, pro rata to the taxable value of each rate. A bill that is not
+     an invoice (opening bill, returned cheque ...) or an invoice with no lines uses the setting interest_gst_bp (the fallback).
+     gst_bp = the one rate, or null when there is more than one.
+   interestNoteTax(db, notes): notes = rows of yj_interest_notes -> Map id -> { rates, cgst, sgst, igst, gst }: the tax the note was made
+     with (yj_interest_note_tax). A note made before 26-Dec-2026 has no rows there: its tax is what its ledger lines say. Never the setting. */
+export async function interestGstPlan(c, partyId, picks) {
+  const s = await c.settings(), fallback = s.interest_gst_bp | 0, by = new Map();
+  const add = (bp, v) => { if (v) by.set(bp, (by.get(bp) || 0) + v); };
+  const bills = picks.length ? await allIn(c.db, "SELECT id, doc_type, doc_id FROM yj_bills WHERE id IN (??)", picks.map(x => x.bill_id)) : [];
+  const invOf = new Map(bills.filter(b => b.doc_type === 'invoice' && b.doc_id).map(b => [b.id, b.doc_id]));
+  const lines = invOf.size ? await allIn(c.db, 'SELECT invoice_id, gst_bp, SUM(amount) AS taxable FROM yj_invoice_lines WHERE invoice_id IN (??) GROUP BY invoice_id, gst_bp ORDER BY invoice_id, gst_bp', [...invOf.values()]) : [];
+  const mix = new Map(); for (const l of lines) { if (!(l.taxable > 0)) continue; if (!mix.has(l.invoice_id)) mix.set(l.invoice_id, []); mix.get(l.invoice_id).push(l); }
+  for (const x of picks) {
+    const m = mix.get(invOf.get(x.bill_id));
+    if (!m) { add(fallback, x.interest); continue; }
+    const W = m.reduce((t, l) => t + l.taxable, 0); let used = 0;
+    m.forEach((l, i) => { const v = i === m.length - 1 ? x.interest - used : calc.mulDiv(x.interest, l.taxable, W); used += v; add(l.gst_bp, v); });
+  }
+  const rates = [];
+  for (const bp of [...by.keys()].sort((a, b) => a - b)) { const g = await gstFor(c, partyId, by.get(bp), bp); rates.push({ gst_bp: bp, taxable: by.get(bp), cgst: g.cgst, sgst: g.sgst, igst: g.igst }); }
+  const t = k => rates.reduce((q, r) => q + r[k], 0), cgst = t('cgst'), sgst = t('sgst'), igst = t('igst');
+  return { rates, cgst, sgst, igst, gst: cgst + sgst + igst, gst_bp: rates.length === 1 ? rates[0].gst_bp : rates.length ? null : fallback };
+}
+export async function interestNoteTax(db, notes) {
+  const out = new Map(), ids = notes.map(n => n.id);
+  if (!ids.length) return out;
+  const stored = await allIn(db, 'SELECT note_id, gst_bp, taxable, cgst, sgst, igst FROM yj_interest_note_tax WHERE note_id IN (??) ORDER BY gst_bp', ids);
+  const st = new Map(); for (const r of stored) { if (!st.has(r.note_id)) st.set(r.note_id, []); st.get(r.note_id).push({ gst_bp: r.gst_bp, taxable: r.taxable, cgst: r.cgst, sgst: r.sgst, igst: r.igst }); }
+  const old = ids.filter(id => !st.has(id));
+  const gl = old.length ? await allIn(db, `SELECT src_id, ledger_id, COALESCE(SUM(cr),0) - COALESCE(SUM(dr),0) AS v FROM yj_gl WHERE src_type='interest_note' AND ledger_id IN ('${LED.CGST_OUT}','${LED.SGST_OUT}','${LED.IGST_OUT}') AND src_id IN (??) GROUP BY src_id, ledger_id`, old) : [];
+  const g = new Map(); for (const r of gl) { const x = g.get(r.src_id) || { cgst: 0, sgst: 0, igst: 0 }; x[r.ledger_id === LED.CGST_OUT ? 'cgst' : r.ledger_id === LED.SGST_OUT ? 'sgst' : 'igst'] += r.v; g.set(r.src_id, x); }
+  for (const n of notes) {
+    let rates = st.get(n.id);
+    if (!rates) { const x = g.get(n.id) || { cgst: 0, sgst: 0, igst: 0 }, tax = x.cgst + x.sgst + x.igst; rates = [{ gst_bp: n.amount > 0 ? Math.round((tax * 10000) / n.amount) : 0, taxable: n.amount, ...x }]; }
+    const t = k => rates.reduce((q, r) => q + r[k], 0), cgst = t('cgst'), sgst = t('sgst'), igst = t('igst');
+    out.set(n.id, { rates, cgst, sgst, igst, gst: cgst + sgst + igst });
+  }
+  return out;
+}
+
 /* ---------- small shared reads ---------- */
 export const company = db => first(db, "SELECT * FROM yj_company WHERE id='YJ'");
 export const party = (db, id) => first(db, 'SELECT * FROM yj_parties WHERE id=?', id);

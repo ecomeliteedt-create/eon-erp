@@ -96,7 +96,7 @@
     ['default_credit_days', 'int', 'Default धारा (credit days)', ''],
     ['default_allowed_shortage_bp', 'pct', 'Default allowed shortage %', 'one formula everywhere'],
     ['check_diff_bp', 'pct', 'Ask reason when checked vs received differs by more than %', ''],
-    ['interest_gst_bp', 'pct', 'GST on interest debit note %', '0 = none (CA to confirm)'],
+    ['interest_gst_bp', 'pct', 'GST on interest debit note % (fallback)', 'Used only when the bill has no invoice (opening bill). Otherwise the invoice rate is used.'],
     ['itc_reversal_days', 'int', 'ITC reversal if supplier unpaid (days)', 'default 180'],
     ['msme_days', 'int', 'MSME days (with written agreement)', 'default 45'],
     ['msme_days_no_agreement', 'int', 'MSME days (no written agreement)', 'default 15'],

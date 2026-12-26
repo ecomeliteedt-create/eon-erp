@@ -5,7 +5,7 @@
    Read yj/CONTRACT.md first. Import helpers ONLY from '../core.js'. Never edit yj/index.js, yj/core.js or another area's file.
    Amounts: paise. Quantities: mtr x 100. Percent: basis points. No ledger or stock is written here except what the
    documents of other areas already wrote; the only writes are the tax registers themselves (2B lines, 26AS lines, TDS challans). */
-import { err, V, all, first, batch, ins, upd, audit, checkLock, need, calc, company, outstanding, millSummary, jobSummary, newId } from '../core.js';
+import { allIn, err, V, all, first, batch, ins, upd, audit, checkLock, need, calc, company, outstanding, millSummary, jobSummary, newId, interestNoteTax, post, unpost, LED, mustGet, guard, raced } from '../core.js';
 
 const READ = ['owner', 'accountant', 'viewer'];
 const WRITE = ['owner', 'accountant'];
@@ -36,6 +36,17 @@ function allocate(total, weights) {
   let used = 0; const out = weights.map((w, i) => { if (i === weights.length - 1) return total - used; const v = calc.mulDiv(total, w, W); used += v; return v; });
   return out;
 }
+// YM7: the tax of a document by GST rate. groups: [{ gst_bp, w (taxable weight) }], head: { taxable, cgst, sgst, igst } of the document.
+// Taxable is shared by the weights, each tax by weight x rate (largest remainder), so the rate lines always add up to the document.
+const blendedBp = d => (d.taxable ? Math.round(((d.cgst + d.sgst + d.igst) * 10000) / d.taxable) : 0);
+function rateLines(groups, head) {
+  const m = new Map(); for (const g of groups) m.set(g.gst_bp | 0, (m.get(g.gst_bp | 0) || 0) + (g.w || 0));
+  const bps = [...m.keys()].sort((a, b) => a - b);
+  if (!bps.length || !bps.some(bp => m.get(bp))) return [{ gst_bp: blendedBp(head), taxable: head.taxable, cgst: head.cgst, sgst: head.sgst, igst: head.igst }];
+  const w = bps.map(bp => m.get(bp)), wt = bps.map((bp, i) => w[i] * bp), taxW = wt.some(x => x) ? wt : w;
+  const tx = allocate(head.taxable, w), cg = allocate(head.cgst, taxW), sg = allocate(head.sgst, taxW), ig = allocate(head.igst, taxW);
+  return bps.map((bp, i) => ({ gst_bp: bp, taxable: tx[i], cgst: cg[i], sgst: sg[i], igst: ig[i] })).filter(r => r.taxable || r.cgst || r.sgst || r.igst);
+}
 async function partyMap(db) {
   const rows = await all(db, 'SELECT id, name, gstin, pan, state_code, msme, msme_agreement, udyam_no FROM yj_parties');
   return new Map(rows.map(p => [p.id, p]));
@@ -51,7 +62,7 @@ async function salesDocs(c, from, to) {
       FROM yj_invoices i WHERE i.status<>'cancelled' AND i.date>=? AND i.date<=? ORDER BY i.date, i.invoice_no`, from, to),
     all(db, `SELECT l.invoice_id, l.hsn, l.gst_bp, l.mtr, l.amount, l.cgst, l.sgst, l.igst FROM yj_invoice_lines l JOIN yj_invoices i ON i.id=l.invoice_id
       WHERE i.status<>'cancelled' AND i.date>=? AND i.date<=?`, from, to),
-    all(db, `SELECT cn.id, cn.cn_no, cn.date, cn.kind, cn.reason, cn.customer_id, cn.taxable, cn.cgst, cn.sgst, cn.igst, cn.round_off, cn.total, cn.irn, cn.irn_status, cn.ack_date, i.invoice_no AS ref_no
+    all(db, `SELECT cn.id, cn.invoice_id, cn.cn_no, cn.date, cn.kind, cn.reason, cn.customer_id, cn.taxable, cn.cgst, cn.sgst, cn.igst, cn.round_off, cn.total, cn.irn, cn.irn_status, cn.ack_date, i.invoice_no AS ref_no
       FROM yj_credit_notes cn LEFT JOIN yj_invoices i ON i.id=cn.invoice_id WHERE cn.cancelled=0 AND cn.date>=? AND cn.date<=? ORDER BY cn.date, cn.cn_no`, from, to),
     all(db, `SELECT l.cn_id, l.hsn, l.amount, l.gst_bp, l.mtr FROM yj_credit_note_lines l JOIN yj_credit_notes cn ON cn.id=l.cn_id WHERE cn.cancelled=0 AND cn.date>=? AND cn.date<=?`, from, to),
     all(db, `SELECT n.id, n.note_no, n.date, n.party_id, n.amount, n.gst, n.total, n.remarks FROM yj_interest_notes n WHERE n.status='posted' AND n.date>=? AND n.date<=? ORDER BY n.date, n.note_no`, from, to)
@@ -59,30 +70,39 @@ async function salesDocs(c, from, to) {
   const hsnOf = new Map();
   for (const l of ilines) { if (!hsnOf.has(l.invoice_id)) hsnOf.set(l.invoice_id, new Set()); hsnOf.get(l.invoice_id).add(l.hsn || ''); }
   const docs = [], hsnLines = [];   // hsnLines: { hsn, gst_bp, mtr, taxable, cgst, sgst, igst, sign }
+  const invLines = new Map(); for (const l of ilines) { if (!invLines.has(l.invoice_id)) invLines.set(l.invoice_id, []); invLines.get(l.invoice_id).push(l); }
+  // a credit note with no lines of its own (old rate-difference notes) takes the rate mix of its invoice
+  const cnNoLine = cns.filter(n => n.invoice_id && !clines.some(l => l.cn_id === n.id)).map(n => n.invoice_id).filter(id => !invLines.has(id));
+  const refLines = new Map(invLines);
+  if (cnNoLine.length) for (const l of await allIn(db, 'SELECT invoice_id, gst_bp, amount FROM yj_invoice_lines WHERE invoice_id IN (??)', cnNoLine)) { if (!refLines.has(l.invoice_id)) refLines.set(l.invoice_id, []); refLines.get(l.invoice_id).push(l); }
   for (const i of invs) {
     const p = pm.get(i.customer_id) || {};
+    i.rates = rateLines((invLines.get(i.id) || []).map(l => ({ gst_bp: l.gst_bp, w: l.amount })), i);
     docs.push({ kind: 'Invoice', sign: 1, no: i.invoice_no, date: i.date, party_id: i.customer_id, party_name: p.name || '', gstin: p.gstin || '', state: stateOf(p),
       hsn: [...(hsnOf.get(i.id) || [])].filter(Boolean).join(', '), taxable: i.taxable, cgst: i.cgst, sgst: i.sgst, igst: i.igst, gst: i.cgst + i.sgst + i.igst,
-      total: i.total, irn: i.irn || '', irn_status: i.irn_status || '', ack_date: i.ack_date || '', eway: i.eway_no || '', valid: i.eway_valid || '', ref: '', reason: '', id: i.id });
+      total: i.total, irn: i.irn || '', irn_status: i.irn_status || '', ack_date: i.ack_date || '', eway: i.eway_no || '', valid: i.eway_valid || '', ref: '', reason: '', id: i.id, rates: i.rates });
   }
   for (const l of ilines) hsnLines.push({ hsn: l.hsn || '', gst_bp: l.gst_bp, mtr: l.mtr, taxable: l.amount, cgst: l.cgst, sgst: l.sgst, igst: l.igst, sign: 1 });
   // credit notes: tax of the document, allocated to its lines by amount (so the HSN table adds up to the note)
   const cnLines = new Map(); for (const l of clines) { if (!cnLines.has(l.cn_id)) cnLines.set(l.cn_id, []); cnLines.get(l.cn_id).push(l); }
   for (const n of cns) {
     const p = pm.get(n.customer_id) || {};
+    const own = cnLines.get(n.id) || [];
+    n.rates = rateLines((own.length ? own : refLines.get(n.invoice_id) || []).map(l => ({ gst_bp: l.gst_bp, w: l.amount })), n);
     docs.push({ kind: 'Credit Note', sign: -1, no: n.cn_no, date: n.date, party_id: n.customer_id, party_name: p.name || '', gstin: p.gstin || '', state: stateOf(p),
       hsn: [...new Set((cnLines.get(n.id) || []).map(l => l.hsn || ''))].filter(Boolean).join(', '), taxable: n.taxable, cgst: n.cgst, sgst: n.sgst, igst: n.igst, gst: n.cgst + n.sgst + n.igst,
-      total: n.total, irn: n.irn || '', irn_status: n.irn_status || '', ack_date: n.ack_date || '', eway: '', valid: '', ref: n.ref_no || '', reason: n.reason || n.kind || '', id: n.id });
-    const ls = cnLines.get(n.id) || [], w = ls.map(l => l.amount);
-    const cg = allocate(n.cgst, w), sg = allocate(n.sgst, w), ig = allocate(n.igst, w), tx = allocate(n.taxable, w);
+      total: n.total, irn: n.irn || '', irn_status: n.irn_status || '', ack_date: n.ack_date || '', eway: '', valid: '', ref: n.ref_no || '', reason: n.reason || n.kind || '', id: n.id, rates: n.rates });
+    const ls = cnLines.get(n.id) || [], w = ls.map(l => l.amount), wr = ls.map(l => l.amount * (l.gst_bp | 0)), tw = wr.some(x => x) ? wr : w;   // tax follows amount x rate
+    const cg = allocate(n.cgst, tw), sg = allocate(n.sgst, tw), ig = allocate(n.igst, tw), tx = allocate(n.taxable, w);
     ls.forEach((l, k) => hsnLines.push({ hsn: l.hsn || '', gst_bp: l.gst_bp, mtr: l.mtr, taxable: tx[k], cgst: cg[k], sgst: sg[k], igst: ig[k], sign: -1 }));
   }
-  // interest debit notes: no HSN (not in the HSN table); tax split by the company and customer states
+  // interest debit notes: no HSN (not in the HSN table)
+  const noteTax = await interestNoteTax(db, notes);
   for (const n of notes) {
     const p = pm.get(n.party_id) || {};
-    const t = calc.gstSplit({ taxable: n.amount, gstBp: s.interest_gst_bp | 0, fromState: co.state_code || '24', toState: stateOf(p) || co.state_code || '24' });
+    const t = noteTax.get(n.id);   // YM10: the tax the note was made with (stored rows, or its ledger lines for an old note), never today's setting
     docs.push({ kind: 'Interest Debit Note', sign: 1, no: n.note_no, date: n.date, party_id: n.party_id, party_name: p.name || '', gstin: p.gstin || '', state: stateOf(p),
-      hsn: '', taxable: n.amount, cgst: t.cgst, sgst: t.sgst, igst: t.igst, gst: t.tax, total: n.amount + t.tax, irn: '', irn_status: 'na', ack_date: '', eway: '', valid: '', ref: '', reason: 'Interest', id: n.id });
+      hsn: '', taxable: n.amount, cgst: t.cgst, sgst: t.sgst, igst: t.igst, gst: t.gst, total: n.amount + t.gst, rates: t.rates, irn: '', irn_status: 'na', ack_date: '', eway: '', valid: '', ref: '', reason: 'Interest', id: n.id });
   }
   return { docs, hsnLines, s, co, pm };
 }
@@ -197,21 +217,25 @@ async function gstr1(c) {
 async function gstr1Json(c) {
   const g = await gstr1(c), co = await company(c.db) || {};
   const rup = p => Number(calc.plain2(p || 0)), dmy = d => calc.dmy(d);
-  const itmsOf = d => [{ num: 1, itm_det: { rt: d.gst && d.taxable ? Math.round((d.gst * 10000) / d.taxable) / 100 : 0, txval: rup(d.taxable), iamt: rup(d.igst), camt: rup(d.cgst), samt: rup(d.sgst) } }];
-  const byCtin = new Map();
-  for (const d of g.b2b) { if (!byCtin.has(d.gstin)) byCtin.set(d.gstin, []); byCtin.get(d.gstin).push({ inum: d.no, idt: dmy(d.date), val: rup(d.total), pos: d.state || co.state_code || '24', rchrg: 'N', inv_typ: 'R', itms: itmsOf(d) }); }
-  const cdn = new Map();
-  for (const d of g.notes.filter(x => x.kind === 'Credit Note' && x.gstin)) { if (!cdn.has(d.gstin)) cdn.set(d.gstin, []); cdn.get(d.gstin).push({ nt_num: d.no, nt_dt: dmy(d.date), ntty: 'C', val: rup(d.total), inum: d.ref || '', itms: itmsOf(d) }); }
-  // B2C (no GSTIN): invoices summed by place of supply and rate; credit notes to B2C listed one by one
+  // YM7: one item line per GST rate of the document (the portal refuses a blended rate). num = rate x 100 + 1 (501, 1201, 1801), the offline tool's way.
+  const det = r => ({ rt: r.gst_bp / 100, txval: rup(r.taxable), iamt: rup(r.igst), camt: rup(r.cgst), samt: rup(r.sgst), csamt: 0 });
+  const itmsOf = d => d.rates.map(r => ({ num: r.gst_bp + 1, itm_det: det(r) }));
   const posOf = d => d.state || co.state_code || '24';
+  const byCtin = new Map();
+  for (const d of g.b2b) { if (!byCtin.has(d.gstin)) byCtin.set(d.gstin, []); byCtin.get(d.gstin).push({ inum: d.no, idt: dmy(d.date), val: rup(d.total), pos: posOf(d), rchrg: 'N', inv_typ: 'R', itms: itmsOf(d) }); }
+  // credit notes and interest debit notes (Sec 34: in the month the note is issued). Registered buyers: cdnr; no GSTIN: cdnur.
+  const isNote = x => x.kind === 'Credit Note' || x.kind === 'Interest Debit Note', ntty = d => (d.kind === 'Credit Note' ? 'C' : 'D');
+  const cdn = new Map();
+  for (const d of g.notes.filter(x => isNote(x) && x.gstin)) { if (!cdn.has(d.gstin)) cdn.set(d.gstin, []); cdn.get(d.gstin).push({ nt_num: d.no, nt_dt: dmy(d.date), ntty: ntty(d), val: rup(d.total), pos: posOf(d), rchrg: 'N', inv_typ: 'R', ...(d.kind === 'Credit Note' ? { inum: d.ref || '' } : {}), itms: itmsOf(d) }); }
+  // B2C (no GSTIN): invoices summed by place of supply and rate; notes to B2C listed one by one
   const b2csMap = new Map();
-  for (const d of g.b2c) {
-    const pos = posOf(d), rt = d.gst && d.taxable ? Math.round((d.gst * 10000) / d.taxable) / 100 : 0, k = pos + '|' + rt;
+  for (const d of g.b2c) for (const r of d.rates) {
+    const pos = posOf(d), rt = r.gst_bp / 100, k = pos + '|' + rt;
     const e = b2csMap.get(k) || { sply_ty: pos === (co.state_code || '24') ? 'INTRA' : 'INTER', typ: 'OE', pos, rt, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
-    e.txval += d.taxable; e.iamt += d.igst; e.camt += d.cgst; e.samt += d.sgst; b2csMap.set(k, e);
+    e.txval += r.taxable; e.iamt += r.igst; e.camt += r.cgst; e.samt += r.sgst; b2csMap.set(k, e);
   }
   const b2cs = [...b2csMap.values()].map(e => ({ ...e, txval: rup(e.txval), iamt: rup(e.iamt), camt: rup(e.camt), samt: rup(e.samt) }));
-  const cdnur = g.notes.filter(x => x.kind === 'Credit Note' && !x.gstin).map(d => ({ typ: 'B2CS', ntty: 'C', nt_num: d.no, nt_dt: dmy(d.date), val: rup(d.total), pos: posOf(d), rt: d.gst && d.taxable ? Math.round((d.gst * 10000) / d.taxable) / 100 : 0, txval: rup(d.taxable), iamt: rup(d.igst), camt: rup(d.cgst), samt: rup(d.sgst) }));
+  const cdnur = g.notes.filter(x => isNote(x) && !x.gstin).map(d => ({ typ: 'B2CS', ntty: ntty(d), nt_num: d.no, nt_dt: dmy(d.date), val: rup(d.total), pos: posOf(d), itms: itmsOf(d) }));
   return {
     gstin: co.gstin || '', period: g.to.slice(5, 7) + g.to.slice(0, 4), note: 'Upload layout for manual filing. Check on the GST portal before you file.',
     gstr1: {

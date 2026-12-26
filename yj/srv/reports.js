@@ -6,7 +6,7 @@
    Every report is a short DEFINITION in the list below: its group, its columns, a rows() query over the module tables, and
    optional cards / last-year compare. The runner does the rest: period, compare with the same period last year, party / quality /
    broker / mill filters, totals and the response shape. Amounts are integer paise, metres are integer x100, percents are basis points. */
-import { err, all, first, allIn, getSettings, outstanding, millSummary, jobSummary, millCost, stockByStage, tdsFor, need, canMoney, calc } from '../core.js';
+import { err, all, first, allIn, getSettings, outstanding, millSummary, jobSummary, millCost, stockByStage, tdsFor, need, canMoney, calc, interestNoteTax } from '../core.js';
 
 const FIN = ['owner', 'accountant'];
 const FILTER_KEYS = ['party_id', 'quality_id', 'broker_id', 'mill_id'];
@@ -480,13 +480,10 @@ D('gstr1', 'GST', 'GSTR-1', { roles: FIN, money: true, totals: ['n', 'taxable', 
   cols: [{ k: 'section', l: 'Section', t: 't' }, { k: 'n', l: 'Invoices', t: 'i' }, { k: 'taxable', l: 'Taxable Rs', t: 'rs' }, { k: 'igst', l: 'IGST Rs', t: 'rs' }, { k: 'cgst', l: 'CGST Rs', t: 'rs' }, { k: 'sgst', l: 'SGST Rs', t: 'rs' }, { k: 'tax', l: 'Total Tax Rs', t: 'rs' }],
   rows: async x => {
     const inv = await gstSec(x, x.from, x.to), cn = await all(x.db, `SELECT c.taxable, c.cgst, c.sgst, c.igst FROM yj_credit_notes c WHERE c.cancelled=0 AND c.date>=? AND c.date<=?`, x.from, x.to);
-    // interest debit notes: tax split by the company and customer states (same split as the GST screen)
-    const s = await getSettings(x.db), co = await first(x.db, "SELECT state_code FROM yj_company WHERE id='YJ'") || {};
-    const nrows = await all(x.db, `SELECT n.amount, p.state_code, p.gstin FROM yj_interest_notes n LEFT JOIN yj_parties p ON p.id=n.party_id WHERE n.status='posted' AND n.date>=? AND n.date<=?`, x.from, x.to);
-    const notes = nrows.map(n => {
-      const t = calc.gstSplit({ taxable: n.amount, gstBp: s.interest_gst_bp | 0, fromState: co.state_code || '24', toState: n.state_code || calc.stateOfGstin(n.gstin) || co.state_code || '24' });
-      return { taxable: n.amount, cgst: t.cgst, sgst: t.sgst, igst: t.igst };
-    });
+    // interest debit notes: the tax each note was made with (YM10: stored on the note, or its ledger lines for an old note; never today's setting)
+    const nrows = await all(x.db, `SELECT n.id, n.amount FROM yj_interest_notes n WHERE n.status='posted' AND n.date>=? AND n.date<=?`, x.from, x.to);
+    const ntax = await interestNoteTax(x.db, nrows);
+    const notes = nrows.map(n => { const t = ntax.get(n.id); return { taxable: n.amount, cgst: t.cgst, sgst: t.sgst, igst: t.igst }; });
     const mk = (label, list, sign) => ({ section: label, n: list.length, taxable: sign * sum(list, 'taxable'), igst: sign * sum(list, 'igst'), cgst: sign * sum(list, 'cgst'), sgst: sign * sum(list, 'sgst'), tax: sign * (sum(list, 'igst') + sum(list, 'cgst') + sum(list, 'sgst')) });
     return [mk('B2B (customer with GSTIN)', inv.filter(i => i.gstin), 1), mk('B2C (no GSTIN)', inv.filter(i => !i.gstin), 1), mk('Interest debit notes', notes, 1), mk('Credit notes (B2B and B2C)', cn, -1)];
   },
@@ -500,9 +497,8 @@ D('gstr3b', 'GST', 'GSTR-3B', { roles: FIN, money: true, totals: [],
     const pb = await all(x.db, "SELECT taxable, cgst, sgst, igst FROM yj_purchase_bills WHERE cancelled=0 AND type IN ('grey','mill','jobber','expense','rm') AND bill_date>=? AND bill_date<=?", x.from, x.to);
     // outward supplies are net of sales returns (credit notes), as on the GST screen
     // interest debit notes are outward supplies too (same split as the GST screen and GSTR-1)
-    const s3 = await getSettings(x.db), co3 = await first(x.db, "SELECT state_code FROM yj_company WHERE id='YJ'") || {};
-    const inotes = await all(x.db, `SELECT n.amount, p.state_code, p.gstin FROM yj_interest_notes n LEFT JOIN yj_parties p ON p.id=n.party_id WHERE n.status='posted' AND n.date>=? AND n.date<=?`, x.from, x.to);
-    const nt = inotes.map(n => calc.gstSplit({ taxable: n.amount, gstBp: s3.interest_gst_bp | 0, fromState: co3.state_code || '24', toState: n.state_code || calc.stateOfGstin(n.gstin) || co3.state_code || '24' }));
+    const inotes = await all(x.db, `SELECT n.id, n.amount FROM yj_interest_notes n WHERE n.status='posted' AND n.date>=? AND n.date<=?`, x.from, x.to);
+    const ntax3 = await interestNoteTax(x.db, inotes), nt = inotes.map(n => ntax3.get(n.id));   // YM10: the stored tax of each note
     const ev = await all(x.db, "SELECT taxable, cgst, sgst, igst FROM yj_vouchers WHERE vtype='expense' AND status='posted' AND date>=? AND date<=?", x.from, x.to);   // GST on expense vouchers is ITC too
     const pbAll = pb.concat(ev);
     const o = { taxable: sum(inv, 'taxable') - sum(cn, 'taxable') + sum(inotes, 'amount'), igst: sum(inv, 'igst') - sum(cn, 'igst') + sum(nt, 'igst'), cgst: sum(inv, 'cgst') - sum(cn, 'cgst') + sum(nt, 'cgst'), sgst: sum(inv, 'sgst') - sum(cn, 'sgst') + sum(nt, 'sgst') }, itc = { taxable: sum(pbAll, 'taxable'), igst: sum(pbAll, 'igst'), cgst: sum(pbAll, 'cgst'), sgst: sum(pbAll, 'sgst') };
