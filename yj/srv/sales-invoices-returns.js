@@ -105,8 +105,11 @@ async function prepareInvoice(c, b) {
   const interest_bp = V.int(b, 'interest_bp', { def: cu.interest_bp || 0, max: 10000, label: 'Interest' });
   const broker_id = V.id(b, 'broker_id'), brokerRow = broker_id ? await party(c.db, broker_id) : null;
   if (broker_id && !brokerRow) throw err(400, 'Broker not found');
+  if (broker_id && !brokerRow.is_broker) throw err(400, brokerRow.name + ' is not marked as a broker (mark it in Party Master first)');
   const brokerage_bp = V.int(b, 'brokerage_bp', { def: brokerRow ? brokerRow.brokerage_bp || 0 : 0, max: 10000, label: 'Brokerage %' });
   const bank_id = V.id(b, 'bank_id'), transport_id = V.id(b, 'transport_id');
+  if (transport_id) { const tr = await party(c.db, transport_id); if (!tr || !tr.is_transport) throw err(400, 'Transport is not valid (mark it in Party Master first)'); }
+  if (bank_id && !(await first(c.db, 'SELECT id FROM yj_banks WHERE id=?', bank_id))) throw err(400, 'Bank not found');
   const toState = stateOf(cu, co ? co.state_code : '24');
   const p = priceLines(groups, overrides, co, toState);
   if (p.taxable <= 0) throw err(400, 'Invoice amount must be more than zero');
@@ -275,6 +278,7 @@ async function setEway(c) {
   const eway_no = V.str(c.body, 'eway_no', { req: true, max: 20, label: 'E-way Bill no' });
   if (!/^[0-9]{12}$/.test(eway_no)) throw err(400, 'E-way Bill no must be 12 digits');
   const eway_date = V.date(c.body, 'eway_date', {}), eway_valid = V.date(c.body, 'eway_valid', {});
+  if (eway_date && eway_valid && eway_valid < eway_date) throw err(400, 'E-way Bill valid till is before the e-way date');
   await batch(c.db, [upd(c, 'yj_invoices', inv.id, { eway_no, eway_date: eway_date || null, eway_valid: eway_valid || null, eway_status: 'done' }),
     audit(c, { action: 'edit', screen: SCREEN_INV, tbl: 'yj_invoices', row_id: inv.id, doc_no: inv.invoice_no, old: { eway_no: inv.eway_no }, new: { eway_no } })]);
   return { ok: 1 };
@@ -318,6 +322,7 @@ async function prepareCredit(c, b) {
   const inv = await mustGet(c.db, 'yj_invoices', V.id(b, 'invoice_id', { req: true, label: 'Invoice' }), 'Invoice');
   if (inv.status !== 'posted') throw err(409, 'Invoice is cancelled: no credit note can be made on it');
   const date = V.date(b, 'date', { req: true, label: 'Date' });
+  if (date < inv.date) throw err(400, 'Credit note date is before the invoice date (' + calc.dmy(inv.date) + ')');
   const kind = V.one(b, 'kind', ['return', 'rate_diff', 'quality'], { def: 'return', label: 'Kind' });
   const reason = V.str(b, 'reason', { req: !c.preview, max: 200, label: 'Reason' }); // the totals show before the reason is chosen
   const remarks = V.str(b, 'remarks', { max: 500, label: 'Remarks' });
@@ -358,6 +363,9 @@ async function prepareCredit(c, b) {
   let taxable = 0, cgst = 0, sgst = 0, igst = 0;
   for (const l of out) { const sp = calc.gstSplit({ taxable: l.amount, gstBp: l.gst_bp, fromState, toState }); l.cgst = sp.cgst; l.sgst = sp.sgst; l.igst = sp.igst; taxable += l.amount; cgst += sp.cgst; sgst += sp.sgst; igst += sp.igst; }
   const tax = cgst + sgst + igst, ro = calc.roundOff(taxable + tax), total = ro.rounded;
+  // all credit notes on this invoice together can not pass the invoice total (Rs 1 allowed for round-off between the lines)
+  const prior = await first(c.db, 'SELECT COALESCE(SUM(total),0) AS t FROM yj_credit_notes WHERE invoice_id=? AND cancelled=0', inv.id);
+  if (prior.t + total > inv.total + 100) throw err(400, 'Credit notes on this invoice would be more than the invoice total: Rs ' + calc.fmtRs(Math.max(0, inv.total - prior.t)) + ' is left to credit');
   const bal = await first(c.db, "SELECT b.id AS id FROM yj_bills b WHERE b.doc_type='invoice' AND b.doc_id=? AND b.cancelled=0", inv.id);
   const pending = bal ? await billPending(c.db, bal.id) : 0;
   return { inv, cu, co, date, kind, reason, remarks, lines: out, roll_count: out.filter(l => l.roll_id).length, mtr: soldMtr,
