@@ -170,8 +170,45 @@ async function tkPplSheet(sel, cb) { let list; try { list = await tkPeople(); } 
     : '<p class="note">No users yet. An admin adds users in Admin Panel → Users & PIN.</p>';
   $('tkPplDlg').showModal(); }
 
+/* ---------- speak to type (New task): the browser's own speech recognition; the button is hidden where the browser has none ---------- */
+const TKM = { rec: null, el: null, btn: null };
+const TKMLANG = ['gu-IN', 'hi-IN', 'en-IN'];
+const tkMicApi = () => window.SpeechRecognition || window.webkitSpeechRecognition || null;
+function tkMicLang() { let v = ''; try { v = localStorage.getItem('tkMicLang') || ''; } catch (e) { /* no storage: the default */ }
+  if (TKMLANG.includes(v)) return v;
+  let app = ''; try { app = JSON.parse(localStorage.getItem('erpLang') || '""') || ''; } catch (e) { app = ''; } // the app's language, when one was chosen on this device
+  return app === 'hi' ? 'hi-IN' : app === 'en' ? 'en-IN' : 'gu-IN'; }
+const tkMicMsg = m => { const e = $('tkNErr'); e.textContent = m; if (m && e.scrollIntoView) e.scrollIntoView({ block: 'center' }); }; // the form's own error line, brought into view on a phone
+function tkMicUi(on) { const b = TKM.btn, el = TKM.el; if (b) { b.setAttribute('aria-pressed', on ? 'true' : 'false'); const l = on ? 'Stop listening' : b.dataset.lb || ''; b.setAttribute('aria-label', l); b.title = l; } if (el) el.classList.toggle('tk-lis', !!on); }
+function tkMicDrop(rec) { rec.onresult = rec.onerror = rec.onend = null; if (TKM.rec === rec) { tkMicUi(false); if (TKM.el && TKM.onType) TKM.el.removeEventListener('input', TKM.onType); TKM.rec = TKM.el = TKM.btn = TKM.onType = null; } }
+function tkMicStop(now) { const r = TKM.rec; if (!r) return; // now: at once, what is being heard is dropped; else the last words still arrive
+  if (now) { tkMicDrop(r); try { r.abort(); } catch (e) { /* already stopped */ } } else { tkMicUi(false); try { r.stop(); } catch (e) { tkMicDrop(r); } } }
+const TKMERR = { 'not-allowed': 'The microphone is not allowed. Allow it for this site in the browser settings, then try again.', 'service-not-allowed': 'The microphone is not allowed. Allow it for this site in the browser settings, then try again.',
+  'audio-capture': 'No microphone was found.', network: 'Speaking needs the internet. Check the connection and try again.', 'no-speech': 'Nothing was heard. Press the microphone and speak again.',
+  'language-not-supported': 'This browser cannot listen in this language. Choose another language.' };
+function tkMicStart(btn) { const Api = tkMicApi(), el = $(btn.dataset.mic); if (!Api || !el) return;
+  if (TKM.rec && TKM.btn === btn && btn.getAttribute('aria-pressed') === 'true') return tkMicStop(false); // the same button again stops it
+  tkMicStop(true); tkMicMsg('');
+  const rec = new Api(), max = el.maxLength > 0 ? el.maxLength : 5000;
+  rec.lang = TKMLANG.includes($('tkMicLang').value) ? $('tkMicLang').value : tkMicLang(); rec.interimResults = true; rec.maxAlternatives = 1;
+  rec.continuous = el.id === 'tkNDesc' && !/Android/i.test(navigator.userAgent); // long text keeps listening; Android Chrome repeats words in that mode, so it listens one sentence at a time there
+  const a = el.selectionStart == null ? el.value.length : el.selectionStart, z = el.selectionEnd == null ? a : el.selectionEnd, v0 = el.value; // the spoken words go where the cursor is
+  const head = v0.slice(0, a), tail = v0.slice(z); let mine = '';
+  const put = txt => { txt = String(txt || '').replace(/\s+/g, ' ').trim(); const sp1 = txt && head && !/\s$/.test(head) ? ' ' : '', sp2 = txt && tail && !/^\s/.test(tail) ? ' ' : '';
+    const room = Math.max(0, max - head.length - tail.length - sp1.length - sp2.length), full = txt.length > room; if (full) txt = txt.slice(0, room); // the field's length limit holds for spoken text too
+    mine = head + (txt ? sp1 + txt + sp2 : '') + tail; el.value = mine; const c = head.length + (txt ? sp1.length + txt.length : 0); try { el.setSelectionRange(c, c); } catch (e) { /* not focused */ }
+    el.dispatchEvent(new Event('input', { bubbles: true })); return full; };
+  rec.onresult = ev => { let fin = '', mid = ''; for (let i = 0; i < ev.results.length; i++) { const r = ev.results[i], t = r[0] ? r[0].transcript : ''; if (r.isFinal) fin += (fin ? ' ' : '') + t; else mid += t; }
+    if (put(fin + (fin && mid ? ' ' : '') + mid)) { tkMicMsg('This box is full: no more text fits.'); tkMicStop(false); } };
+  rec.onerror = ev => { const c = ev && ev.error; if (c === 'aborted') return; tkMicMsg(TKMERR[c] || 'Speaking did not work. Try again, or type the text.'); };
+  rec.onend = () => tkMicDrop(rec);
+  const onType = () => { if (TKM.rec === rec && el.value !== mine) tkMicStop(true); }; // typing in the box ends listening and keeps what was typed
+  TKM.rec = rec; TKM.el = el; TKM.btn = btn; TKM.onType = onType; el.addEventListener('input', onType); mine = v0;
+  try { rec.start(); tkMicUi(true); } catch (e) { tkMicDrop(rec); tkMicMsg('Speaking did not work. Try again, or type the text.'); } }
+function tkMicInit() { const has = !!tkMicApi(); for (const b of $('tkNewDlg').querySelectorAll('.tk-mic')) { b.hidden = !has; if (!b.dataset.lb) b.dataset.lb = b.getAttribute('aria-label'); } $('tkMicLangBox').hidden = !has; if (has) $('tkMicLang').value = tkMicLang(); }
+
 /* ---------- new task ---------- */
-function tkNewOpen() { TK.nw = { ass: [], items: [], pri: 'normal', rep: 'never', st: 'todo' }; $('tkNewForm').reset(); $('tkNErr').textContent = ''; tkNewDraw(); $('tkNewDlg').showModal(); $('tkNT').focus(); }
+function tkNewOpen() { TK.nw = { ass: [], items: [], pri: 'normal', rep: 'never', st: 'todo' }; $('tkNewForm').reset(); $('tkNErr').textContent = ''; tkMicInit(); tkNewDraw(); $('tkNewDlg').showModal(); $('tkNT').focus(); }
 function tkNewDraw() { const n = TK.nw; if (!n) return;
   if ($('tkNRep') && $('tkNRep').value) n.rep = $('tkNRep').value; // CT69: a repeat chosen in the form is kept when the form is drawn again
   $('tkNAss').innerHTML = n.ass.map(a => `<span class="tk-chip">${tkAv(a)} ${esc(a.name)} <button type="button" data-nrma="${esc(a.uid)}" aria-label="Remove ${esc(a.name)}">✕</button></span>`).join('') || '<span class="muted">No one yet</span>';
@@ -179,7 +216,7 @@ function tkNewDraw() { const n = TK.nw; if (!n) return;
   $('tkNItems').innerHTML = n.items.map((x, i) => `<li><span>${esc(x)}</span><button type="button" class="tk-x" data-nrmi="${i}" aria-label="Remove item">✕</button></li>`).join('');
   $('tkNPj').innerHTML = `<option value="">No project</option>` + TK.projects.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join(''); $('tkNPj').value = n.proj || ''; // CT18: kept in the form's state
   $('tkNRep').innerHTML = Object.keys(TKR).map(r => `<option value="${r}">${esc(TKR[r])}</option>`).join(''); $('tkNRep').value = n.rep; }
-async function tkNewSave(e) { e.preventDefault(); const n = TK.nw, title = $('tkNT').value.trim();
+async function tkNewSave(e) { e.preventDefault(); tkMicStop(true); const n = TK.nw, title = $('tkNT').value.trim();
   if (!title) { $('tkNErr').textContent = 'Enter a title for the task.'; return $('tkNT').focus(); }
   const b = { title, assignees: n.ass.map(a => a.uid), due: $('tkND').value || '', due_time: $('tkNTm').value || '', priority: n.pri, status: n.st,
     project_id: $('tkNPj').value || '', repeat: $('tkNRep').value || 'never', description: $('tkNDesc').value.trim(), items: n.items.slice(), source: 'manual' };
@@ -233,6 +270,7 @@ function tkDetOp(el) { /* detail changes: a single field each */
     if (t.id === 'tkDel') { if (!t.dataset.armed) { t.dataset.armed = '1'; t.textContent = 'Tap again to delete'; setTimeout(() => { if (t.isConnected) { delete t.dataset.armed; t.textContent = 'Delete'; } }, 4000); return; } // CT71: armed for 4 seconds only
       const id = TK.open; return tkOnce('del:' + id, () => tkPost('delete', { id }).then(async () => { TK.open = ''; TK.det = null; toast('Task deleted'); await tkLoad(true); }).catch(x => toast(tkErr(x)))); }
     /* new task form */
+    if (t.dataset.mic) return tkMicStart(t);
     if (t.dataset.npr) { TK.nw.pri = t.dataset.npr; return tkNewDraw(); }
     if (t.dataset.nrma) { TK.nw.ass = TK.nw.ass.filter(a => a.uid !== t.dataset.nrma); return tkNewDraw(); }
     if (t.dataset.nrmi) { TK.nw.items.splice(+t.dataset.nrmi, 1); return tkNewDraw(); }
@@ -254,7 +292,8 @@ function tkDetOp(el) { /* detail changes: a single field each */
     q.addEventListener('input', () => { const s = q.value.trim().toLowerCase(); [...L.children].forEach(l => { l.hidden = !!s && !(l.textContent || '').toLowerCase().includes(s); }); });
     L.addEventListener('change', e => { if (e.target.checked && L.querySelectorAll('input:checked').length > 20) { e.target.checked = false; toast('A task can have 20 people at most.'); } }); } // CT102: the same 20 as the server
   $('tkNewDlg').addEventListener('click', e => { if (e.target === $('tkNewDlg')) { $('tkNewDlg').close(); TK.nw = null; } });
-  $('tkNewDlg').addEventListener('close', () => { TK.nw = null; }); // Escape closes it too: the draft is not kept
+  $('tkNewDlg').addEventListener('close', () => { tkMicStop(true); TK.nw = null; });
+  $('tkNewDlg').addEventListener('change', e => { if (e.target.id !== 'tkMicLang') return; try { localStorage.setItem('tkMicLang', e.target.value); } catch (x) { /* kept for this visit only */ } tkMicStop(true); }); // the speaking language is remembered on this device // Escape closes it too: the draft is not kept
   $('tkPplDlg').addEventListener('click', e => { if (e.target === $('tkPplDlg')) $('tkPplDlg').close(); });
   addEventListener('hashchange', () => { if (tab === 'tasks' && TK.ready) tkLoad(true); }); // CT93: the first visit is loaded by VIEWS.tasks, not twice
   setInterval(() => { if (tab === 'tasks' && !document.hidden && TK.ready && !TK.busy) tkLoad(true); }, 60000);
