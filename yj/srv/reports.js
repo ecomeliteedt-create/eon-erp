@@ -634,7 +634,8 @@ D('cashflow', 'MIS', 'Cash-flow next 30 days', { asOn: true, roles: FIN, money: 
       const past = c.cheque_date < x.asOn;
       if (past && c.status !== 'in_hand') continue;
       const i = past ? 0 : wk(c.cheque_date);
-      if (c.direction === 'received') rows[i].pdcIn += c.amount; else rows[i].pdcOut += c.amount;
+      // an issued cheque is already credited to the bank in the books (the running balance starts from it): not taken out again
+      if (c.direction === 'received') rows[i].pdcIn += c.amount;
     }
     let run = cash ? cash.b : 0;
     return rows.map(r => { const net = r.recv + r.pdcIn - r.pay - r.pdcOut; run += net; return { ...r, net, run }; });

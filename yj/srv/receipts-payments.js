@@ -240,6 +240,7 @@ async function adjust(c, vt) {
   if (!LIVE.includes(v.status)) throw err(409, LABEL[vt] + ' is ' + v.status);
   const rem = await onAccountOf(c.db, v);
   const date = V.date(c.body, 'date', { def: c.today });
+  if (date < v.date) throw err(400, 'The adjustment cannot be dated before the ' + LABEL[vt].toLowerCase() + ' of ' + calc.dmy(v.date));
   await checkLock(c, date);
   const req = V.arr(c.body, 'bills', { req: true, max: 300, label: 'Bills' }).map(r => ({ bill_id: V.id(r, 'bill_id', { req: true, label: 'Bill' }), amount: V.int(r, 'amount', { req: true, min: 1, label: 'Amount' }) }));
   const total = req.reduce((t, r) => t + r.amount, 0);
@@ -283,6 +284,7 @@ async function clearCheque(c) {
   const ok = ch.direction === 'received' ? ch.status === 'deposited' : ['in_hand', 'deposited'].includes(ch.status);
   if (!ok) throw err(409, ch.status === 'cleared' ? 'The cheque is already cleared' : 'This cheque cannot be marked cleared now');
   const date = V.date(c.body, 'date', { def: c.today });
+  if (ch.deposit_date && date < ch.deposit_date) throw err(400, 'The cheque was deposited on ' + calc.dmy(ch.deposit_date) + '. It cannot clear before that day');
   await batch(c.db, [upd(c, 'yj_cheques', ch.id, { status: 'cleared', clear_date: date }),
     audit(c, { action: 'clear', screen: 'PDC / Cheque Register', tbl: 'yj_cheques', row_id: ch.id, doc_no: ch.cheque_no, new: { clear_date: date } })]);
   return { ok: true };
@@ -297,6 +299,7 @@ async function returnCheque(c) {
   const v = await mustGet(c.db, 'yj_vouchers', ch.voucher_id, 'Voucher');
   if (!LIVE.includes(v.status)) throw err(409, 'This entry is ' + v.status);
   const b = c.body, date = V.date(b, 'return_date', { req: true, label: 'Return date' });
+  if (ch.deposit_date && date < ch.deposit_date) throw err(400, 'The cheque was deposited on ' + calc.dmy(ch.deposit_date) + '. It cannot be returned before that day');
   await checkLock(c, date);
   // the reversal takes the receipt's own postings back: its date and the deposit date must be open too
   await checkLock(c, v.date);
