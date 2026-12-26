@@ -95,6 +95,10 @@ async function readBill(c, old) {
     if (l.weaver_id !== weaver_id) throw err(400, 'Lot ' + l.lot_no + ' is of another weaver. One bill = one weaver.');
     if (!(l.bill_status === 'pending' || (old && l.bill_id === old.id))) throw err(409, 'Lot ' + l.lot_no + ' already has a bill');
     x.lot = l; }
+  // one bill = one broker: the picked lots may not carry two different brokers (lots with no broker are fine)
+  const brokers = [...new Set(lines.map(x => x.lot.broker_id).filter(Boolean))];
+  if (brokers.length > 1) throw err(400, 'The picked lots carry different brokers. One bill = one broker. Pick lots of one broker only.');
+  const broker_id = brokers[0] || null;
   const dup = await first(c.db, "SELECT id FROM yj_purchase_bills WHERE party_id=? AND type='grey' AND cancelled=0 AND LOWER(bill_no)=LOWER(?) AND id<>?", weaver_id, bill_no, old ? old.id : '');
   if (dup) throw err(409, 'Invoice No ' + bill_no + ' इस weaver का पहले चढ़ चुका है। एक weaver का वही Invoice No दोबारा नहीं।', { field: 'bill_no' });
   const mtr = lines.reduce((s, x) => s + x.mtr, 0), inward_mtr = lines.reduce((s, x) => s + x.lot.total_mtr, 0);
@@ -106,7 +110,7 @@ async function readBill(c, old) {
   let tds = 0, t = null;
   if (tds_on) { t = await tdsFor(c, { party_id: weaver_id, section: await tdsSection(c), base: taxable, date: bill_date, exclude_src_id: old ? old.id : '' }); tds = t.applies ? t.amount : 0; }
   const credit_days = await creditDaysOf(c, w);
-  return { weaver: w, weaver_id, bill_no, bill_date, rate, gst_bp, round_off, remarks, scan_file, lines, mtr, inward_mtr, taxable, g, total, tds, t, net: total - tds, credit_days, due_date: calc.dueDate(bill_date, credit_days), hsn: lines[0].lot.hsn || null };
+  return { weaver: w, weaver_id, bill_no, bill_date, rate, gst_bp, round_off, remarks, scan_file, lines, mtr, inward_mtr, taxable, g, total, tds, t, net: total - tds, credit_days, due_date: calc.dueDate(bill_date, credit_days), hsn: lines[0].lot.hsn || null, broker_id };
 }
 const billRow = d => ({ type: 'grey', party_id: d.weaver_id, bill_no: d.bill_no, bill_date: d.bill_date, mtr: d.mtr, rate: d.rate, hsn: d.hsn, gst_bp: d.gst_bp, taxable: d.taxable, cgst: d.g.cgst, sgst: d.g.sgst, igst: d.g.igst,
   round_off: d.round_off, total: d.total, tds_section: d.tds ? d.t.section : null, tds_bp: d.tds ? d.t.bp : 0, tds: d.tds, dn_amount: 0, net_payable: d.net, credit_days: d.credit_days, due_date: d.due_date, scan_file: d.scan_file, remarks: d.remarks || null });
@@ -129,7 +133,7 @@ async function createBill(c) {
   need(c, 'owner', 'accountant');
   const d = await readBill(c, null), id = newId('pb');
   d.lines.forEach(x => { x.inward_rate = x.lot.rate; });
-  const reg = bill(c, { side: 'P', party_id: d.weaver_id, doc_type: 'weaver_bill', doc_id: id, doc_no: d.bill_no, doc_date: d.bill_date, credit_days: d.credit_days, amount: d.net, broker_id: d.lines[0].lot.broker_id || null, itc: d.g.tax });
+  const reg = bill(c, { side: 'P', party_id: d.weaver_id, doc_type: 'weaver_bill', doc_id: id, doc_no: d.bill_no, doc_date: d.bill_date, credit_days: d.credit_days, amount: d.net, broker_id: d.broker_id, itc: d.g.tax });
   const lotStmts = d.lines.map(x => upd(c, 'yj_grey_lots', x.lot_id, { bill_status: 'received', bill_id: id, rate: d.rate }, "bill_status='pending' AND cancelled=0"));
   let res;
   try {
@@ -167,8 +171,8 @@ async function editBill(c) {
   d.lines.forEach(x => { x.inward_rate = prevBy.has(x.lot_id) ? prevBy.get(x.lot_id).inward_rate : x.lot.rate; });
   const now = new Set(d.lines.map(x => x.lot_id)), gone = prev.filter(p => !now.has(p.lot_id));
   const rates = new Map([...gone.map(p => [p.lot_id, p.inward_rate]), ...d.lines.map(x => [x.lot_id, d.rate])]);
-  const regSet = { doc_no: d.bill_no, doc_date: d.bill_date, credit_days: d.credit_days, due_date: d.due_date, amount: d.net, itc: d.g.tax };
-  const regNew = reg ? null : bill(c, { side: 'P', party_id: d.weaver_id, doc_type: 'weaver_bill', doc_id: id, doc_no: d.bill_no, doc_date: d.bill_date, credit_days: d.credit_days, amount: d.net, itc: d.g.tax });
+  const regSet = { doc_no: d.bill_no, doc_date: d.bill_date, credit_days: d.credit_days, due_date: d.due_date, amount: d.net, itc: d.g.tax, broker_id: d.broker_id };
+  const regNew = reg ? null : bill(c, { side: 'P', party_id: d.weaver_id, doc_type: 'weaver_bill', doc_id: id, doc_no: d.bill_no, doc_date: d.bill_date, credit_days: d.credit_days, amount: d.net, broker_id: d.broker_id, itc: d.g.tax });
   try {
     await batch(c.db, [await undoBill(c, id, false),
       gone.map(p => upd(c, 'yj_grey_lots', p.lot_id, { bill_status: 'pending', bill_id: null, rate: p.inward_rate })),
