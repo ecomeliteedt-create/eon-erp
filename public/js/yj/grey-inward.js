@@ -60,7 +60,7 @@
         + `<div class="tool card">${YJ.seg('bill', [['all', 'All', live.length], ['received', 'Bill Received', kp.bill_received], ['pending', 'Bill Pending', kp.bill_pending]], st.bill)}
            ${YJ.search('q', st.q, 'Search lot, weaver, challan, invoice')}
            <div class="acts">${canEdit() ? '<button data-act="lotnew" class="b-ind">+ Grey Inward</button>' : ''}${canPost() ? '<button data-act="attach">Attach Bill</button>' : ''}<button data-act="tplist">TP list</button><button class="b-pdf" data-act="xls">Export Excel</button></div></div>`
-        + `<div class="card">${YJ.table('grey', cols, list, { max: '62vh', empty: live.length ? 'No lot matches this filter.' : 'No grey stock yet. Press + Grey Inward to enter the weaver goods.' })}</div>`
+        + `<div class="card">${YJ.table('grey', cols, list, { max: '62vh', pager: YJ.pagerOf(st), empty: live.length ? 'No lot matches this filter.' : 'No grey stock yet. Press + Grey Inward to enter the weaver goods.' })}</div>`
         + `<p class="note" style="margin-top:8px">Bill Pending count (${kp.bill_pending}) = KPI card = Pending Weaver Bills list. Lot No opens the lot.</p>`;
     });
   } });
