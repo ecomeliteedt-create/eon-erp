@@ -600,7 +600,10 @@ D('cashflow', 'MIS', 'Cash-flow next 30 days', { asOn: true, roles: FIN, money: 
 D('brokerage', 'MIS', 'Broker commission', { roles: FIN, money: true, totals: ['invoices', 'sale', 'comm', 'tds', 'net'],
   cols: [{ k: 'broker', l: 'Broker', t: 't' }, { k: 'invoices', l: 'Invoices', t: 'i' }, { k: 'sale', l: 'Sale Rs', t: 'rs' }, { k: 'comm', l: 'Commission Rs', t: 'rs' }, { k: 'tds', l: 'TDS 194H Rs', t: 'rs' }, { k: 'net', l: 'Net Payable Rs', t: 'rs' }],
   rows: async x => {
-    const rs = await all(x.db, `SELECT broker_id, COUNT(*) AS n, SUM(taxable) AS sale, SUM(brokerage) AS comm FROM yj_invoices WHERE status<>'cancelled' AND broker_id IS NOT NULL AND date>=? AND date<=? GROUP BY broker_id`, x.from, x.to);
+    // commission is net of what the sales returns took back (yj_credit_note_broker); sale is the invoice value as before
+    const rs = await all(x.db, `WITH rv AS (SELECT r.invoice_id AS invoice_id, SUM(r.brokerage_rev) AS rev FROM yj_credit_note_broker r JOIN yj_credit_notes n ON n.id=r.cn_id WHERE n.cancelled=0 GROUP BY r.invoice_id)
+      SELECT i.broker_id AS broker_id, COUNT(*) AS n, SUM(i.taxable) AS sale, SUM(i.brokerage - COALESCE(rv.rev, 0)) AS comm FROM yj_invoices i LEFT JOIN rv ON rv.invoice_id=i.id
+      WHERE i.status<>'cancelled' AND i.broker_id IS NOT NULL AND i.date>=? AND i.date<=? GROUP BY i.broker_id`, x.from, x.to);
     const out = [];
     for (const r of rs) {
       const t = await tdsFor(x.c, { party_id: r.broker_id, section: '194H', base: r.comm, date: x.to }).catch(() => ({ amount: 0 }));
