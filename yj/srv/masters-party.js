@@ -389,6 +389,7 @@ async function partyImport(c) {
       if (again) {
         // the details come from the party's first line: a later line may repeat them (an export does) but not change them
         const f1 = firstLine.get(old.id) || {};
+        if (cell(f1.name).replace(/\s+/g, ' ').toLowerCase() !== name.toLowerCase()) throw err(400, 'GSTIN ' + gst + ' is on an earlier line as ' + cell(f1.name) + ' (another name here): one GSTIN is one party');
         const differs = Object.keys(x).some(k => !k.startsWith('op_') && k !== 'name' && cell(x[k]).toUpperCase() !== cell(f1[k]).toUpperCase());
         if (differs) throw err(400, 'Party ' + name + ' is on an earlier line of this file. Its details are taken from that line: only the opening bill can be given here');
       }

@@ -50,7 +50,13 @@ async function processIn(c, old) {
   const b = c.body, name = clean(V.str(b, 'name', { req: true, max: 80, label: 'Process name' }));
   await unique(c.db, 'yj_processes', 'name', name, old && old.id, 'Process');
   const hsn = hsnIn(b), h = await hsnRow(c.db, hsn);
-  const row = { name, for_type: V.one(b, 'for_type', ['mill', 'job'], { def: old ? old.for_type : 'mill', label: 'For' }), hsn: hsn || null,
+  const for_type = V.one(b, 'for_type', ['mill', 'job'], { def: old ? old.for_type : 'mill', label: 'For' });
+  // a process that a mill / jobber rate or a challan uses keeps its type (a mill rate on a job process would be wrong)
+  if (old && for_type !== old.for_type) {
+    const n = await cnt(c.db, 'yj_party_rates WHERE process_id=?', old.id) + await cnt(c.db, 'yj_mill_challans WHERE process_id=?', old.id) + await cnt(c.db, 'yj_job_challans WHERE process_id=?', old.id);
+    if (n) throw err(409, 'Process ' + old.name + ' is in use (' + n + ' rate or challan): its type cannot change from ' + (old.for_type === 'job' ? 'Job' : 'Mill') + ' to ' + (for_type === 'job' ? 'Job' : 'Mill'));
+  }
+  const row = { name, for_type, hsn: hsn || null,
     gst_bp: b.gst_bp == null || b.gst_bp === '' ? (h ? h.gst_bp : old ? old.gst_bp : 500) : gstIn(b, 500) };
   // a godown user never sees or sets a rate
   if (canMoney(c.u)) row.rate = V.int(b, 'rate', { max: 100000000, def: old ? old.rate : 0, label: 'Default rate' }); else if (!old) row.rate = 0;
@@ -159,6 +165,7 @@ const rackRoutes = master({ path: 'racks', table: 'yj_racks', prefix: 'rk', labe
     if (!gd.active && (!old || old.godown_id !== godown_id)) throw err(409, 'Godown ' + gd.name + ' is switched off. Switch it on before adding a rack.');
     const d = await first(c.db, 'SELECT id FROM yj_racks WHERE godown_id=? AND lower(name)=lower(?)', godown_id, name); if (d && d.id !== (old && old.id)) throw err(409, 'Rack "' + name + '" is already there in this godown');
     if (old && old.godown_id !== godown_id && await cnt(c.db, `yj_rolls WHERE rack_id=? AND ${IN_GODOWN}`, old.id)) throw err(409, 'Rolls are lying on this rack. It cannot move to another godown.');
+    if (old && old.godown_id !== godown_id && await cnt(c.db, "yj_grey_tps t JOIN yj_grey_lots l ON l.id=t.lot_id WHERE t.stage='grey' AND l.cancelled=0 AND COALESCE(t.rack_id, l.rack_id)=?", old.id)) throw err(409, 'Grey pieces are lying on this rack. It cannot move to another godown.');
     return { name, godown_id };
   },
   canOff: async (c, r) => { const n = await cnt(c.db, `yj_rolls WHERE rack_id=? AND ${IN_GODOWN}`, r.id); if (n) throw err(409, n + ' roll(s) are lying on rack ' + r.name + '. Transfer them first.');
@@ -307,6 +314,7 @@ async function ledgerIn(c, old) {
   const group_id = V.id(b, 'group_id', { req: true, label: 'Group' }), group = await mustGet(c.db, 'yj_ledger_groups', group_id, 'Group');
   if (!group.parent_id) throw err(400, 'Choose a group under ' + group.name + ', not ' + group.name + ' itself');
   if (sys && group_id !== old.group_id) throw err(409, 'The group of a system ledger cannot be changed');
+  if (old && !sys && group_id !== old.group_id && await first(c.db, 'SELECT id FROM yj_banks WHERE ledger_id=?', old.id)) throw err(409, 'This is the ledger of a bank account: its group stays Bank Accounts');
   // cash / bank kind follows the group (so the ledger shows in receipt / payment pickers); a system ledger keeps its kind
   let kind = old ? old.kind : null;
   if (!sys) { kind = group_id === 'G_CASH' ? 'cash' : group_id === 'G_BANK' ? 'bank' : (old && (old.kind === 'cash' || old.kind === 'bank') ? null : kind); }
