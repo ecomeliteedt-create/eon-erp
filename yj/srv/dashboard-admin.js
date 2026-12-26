@@ -222,6 +222,9 @@ async function lockSet(c) {
   const s = await c.settings(), date = V.date(c.body, 'date', { def: '' });
   if (date && date > c.today) throw err(400, 'Lock date cannot be in the future');
   if (date && date < s.books_start) throw err(400, 'Lock date cannot be before the books start (' + calc.dmy(s.books_start) + ')');
+  // a closed year stays closed: the lock cannot go back before its end (or be taken off) while it is closed
+  const lastClosed = await first(c.db, 'SELECT fy FROM yj_year_close ORDER BY fy DESC LIMIT 1');
+  if (lastClosed) { const end = fyEnd(lastClosed.fy).end; if (date < end) throw err(409, 'Year ' + lastClosed.fy + ' is closed: the period lock cannot go back before ' + calc.dmy(end)); }
   if (date === (s.lock_date || '')) return { ok: true, lock_date: date };
   await batch(c.db, [setSetting(c, 'lock_date', date), audit(c, { action: 'lock', screen: 'Admin Panel', tbl: 'yj_settings', row_id: 'lock_date', old: { lock_date: s.lock_date || '' }, new: { lock_date: date }, note: date ? 'Period locked up to ' + date : 'Period unlocked' })]);
   return { ok: true, lock_date: date };
