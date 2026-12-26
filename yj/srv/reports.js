@@ -410,14 +410,15 @@ D('trial', 'Accounts', 'Trial balance', { roles: FIN, money: true, totals: ['ope
   cards: rows => [{ l: 'Total Debit', v: sum(rows, 'dr'), t: 'rs', s: 'in the period', c: 'c-ind' }, { l: 'Total Credit', v: sum(rows, 'cr'), t: 'rs', s: 'in the period', c: 'c-grn' }, { l: 'Difference Rs', v: sum(rows, 'close'), t: 'rs', s: 'must be zero', c: 'c-blu' }] });
 
 // P&L and balance sheet from the same ledger balances
-async function ledgerTotals(x, from, to) {
-  const rows = await all(x.db, 'SELECT ledger_id, COALESCE(SUM(dr),0) AS dr, COALESCE(SUM(cr),0) AS cr FROM yj_gl WHERE date>=? AND date<=? GROUP BY ledger_id', from, to);
+// noClose: leave the year-closing entries out (P&L of a year: the entry that moves the profit to Capital is not income or expense)
+async function ledgerTotals(x, from, to, noClose) {
+  const rows = await all(x.db, `SELECT ledger_id, COALESCE(SUM(dr),0) AS dr, COALESCE(SUM(cr),0) AS cr FROM yj_gl WHERE date>=? AND date<=?${noClose ? " AND src_type<>'year_close'" : ''} GROUP BY ledger_id`, from, to);
   return new Map(rows.map(r => [r.ledger_id, r]));
 }
 D('pnl', 'Accounts', 'P&L', { roles: FIN, money: true, totals: ['amount'],
   cols: [{ k: 'section', l: 'Section', t: 't' }, { k: 'ledger', l: 'Particulars', t: 't' }, { k: 'amount', l: 'Amount Rs', t: 'rs' }, { k: 'pct', l: '% of Sales', t: 'p' }],
   rows: async x => {
-    const tot = await ledgerTotals(x, x.from, x.to), sales = sumNature(x, tot, 'income');
+    const tot = await ledgerTotals(x, x.from, x.to, true), sales = sumNature(x, tot, 'income');
     const out = [];
     for (const l of x.L.L.values()) {
       if (l.nature !== 'income' && l.nature !== 'expense') continue;
@@ -441,7 +442,7 @@ D('bsheet', 'Accounts', 'Balance sheet', { asOn: true, roles: FIN, money: true, 
   cols: [{ k: 'side', l: 'Side', t: 't' }, { k: 'ledger', l: 'Ledger', t: 't' }, { k: 'amount', l: 'Amount Rs', t: 'rs' }],
   rows: async x => {
     const tot = await ledgerTotals(x, '0000-01-01', x.asOn);
-    const pl = tot;   // all years to date: earlier years' profit is not moved to capital by year closing
+    const pl = tot;   // profit not yet moved to Capital: a closed year's profit is in Capital by its closing entry, the rest is here
     const out = [];
     let liab = 0, asset = 0;
     for (const l of x.L.L.values()) {
@@ -452,7 +453,7 @@ D('bsheet', 'Accounts', 'Balance sheet', { asOn: true, roles: FIN, money: true, 
       else { out.push({ side: 'Liabilities', ledger: l.name, amount: -bal }); liab += -bal; }
     }
     let pAmt = 0; for (const l of x.L.L.values()) { const t = pl.get(l.id); if (!t) continue; if (l.nature === 'income') pAmt += t.cr - t.dr; if (l.nature === 'expense') pAmt -= t.dr - t.cr; }
-    out.push({ side: 'Liabilities', ledger: 'Profit to date, all years (income minus expense)', amount: pAmt }); liab += pAmt;
+    out.push({ side: 'Liabilities', ledger: 'Profit not yet moved to Capital (income minus expense)', amount: pAmt }); liab += pAmt;
     out.push({ side: 'Check', ledger: 'Assets minus liabilities (must be zero)', amount: asset - liab, _bold: true });
     return out;
   },
@@ -461,7 +462,7 @@ D('bsheet', 'Accounts', 'Balance sheet', { asOn: true, roles: FIN, money: true, 
 D('expense', 'Accounts', 'Expense report', { roles: FIN, money: true, totals: ['amount', 'gst'],
   cols: [{ k: 'ledger', l: 'Expense Head', t: 't' }, { k: 'vouchers', l: 'Vouchers', t: 'i' }, { k: 'amount', l: 'Amount Rs', t: 'rs' }, { k: 'share', l: 'Share %', t: 'p' }],
   rows: async x => {
-    const rs = await all(x.db, `SELECT g.ledger_id, COUNT(DISTINCT g.vno) AS vouchers, COALESCE(SUM(g.dr),0)-COALESCE(SUM(g.cr),0) AS amount FROM yj_gl g JOIN yj_ledgers l ON l.id=g.ledger_id JOIN yj_ledger_groups gr ON gr.id=l.group_id WHERE gr.nature='expense' AND g.date>=? AND g.date<=? GROUP BY g.ledger_id`, x.from, x.to);
+    const rs = await all(x.db, `SELECT g.ledger_id, COUNT(DISTINCT g.vno) AS vouchers, COALESCE(SUM(g.dr),0)-COALESCE(SUM(g.cr),0) AS amount FROM yj_gl g JOIN yj_ledgers l ON l.id=g.ledger_id JOIN yj_ledger_groups gr ON gr.id=l.group_id WHERE gr.nature='expense' AND g.src_type<>'year_close' AND g.date>=? AND g.date<=? GROUP BY g.ledger_id`, x.from, x.to);
     const tot = sum(rs, 'amount');
     return rs.map(r => ({ ledger: (x.L.L.get(r.ledger_id) || {}).name || r.ledger_id, vouchers: r.vouchers, amount: r.amount, share: tot ? Math.round((r.amount * 10000) / tot) : 0 })).sort((a, b) => b.amount - a.amount);
   },
@@ -731,7 +732,7 @@ async function run(c) {
 }
 
 // ---------- Tally export: vouchers and masters, as XML or CSV ----------
-const TALLY_VTYPE = { Sales: 'Sales', 'Credit Note': 'Credit Note', 'Debit Note': 'Debit Note', Purchase: 'Purchase', 'Mill Bill': 'Purchase', 'Job Bill': 'Purchase', Brokerage: 'Purchase', Receipt: 'Receipt', Payment: 'Payment', Expense: 'Payment', Journal: 'Journal', Contra: 'Contra', Interest: 'Debit Note', 'Stock Adj': 'Journal', Depreciation: 'Journal', Opening: 'Journal' };
+const TALLY_VTYPE = { Sales: 'Sales', 'Credit Note': 'Credit Note', 'Debit Note': 'Debit Note', Purchase: 'Purchase', 'Mill Bill': 'Purchase', 'Job Bill': 'Purchase', Brokerage: 'Purchase', Receipt: 'Receipt', Payment: 'Payment', Expense: 'Payment', Journal: 'Journal', Contra: 'Contra', Interest: 'Debit Note', 'Stock Adj': 'Journal', Depreciation: 'Journal', Opening: 'Journal', Closing: 'Journal' };
 const xesc = s => String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 const rupees = p => (p / 100).toFixed(2);
 const tallyDate = d => d.replace(/-/g, '');
