@@ -106,7 +106,7 @@ VIEWS.admin = () => {
   const shown = admSeg === 'ops' ? ops.filter(uMatch) : ops;
   if (admSeg === 'ops') $('uCnt').textContent = shown.length === ops.length ? `${num(ops.length)} ${ops.length === 1 ? 'user' : 'users'}` : `${num(shown.length)} of ${num(ops.length)} users`;
   if (admSeg === 'ops') table('tOpsU', [
-    { l: 'Operator', h: r => `<div class="it"><span class="av op">${esc(String(r.name).slice(0, 1).toUpperCase())}</span><div><b>${esc(r.name)}</b><small>${r.phone ? esc(r.phone) : ''}</small></div></div>` },
+    { l: 'Operator', h: r => `<div class="it"><span class="av op">${esc(String(r.name).slice(0, 1).toUpperCase())}</span><div><b>${esc(r.name)}</b><small>${r.phone ? esc(r.phone) : ''}</small>${r.oldPin ? '<small class="note">Old PIN format: will be upgraded at next sign-in</small>' : ''}</div></div>` },
     { l: 'Role', h: r => roleSel(r) },
     { l: 'Facilities · rights', h: r => ['admin', 'super'].includes(r.role) ? '<span class="note">All · everything</span>' : `<div>${facTxt({ ...r, role: 'staff' })}</div><div><button class="lnk" data-ckop="${esc(r.id)}">${esc(rightsTxt(r))}</button> <button class="xs" data-facu="ops|${esc(r.id)}">Facilities</button></div>` }, /* facilities and rights on their own lines: no dangling ' · ' */
     { l: 'Companies', h: r => coCell(r) },
