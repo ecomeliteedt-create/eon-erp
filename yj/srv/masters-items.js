@@ -151,7 +151,8 @@ const rackRoutes = master({ path: 'racks', table: 'yj_racks', prefix: 'rk', labe
   listSql: `SELECT r.*, g.name AS godown_name, (SELECT COUNT(*) FROM yj_rolls x WHERE x.rack_id=r.id AND x.${IN_GODOWN}) AS rolls FROM yj_racks r LEFT JOIN yj_godowns g ON g.id=r.godown_id ORDER BY g.name, r.name`,
   read: async (c, old) => {
     const name = clean(V.str(c.body, 'name', { req: true, max: 40, label: 'Rack no' })), godown_id = V.id(c.body, 'godown_id', { req: true, label: 'Godown' });
-    await mustGet(c.db, 'yj_godowns', godown_id, 'Godown');
+    const gd = await mustGet(c.db, 'yj_godowns', godown_id, 'Godown');
+    if (!gd.active && (!old || old.godown_id !== godown_id)) throw err(409, 'Godown ' + gd.name + ' is switched off. Switch it on before adding a rack.');
     const d = await first(c.db, 'SELECT id FROM yj_racks WHERE godown_id=? AND lower(name)=lower(?)', godown_id, name); if (d && d.id !== (old && old.id)) throw err(409, 'Rack "' + name + '" is already there in this godown');
     if (old && old.godown_id !== godown_id && await cnt(c.db, `yj_rolls WHERE rack_id=? AND ${IN_GODOWN}`, old.id)) throw err(409, 'Rolls are lying on this rack. It cannot move to another godown.');
     return { name, godown_id };

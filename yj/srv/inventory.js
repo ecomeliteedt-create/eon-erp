@@ -123,6 +123,8 @@ async function finishTransfer(c) {
   await checkLock(c, date);
   const rack = await first(c.db, 'SELECT * FROM yj_racks WHERE id = ?', toRk);
   if (!rack || rack.godown_id !== toGd) throw err(400, 'That rack is not in the chosen godown');
+  const gd = await first(c.db, 'SELECT name, active FROM yj_godowns WHERE id = ?', toGd);
+  if (gd && !gd.active) throw err(409, 'Godown ' + gd.name + ' is switched off. Choose another godown.');
   const rolls = await rollsOf(c.db, ids);
   const stmts = [];
   for (const r of rolls) {
