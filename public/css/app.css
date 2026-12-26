@@ -787,7 +787,9 @@ button.lirow:focus-visible{outline:2px solid var(--ind,#4f46e5);outline-offset:2
 .chip.rt-ch{background:var(--indbg);color:var(--ind)}.chip.rt-grn{background:var(--grnbg);color:var(--grn)}.chip.rt-red{background:var(--redbg);color:var(--red)}
 .chip.rt-amb{background:var(--ambbg);color:var(--amb)}.chip.rt-mut{background:var(--soft);color:var(--mute)}
 input.rtpan{width:84px;min-height:36px;text-align:right}
-.kpis.rt5{grid-template-columns:repeat(6,minmax(0,1fr))}
+.kpis.rt5{grid-template-columns:repeat(5,minmax(0,1fr))}
+@media (min-width:1101px){.kpis.rt5.rt6{grid-template-columns:repeat(6,minmax(0,1fr))}.kpis.rt5.rt7{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (min-width:1280px){.kpis.rt5.rt7{grid-template-columns:repeat(7,minmax(0,1fr))}}
 .kpis.rt5 .kpi{display:flex;flex-direction:column;align-items:flex-start;gap:2px}.kpis.rt5 .kpi b{font-size:28px;line-height:1.15}.kpis.rt5 .kpi span{color:var(--mute);font-size:13px}
 .rtamb{color:var(--amb)}
 .rpcard .head2 .sp{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
