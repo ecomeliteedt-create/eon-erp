@@ -1160,7 +1160,7 @@ button.tccchk:hover::before{box-shadow:0 0 0 4px color-mix(in srgb,var(--ind) 18
 .tcgapt{display:grid;gap:3px;flex:1 1 auto;min-width:0}.tcgapt small{color:var(--mute);font-size:12.5px;line-height:1.35;font-weight:400;overflow-wrap:anywhere}
 /* end chat h */
 /* A user with only the EDP right: no search, no stock alerts, no SJIT link */
-.edponly #searchBtn,.edponly #bell,.edponly .sjitlink,.edponly #kpis{display:none!important}
+.edponly:not(.yjOn) #searchBtn,.edponly:not(.yjOn) #bell,.edponly .sjitlink,.edponly #kpis{display:none!important}
 /* phone parity: the label window's stock note (phones hide the In stock column) and the Sort box of card tables (no header row to tap) */
 .qkstk{display:none}
 .tsort{display:none}
@@ -1473,10 +1473,15 @@ body.ln-on .wrap{padding-bottom:96px}
 @media(hover:hover){.toprow a:hover{background:var(--indbg);color:var(--ind)}}
 .toprow a.on{background:var(--indbg);color:var(--ind);border-color:light-dark(#c7d2fe,#3b3f80)}
 .toprow a:focus-visible{outline:3px solid var(--ind);outline-offset:1px}
-#tabs a{border:1px solid transparent}
-#tabs a.on{background:var(--indbg);color:var(--ind);border-color:light-dark(#c7d2fe,#3b3f80);box-shadow:none}
+/* .comenu: another company's menu bar in the same row (companyBar() in core.js, see CLAUDE.md) */
+#tabs a,.comenu a{border:1px solid transparent}
+#tabs a.on,.comenu a.on{background:var(--indbg);color:var(--ind);border-color:light-dark(#c7d2fe,#3b3f80);box-shadow:none}
 /* the sub-menu is EON's screens only: another company (EDP, Chat, Tasks, Admin, the new companies) hides its links; the Settings button stays */
 #tabs.eonOff a{display:none}
+body.comenuOn #tabs,body.gated .comenu,.comenu[hidden]{display:none}
+.comenu{flex:1 1 0;min-width:min(100%,420px);max-width:max-content}
+.topbar:has(>.comenu:not([hidden])) .who{flex:none;margin-left:auto}
+@media (max-width:700px){ .comenu{order:3;flex:1 1 100%;max-width:none;min-width:0} .topbar:has(>.comenu:not([hidden])) .who{flex:1 1 100%} }
 /* the phone bottom bar: its EON buttons (data-eon) are hidden while another company is open; EDP, Chat and More stay */
 #bnav.eonOff a[data-eon]{display:none}
 body.gated #topRow a:not(.on){display:none!important}

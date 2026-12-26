@@ -19,12 +19,15 @@
   }
   const mark = () => document.body.classList.toggle('yjOn', typeof tab !== 'undefined' && tab === 'yamuna');
   addEventListener('hashchange', mark);
+  let loading = null; // the files are loaded once, by the screen or by Search, whichever comes first
+  const ensure = () => loading || (loading = load().catch(e => { loading = null; throw e; }));
+  PAL_CO.yamuna = async q => { await ensure(); return window.YJ.find(q); };
   VIEWS.yamuna = () => {
     mark();
     if (state === 2) { if (window.YJ.boot) window.YJ.route(); else window.YJ.start().catch(() => {}); return; }
     if (state === 1) return;
     state = 1; box().innerHTML = '<div class="tool card"><h2>Yamuna Ji</h2><p class="note">Loading…</p></div>';
-    load().then(() => { state = 2; return window.YJ.start(); }).catch(e => {
+    ensure().then(() => { state = 2; return window.YJ.start(); }).catch(e => {
       console.error(e); if (state !== 2) { state = 0; box().innerHTML = '<div class="tool card"><h2>Yamuna Ji</h2><p class="note">Could not load this company. Check the internet and try again.</p><div class="acts"><button class="b-ind" id="yjRetry">Try again</button></div></div>'; const b = document.getElementById('yjRetry'); if (b) b.onclick = () => VIEWS.yamuna(); }
     });
   };

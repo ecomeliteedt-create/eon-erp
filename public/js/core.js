@@ -607,6 +607,20 @@ function syncSubBar() { const off = !eonOpen(); $('tabs').classList.toggle('eonO
 const STOCK_TABS = ['scan', 'overview', 'inward', 'outward', 'ops', 'ledger', 'aging', 'catalog'];
 const ADMIN_TABS = ['finance', 'admin'], NO_KPI = ['dashboard', 'reports', 'finance', 'admin', 'scan', 'inward', 'aging', 'store', 'returns', 'orders', 'ledger', 'edp', 'yamuna', 'fabtex', 'teaching', 'elite', 'etnowear', 'chat', 'tasks']; /* B7: stock cards are not about orders */
 const VIEWS = {};
+/* Company menu bar rule (see CLAUDE.md): a company's own menu sits in the second row, in EON's / EDP's place, with Search,
+   the bell and Sign out at its right. Pass the bar element (links in it take the look of #tabs through .comenu); it is shown
+   while that company is open. Company search: add PAL_CO[company] (extras.js). */
+function companyBar(co, bar) {
+  bar.classList.add('tabs', 'card', 'comenu'); bar.dataset.co = co;
+  document.querySelector('.topbar .who').before(bar);
+  syncCompanyBar();
+}
+function syncCompanyBar() {
+  let on = false;
+  document.querySelectorAll('.topbar>.comenu').forEach(b => { b.hidden = b.dataset.co !== tab; if (!b.hidden) on = true; });
+  document.body.classList.toggle('comenuOn', on);
+}
+const PAL_CO = {}; // company -> async q => [{ ic, t, s, go }]: what Search finds while that company is open
 let tab = 'dashboard';
 function renderTab() { if (!VIEWS[tab]) return; try { VIEWS[tab](); } catch (e) { console.error(e); if (typeof toast === 'function') toast('This screen could not be shown. Reload the page, or open it again from the menu.'); } } // batch 2 bug 70: the user is told, not left with a silent blank screen
 let routeKey = '';
@@ -622,6 +636,7 @@ function route() {
   const subOn = stk ? ({ inward: 'inward', outward: 'outward', sret: 'outward', pret: 'inward' }[subK] || 'overview') : tab;
   const topOn = TOP_TABS.includes(tab) ? tab : tab === 'admin' ? 'admin' : 'eon';
   syncSubBar();
+  syncCompanyBar();
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === subOn));
   document.querySelectorAll('#topRow a').forEach(a => a.classList.toggle('on', a.dataset.t === topOn));
   if (stk) { const k0 = tab === 'ops' ? (typeof opsSeg === 'string' ? opsSeg : '') : tab, k = { sret: 'outward', pret: 'inward' }[k0] || k0; document.querySelectorAll('#stkNav a').forEach(a => a.classList.toggle('on', a.dataset.s === k)); const on = $('stkNav').querySelector('a.on'); if (on && on.scrollIntoView) requestAnimationFrame(() => { /* scroll only when the link is cut off (was: every switch, a forced layout) */ const a = on.getBoundingClientRect(), b = $('stkNav').getBoundingClientRect(); if (a.left < b.left || a.right > b.right) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }); } // after the page is drawn: no extra layout before it
@@ -695,7 +710,7 @@ function refresh() {
   document.body.classList.toggle('edponly', edpOnly());
   /* a user in no company (not even Chat or Tasks): no screen, the notice says so (here, not in route(): the company is known only after the role is) */
   { const noTab = !TABS.some(tabOK), noCo = !admin && ready && !!sess && !document.body.classList.contains('gated') && !CO_PICK.some(c => myCo && myCo.has(c)); /* no company of their own: the notice says so; Chat and Tasks stay open */
-    if ($('noCo')) $('noCo').hidden = !(noCo || noTab); if (noTab) document.querySelectorAll('section[id^=v-]').forEach(x => { x.hidden = true; });
+    if ($('noCo')) $('noCo').hidden = !(noCo || noTab); if (noTab) document.querySelectorAll('section[id^=v-], .topbar>.comenu').forEach(x => { x.hidden = true; });
     document.querySelectorAll('.sjitlink').forEach(a => a.classList.toggle('hide', !coOK('eon'))); /* the SJIT link is for people of the EON company */ }
   /* UI 1: rights for the sub-bar items that are not in tabOK (inward, outward); EON shows when any of its screens is allowed */
   const subOK = t => t === 'overview' ? STOCK_TABS.some(tabOK) : t === 'inward' ? coOK('eon') && canS('in') : t === 'outward' ? coOK('eon') && canS('out') : tabOK(t);

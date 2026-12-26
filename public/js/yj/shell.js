@@ -64,9 +64,12 @@
   }
   function build() {
     const co = YJ.boot.company || {};
+    const old = document.getElementById('yjbar'); if (old) old.remove();
+    const bar = document.createElement('div'); bar.id = 'yjbar';
+    bar.innerHTML = '<nav id="yjtabs" aria-label="Yamuna Ji menu"></nav><div id="yjtools"></div>';
+    companyBar('yamuna', bar);
     ROOT().innerHTML = `
       <div class="who yjwho"><span class="pill" id="yjCoPill">${esc((co.name || 'YAMUNAJI CREATION') + ' · ' + (co.code || 'YJ') + (co.city ? ' · ' + co.city : ''))}</span><span class="pill" id="yjPerLbl"></span></div>
-      <div class="tabs card" id="yjbar"><nav id="yjtabs" aria-label="Yamuna Ji menu"></nav><div id="yjtools"></div></div>
       <nav class="stknav card" id="yjSub" aria-label="Screens in this group" hidden></nav>
       <nav class="stknav card" id="yjSub2" aria-label="Screens in this part" hidden></nav>
       <main id="yjview"></main>`;
@@ -74,6 +77,28 @@
   }
   const allowed = (grp, scr) => !(GROUP_OFF[YJ.role()] || []).includes(grp) && !(scr && scr.roles && !scr.roles.includes(YJ.role()));
   function findScreen(path) { const parts = path.split('/'); for (let n = parts.length; n > 0; n--) { const k = parts.slice(0, n).join('/'); if (SCREENS[k]) return { scr: SCREENS[k], rest: parts.slice(n).join('/') }; } return null; }
+
+  /* ---------- Search (the EON search window, extras.js): Yamuna Ji screens, parties and document numbers ---------- */
+  function openFound(route, params) { YJ.go(route, params); }
+  YJ.find = async function (q) {
+    q = String(q || '').trim().toLowerCase();
+    if (!YJ.boot) YJ.boot = await YJ.get('boot');
+    const role = YJ.role(), H = [], can = r => allowed(PREFIX[r.split('/')[0]], SCREENS[r]);
+    const names = [];
+    GROUPS.forEach(([g, r]) => { if (!SUB[g]) names.push([g, r, '']); });
+    Object.entries(SUB).forEach(([g, items]) => items.forEach(([l, r]) => (SUB3[l] || [[l, r]]).forEach(([l3, r3]) => names.push([l3 === l ? l : l + ': ' + l3, r3, g]))));
+    names.filter(([l, r, g]) => can(r) && (!q || (l + ' ' + g).toLowerCase().includes(q))).slice(0, q ? 6 : 12).forEach(([l, r, g]) => H.push({ ic: '→', t: l, s: g, go: () => openFound(r) }));
+    if (!q) return H;
+    (YJ.boot.parties || []).filter(p => p.name.toLowerCase().includes(q) || String(p.gstin || '').toLowerCase().includes(q)).slice(0, 5).forEach(p => {
+      const r = can('finance/ledger') && role !== 'godown' ? 'finance/ledger' : p.roles.includes('weaver') ? 'fabric/grey' : p.roles.includes('mill') ? 'fabric/mill' : p.roles.includes('jobber') ? 'job/out' : p.roles.includes('customer') ? 'sales/challans' : '';
+      if (r && can(r)) H.push({ ic: '☺', t: p.name, s: 'Party · ' + (r === 'finance/ledger' ? 'open the ledger' : 'show documents'), go: () => openFound(r, r === 'finance/ledger' ? { party: p.id } : { find: p.name }) });
+    });
+    if (q.length > 1) {
+      const rows = (await YJ.get('search', { q })).rows;
+      rows.filter(d => can(d.route)).forEach(d => H.push({ ic: '▤', t: d.type + ' ' + d.no, s: YJ.dmy(d.date) + (d.party ? ' · ' + d.party : ''), go: () => openFound(d.route, { tab: d.tab, find: d.no, on: d.date }) }));
+    }
+    return H;
+  };
 
   /* ---------- route: called by EON's VIEWS.yamuna on every hash change while the company is open ---------- */
   function route_() {
@@ -83,6 +108,13 @@
     const raw = location.hash.replace(/^#yamuna\/?/, ''), cut = raw.indexOf('?'), path = (cut < 0 ? raw : raw.slice(0, cut)).replace(/\/+$/, '') || 'dashboard';
     const query = Object.fromEntries(new URLSearchParams(cut < 0 ? '' : raw.slice(cut + 1)));
     const hit = findScreen(path), group = PREFIX[path.split('/')[0]] || 'Dashboard', key = hit ? hit.scr.route : path;
+    if (query.find) { // opened from Search: the screen starts clean with the number in its search box, and the period reaches the document
+      STATE[key] = { q: query.find };
+      const d = query.on, [a, b] = perRange();
+      if (d && (d < a || d > b)) Object.assign(P, { name: 'Custom', from: d < a ? d : a, to: d > b ? d : b });
+      history.replaceState(null, '', hrefOf(path, Object.assign({}, query, { find: '', on: '' })));
+      delete query.find; delete query.on;
+    }
     curGroup = group;
     $('#yjtabs').innerHTML = GROUPS.map(([n, r]) => `<a href="${hrefOf(r)}" data-grp="${esc(n)}" class="${group === n ? 'on' : ''}${allowed(n) ? '' : ' hide'}"><span>${esc(n)}</span></a>`).join('');
     renderTools();
@@ -129,7 +161,7 @@
   };
 
   /* ---------- one set of listeners for the whole company (screens and popups) ---------- */
-  const inYj = t => t.closest && (t.closest('#v-yamuna') || t.closest('dialog.yjdlg'));
+  const inYj = t => t.closest && (t.closest('#v-yamuna') || t.closest('#yjbar') || t.closest('dialog.yjdlg'));
   document.addEventListener('click', e => {
     const t = e.target; if (!inYj(t)) { if (P.open) { P.open = false; P.cust = false; renderTools(); } return; }
     if (t.closest('[data-yjstart]')) { YJ.start().catch(() => {}); return; }

@@ -33,15 +33,29 @@ $('thm').onclick = e => { const b = e.target.closest('[data-th]'); if (!b) retur
 applyTheme();
 
 /* ---------- KPI shortcuts ---------- */
-document.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (!g) return; ovSeg = OVF.seg = g.dataset.go; saveOvF(); if (tab !== 'overview') location.hash = 'overview'; else renderTab(); });
+document.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (!g || g.closest('#v-yamuna,#yjbar,dialog.yjdlg')) return; /* Yamuna Ji's own links */ ovSeg = OVF.seg = g.dataset.go; saveOvF(); if (tab !== 'overview') location.hash = 'overview'; else renderTab(); });
 
 /* ---------- global search (Ctrl+K) ---------- */
-const ACTIONS = () => [['New inward challan', () => openEntry('in'), canWrite && canS('in', 'a')], ['New dispatch', () => openEntry('out'), canWrite && canS('out', 'a')], ['New sales return', () => openEntry('sret'), canWrite && canS('sret', 'a')], ['New transfer', () => openEntry('tr'), canWrite && canS('tr', 'a')],
-  ['New sales order', () => openEntry('so'), canWrite && canS('so', 'a')], ['New purchase order', () => openEntry('po'), canWrite && canS('po', 'a')], ['New product', () => openProduct(null), canWrite && canS('catalog', 'a')], ['Physical stock count', () => openCount(), canWrite && canS('count', 'a')], ['Lock screen', () => lockNow(), true], ['New purchase return', () => openEntry('pret'), canWrite && canS('pret', 'a')], ['New damage entry', () => openEntry('dmg'), canWrite && canS('dmg', 'a')], ['New adjustment', () => openEntry('adj'), canWrite && canS('adj', 'a')], ['New SKU change', () => openEntry('conv'), canWrite && canS('conv', 'a')],
-  ...TABS.filter(t => admin || tabOK(t)).map(t => ['Go to ' + T('t_' + t), () => location.hash = t, true]), ...(canS('reports') ? REPORTS : []).filter(r => seeMoney || !r.admin).map(r => ['Report: ' + r.n, () => location.hash = 'reports/' + r.id, true])].filter(a => a[2]);
+const EON_ACTIONS = () => [['New inward challan', () => openEntry('in'), canWrite && canS('in', 'a')], ['New dispatch', () => openEntry('out'), canWrite && canS('out', 'a')], ['New sales return', () => openEntry('sret'), canWrite && canS('sret', 'a')], ['New transfer', () => openEntry('tr'), canWrite && canS('tr', 'a')],
+  ['New sales order', () => openEntry('so'), canWrite && canS('so', 'a')], ['New purchase order', () => openEntry('po'), canWrite && canS('po', 'a')], ['New product', () => openProduct(null), canWrite && canS('catalog', 'a')], ['Physical stock count', () => openCount(), canWrite && canS('count', 'a')], ['New purchase return', () => openEntry('pret'), canWrite && canS('pret', 'a')], ['New damage entry', () => openEntry('dmg'), canWrite && canS('dmg', 'a')], ['New adjustment', () => openEntry('adj'), canWrite && canS('adj', 'a')], ['New SKU change', () => openEntry('conv'), canWrite && canS('conv', 'a')]];
+/* EON actions and reports only for people of the EON company (another company's user must not be offered them) */
+const ACTIONS = () => [...(coOK('eon') ? EON_ACTIONS() : []), ['Lock screen', () => lockNow(), true],
+  ...TABS.filter(t => admin || tabOK(t)).map(t => ['Go to ' + (I18N.en['t_' + t] ? T('t_' + t) : CO_NAME[t] || t), () => location.hash = t, true]), ...(coOK('eon') && canS('reports') ? REPORTS : []).filter(r => seeMoney || !r.admin).map(r => ['Report: ' + r.n, () => location.hash = 'reports/' + r.id, true])].filter(a => a[2]);
+/* the company whose own search is used: the open one; a user outside EON always gets their own company's */
+const palCo = () => PAL_CO[tab] && coOK(tab) ? tab : !coOK('eon') ? Object.keys(PAL_CO).find(coOK) || '' : '';
+let palSeq = 0;
+async function drawCoPal(co) {
+  const my = ++palSeq, q = $('palQ').value.trim(); palHits = []; palI = 0;
+  let H, err = '';
+  try { H = await PAL_CO[co](q); } catch (e) { H = []; err = (e && e.message) || 'Search did not work. Try again.'; }
+  if (my !== palSeq) return; // a newer letter was typed
+  palHits = H; paintPal(); if (err) $('palList').innerHTML = `<li class="note" style="padding:12px">${esc(err)}</li>`;
+}
 let palHits = [], palI = 0;
-function openPal() { $('palQ').value = ''; drawPal(); $('palDlg').showModal(); $('palQ').focus(); }
+function openPal() { $('palQ').value = ''; { const el = $('palQ'), co = palCo(); el.dataset.ph = el.dataset.ph || el.placeholder; el.placeholder = co ? 'Search ' + CO_NAME[co] + ' screens, parties, document numbers…' : el.dataset.ph; } drawPal(); $('palDlg').showModal(); $('palQ').focus(); }
 function drawPal() {
+  const co = palCo(); if (co) return drawCoPal(co);
+  palSeq++;
   const q = $('palQ').value.trim().toLowerCase(), H = [];
   if (q) {
     const seeSku = admin || ['overview', 'scan', 'catalog', 'ledger'].some(k => canS(k)); // search shows only what the role may view (it showed every challan, order and SKU)

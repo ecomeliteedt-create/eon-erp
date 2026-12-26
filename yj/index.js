@@ -4,6 +4,25 @@
 import { AREAS } from './areas.js';
 import { YjError, failJson, json, err, all, first, batch, ensureSeed, getSettings, peekNo, saveFile, mustGet, calc, ROLES, rolesOf, V, upd, audit } from './core.js';
 
+/* ---- what Search looks in. roles: the same people who may open that list (none = everyone in the company) ---- */
+const NOT_GODOWN = ['owner', 'accountant', 'sales', 'viewer'], BOOKS = ['owner', 'accountant', 'viewer'], LIVE = 't.cancelled=0';
+const SEARCH = [
+  { type: 'Sales order', route: 'sales/orders', table: 'yj_sales_orders', no: 'order_no', party: 'customer_id', where: "t.status<>'cancelled'" },
+  { type: 'Sale challan', route: 'sales/challans', table: 'yj_sale_challans', no: 'challan_no', party: 'customer_id', where: LIVE },
+  { type: 'Invoice', route: 'sales/invoices', table: 'yj_invoices', no: 'invoice_no', party: 'customer_id', where: "t.status<>'cancelled'", roles: NOT_GODOWN },
+  { type: 'Credit note', route: 'sales/returns', table: 'yj_credit_notes', no: 'cn_no', party: 'customer_id', where: LIVE, roles: NOT_GODOWN },
+  { type: 'Grey lot', route: 'fabric/grey', table: 'yj_grey_lots', no: 'lot_no', also: ['challan_no'], party: 'weaver_id', where: LIVE },
+  { type: 'Mill challan', route: 'fabric/mill', table: 'yj_mill_challans', no: 'challan_no', party: 'mill_id', where: LIVE },
+  { type: 'Job challan', route: 'job/out', table: 'yj_job_challans', no: 'challan_no', party: 'jobber_id', where: LIVE },
+  { type: 'Grey return', route: 'purchase/returns', table: 'yj_debit_notes', no: 'dn_no', party: 'party_id', where: "t.cancelled=0 AND t.kind='grey_return'" },
+  { type: 'Weaver bill', route: 'purchase/bills', tab: 'entered', table: 'yj_purchase_bills', no: 'bill_no', date: 'bill_date', party: 'party_id', where: "t.cancelled=0 AND t.type='grey'", roles: NOT_GODOWN },
+  { type: 'Mill bill', route: 'fabric/mill-bills', table: 'yj_purchase_bills', no: 'bill_no', date: 'bill_date', party: 'party_id', where: "t.cancelled=0 AND t.type='mill'", roles: NOT_GODOWN },
+  { type: 'Jobber bill', route: 'job/bills', table: 'yj_purchase_bills', no: 'bill_no', date: 'bill_date', party: 'party_id', where: "t.cancelled=0 AND t.type='jobber'", roles: NOT_GODOWN },
+  { type: 'Receipt', route: 'finance/receipts', table: 'yj_vouchers', no: 'voucher_no', party: 'party_id', where: "t.status<>'cancelled' AND t.vtype='receipt'", roles: NOT_GODOWN },
+  { type: 'Payment', route: 'finance/payments', table: 'yj_vouchers', no: 'voucher_no', party: 'party_id', where: "t.status<>'cancelled' AND t.vtype='payment'", roles: NOT_GODOWN },
+  { type: 'Voucher', route: 'finance/vouchers', table: 'yj_vouchers', no: 'voucher_no', party: 'party_id', where: "t.status<>'cancelled' AND t.vtype IN ('journal','contra','expense')", roles: BOOKS }
+];
+
 /* ---- core routes (owned by the foundation) ---- */
 const lite = (db, t, cols, order) => all(db, `SELECT ${cols} FROM ${t} ORDER BY ${order}`);
 const coreRoutes = [
@@ -27,6 +46,20 @@ const coreRoutes = [
     return { user: { id: c.u.id, name: c.u.name, role: c.u.role, money, write: c.u.role !== 'viewer' }, today: c.today, fy: calc.fyOf(c.today), company,
       parties: parties.map(p => ({ ...p, roles: rolesOf(p), credit_limit: money ? p.credit_limit : undefined })), qualities, colours, designs, processes: money ? processes : processes.map(p => ({ ...p, rate: undefined })),
       godowns, racks, banks, ledgers, groups, settings };
+  }],
+  // search: documents by their number (never amounts); parties and screens are matched in the client from boot
+  ['GET', 'search', async c => {
+    const q = V.str(c.q, 'q', { max: 60 }).trim();
+    if (q.length < 2) return { rows: [] };
+    const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%', role = c.u.role, rows = [];
+    for (const d of SEARCH) {
+      if (d.roles && !d.roles.includes(role)) continue;
+      const cols = [d.no, ...(d.also || [])];
+      const found = await all(c.db, `SELECT t.${d.no} AS no, t.${d.date || 'date'} AS date, p.name AS party FROM ${d.table} t LEFT JOIN yj_parties p ON p.id=t.${d.party}
+        WHERE ${d.where} AND (${cols.map(k => `t.${k} LIKE ? ESCAPE '\\'`).join(' OR ')}) ORDER BY t.${d.date || 'date'} DESC LIMIT 5`, ...cols.map(() => like));
+      for (const r of found) rows.push({ type: d.type, route: d.route, tab: d.tab, no: r.no, date: r.date, party: r.party || '' });
+    }
+    return { rows: rows.slice(0, 30) };
   }],
   ['GET', 'next-no', async c => ({ no: await peekNo(c.db, V.str(c.q, 'key', { req: true }), V.date(c.q, 'date') || c.today) })],
   // files: POST { name, mime, data (base64 or data: URL), ref_type, ref_id } -> { id } ; GET files/:id -> the file itself

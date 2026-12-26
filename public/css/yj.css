@@ -2,8 +2,7 @@
    Look = EON (css/app.css): same colours, fonts, cards, tables, chips. Nothing here adds a colour or a font to a screen.
    Area-only rules do NOT go in this file: an area adds its own with YJ.css('<area>', '...') from its own JS file. */
 
-/* while Yamuna Ji is open the EON screens bar is not shown (its Settings button belongs to EON); the YJ bar takes its place */
-body.yjOn #tabs{display:none}
+/* the YJ menu bar (#yjbar) sits in EON's second row: see companyBar() in core.js and .comenu in app.css */
 #v-yamuna .yjwho{margin:0 0 10px}
 #v-yamuna .yjwho #yjPerLbl{margin-left:auto}
 .yjload{padding:22px}
@@ -67,7 +66,7 @@ td .lnk{white-space:nowrap}
 
 /* ---- Dashboard v2 (owner changes) ---- */
 /* sub-menu row: the eight items scroll sideways when narrow; period dropdown + Settings stay fixed at the right */
-#yjbar{flex-wrap:nowrap;overflow:visible;align-items:center;position:relative;margin-bottom:12px}
+#yjbar{flex-wrap:nowrap;overflow:visible;align-items:center;position:relative}
 #yjtabs{display:flex;gap:4px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}
 #yjtabs::-webkit-scrollbar{display:none}
 #yjtabs a{flex:none}
@@ -89,7 +88,7 @@ td .lnk{white-space:nowrap}
   #yjtabs{display:flex}
   #yjtools .popw{position:static;margin-left:0}
   #yjbar .pop{left:auto;right:6px;width:210px;min-width:0;top:calc(100% + 6px);margin-top:0}
-  .who{flex-wrap:wrap}
+  #v-yamuna .who{flex-wrap:wrap}
     #yjPerLbl{margin-left:0}
 }
 
@@ -222,8 +221,5 @@ dialog.yjdlg.paperdlg.land{width:min(1260px,97vw)}
   body.yjprint #yjPrintRoot .paper tr{break-inside:avoid}
 }
 
-/* YJ menu row: the same light indigo box as EON's own screens bar (#tabs) */
-#yjtabs a{border:1px solid transparent}
-#yjtabs a.on{background:var(--indbg);color:var(--ind);border-color:light-dark(#c7d2fe,#3b3f80);box-shadow:none}
 dialog.yjdlg.sm{width:min(460px,94vw)}
 dialog.yjdlg .dlg>.foot{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
