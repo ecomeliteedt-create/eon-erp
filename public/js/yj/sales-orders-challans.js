@@ -76,7 +76,7 @@
         <div class="yjleft fgrid">
           <label>Order No <input value="${esc(isEdit ? o.order_no : 'Auto on save')}" readonly class="auto"></label>
           <label>Date ${dateField('date', isEdit ? o.date : YJ.today(), true)}</label>
-          <label class="w2">Customer <span data-n="cust">${YJ.partyPicker('customer_id', 'customer', cust, { placeholder: 'Search customer', required: true })}</span></label>
+          <label class="w2">Customer <span data-n="cust">${isEdit ? `<input readonly class="auto" value="${esc(o.customer_name || '')}" title="The customer of an order can not be changed">` : YJ.partyPicker('customer_id', 'customer', cust, { placeholder: 'Search customer', required: true })}</span></label>
           <label class="w2">Broker <span>${YJ.partyPicker('broker_id', 'broker', isEdit ? o.broker_id : '', { placeholder: 'Search broker' })}</span></label>
           <label>Delivery Date ${dateField('delivery_date', isEdit ? o.delivery_date : '', false)}</label>
           <label>धारा days (from master) <input data-n="credit" value="${esc(isEdit ? o.credit_days : '')}" readonly class="auto"></label>
@@ -379,7 +379,8 @@
       items.push({ roll_id: r.id, roll_no: r.roll_no, quality_id: r.quality_id, colour_id: r.colour_id, design_id: r.design_id, mtr: r.mtr, rate: line ? line.rate : (r.rate_hint || 0), cost: r.cost_rate, order_line_id: line ? line.id : null, not_in_order: !!orderId && !line });
       YJ.dlgError(d, ''); paint(d);
     }
-    function readRates(dd) { YJ.$$('tbody[data-n="items"] tr', dd).forEach((tr, i) => { const inp = tr.querySelector('[name=rate]'); if (inp && items[i]) items[i].rate = paiseIn(inp.value); }); }
+    // a blank rate box keeps the rate the roll already has (a godown user does not see rates)
+    function readRates(dd) { YJ.$$('tbody[data-n="items"] tr', dd).forEach((tr, i) => { const inp = tr.querySelector('[name=rate]'); if (inp && items[i] && String(inp.value).trim() !== '') items[i].rate = paiseIn(inp.value); }); }
     function paint(dd) {
       if (!YJ.$('[data-n="items"]', dd)) return;
       // picker list: free rolls and rolls booked to this customer, filtered by the search box
@@ -407,9 +408,9 @@
       const f = YJ.formData(dd);
       if (!f.customer_id) throw new Error('Choose a customer');
       if (!items.length) throw new Error('Pick at least one roll');
-      if (!orderId) { const bad = items.find(i => !i.rate); if (bad) throw new Error('Rate is needed for roll ' + bad.roll_no); }
+      if (!orderId) { const bad = items.find(i => i.rate !== undefined && !i.rate); if (bad) throw new Error('Rate is needed for roll ' + bad.roll_no); }
       const body = { date: f.date, customer_id: f.customer_id, order_id: f.order_id || null, ship_to: f.ship_to || '', transport_id: f.transport_id || null, lr_no: f.lr_no || '', vehicle: f.vehicle || '', broker_id: f.broker_id || null, eway_no: f.eway_no || '', remarks: f.remarks || '',
-        items: items.map(i => ({ roll_id: i.roll_id, rate: orderId ? 0 : i.rate })), sample_id: sampleId || null };
+        items: items.map(i => ({ roll_id: i.roll_id, ...(orderId ? { rate: 0 } : i.rate !== undefined ? { rate: i.rate } : {}) })), sample_id: sampleId || null };
       await YJ.busy(b, async () => {
         const r = isEdit ? await YJ.put('sale-challans/' + h.id, body) : await YJ.post('sale-challans', body);
         YJ.closeDialog();

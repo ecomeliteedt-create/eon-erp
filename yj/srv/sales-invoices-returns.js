@@ -319,6 +319,8 @@ async function returnable(c) {
     ORDER BY cc.challan_no, r.roll_no`, inv.id);
   return { rows: rows.filter(r => r.roll_status === 'sold'), invoice_no: inv.invoice_no };
 }
+// the rack a returned roll goes to: the one given, else its old rack, but only while it stays in the same godown
+const rackFor = (x, roll) => { const g = V.id(x, 'godown_id') || roll.godown_id || null; return V.id(x, 'rack_id') || (g === (roll.godown_id || null) ? roll.rack_id : null) || null; };
 // prepareCredit: shared by preview and save. kind return = whole rolls back; rate_diff / quality = amount only, no stock.
 async function prepareCredit(c, b) {
   const inv = await mustGet(c.db, 'yj_invoices', V.id(b, 'invoice_id', { req: true, label: 'Invoice' }), 'Invoice');
@@ -328,7 +330,7 @@ async function prepareCredit(c, b) {
   const kind = V.one(b, 'kind', ['return', 'rate_diff', 'quality'], { def: 'return', label: 'Kind' });
   const reason = V.str(b, 'reason', { req: !c.preview, max: 200, label: 'Reason' }); // the totals show before the reason is chosen
   const remarks = V.str(b, 'remarks', { max: 500, label: 'Remarks' });
-  const lines = V.arr(b, 'lines', { req: true, max: 200, label: 'Rolls' });
+  const lines = V.arr(b, 'lines', { req: true, max: 200, label: kind === 'return' ? 'Rolls' : 'Amount' });
   const co = await company(c.db), cu = await party(c.db, inv.customer_id);
   const toState = inv.pos_state_code || stateOf(cu, co ? co.state_code : '24'), fromState = (co && co.state_code) || '24';
   const invLines = await all(c.db, 'SELECT * FROM yj_invoice_lines WHERE invoice_id=? ORDER BY rowid', inv.id);
@@ -349,7 +351,7 @@ async function prepareCredit(c, b) {
       const grade = V.one(x, 'grade', ['fresh', 'second', 'damage', 'cut'], { def: 'fresh', label: 'Grade' });
       out.push({ roll_id: rid, roll, it, invoice_line_id: it.line_id, challan_id: it.challan_id, challan_item_id: it.challan_item_id, hsn: it.hsn,
         mtr: it.mtr, rate: it.rate, amount: it.amount, gst_bp: it.gst_bp, grade,
-        godown_id: V.id(x, 'godown_id') || roll.godown_id || null, rack_id: V.id(x, 'rack_id') || roll.rack_id || null });
+        godown_id: V.id(x, 'godown_id') || roll.godown_id || null, rack_id: rackFor(x, roll) });
     });
     // where the roll goes back: the godown and rack must exist, and the rack must be in that godown
     for (const l of out) {

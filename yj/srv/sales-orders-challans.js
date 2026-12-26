@@ -69,11 +69,12 @@ async function listOrders(c) {
 async function orderDetail(c) {
   const o = await mustGet(c.db, 'yj_sales_orders', c.p.id, 'Sales order');
   const head = (await orderRows(c.db, 'o.id=?', o.id))[0];
-  const lines = await all(c.db, `SELECT l.*, q.name AS quality_name, cl.name AS colour_name, d.design_no AS design_no,
-      (SELECT COALESCE(SUM(r.mtr),0) FROM yj_rolls r WHERE r.booked_order_id=? AND r.status='booked' AND r.quality_id=l.quality_id) AS booked_mtr
+  const lines = await all(c.db, `SELECT l.*, q.name AS quality_name, cl.name AS colour_name, d.design_no AS design_no
     FROM yj_sales_order_lines l LEFT JOIN yj_qualities q ON q.id=l.quality_id LEFT JOIN yj_colours cl ON cl.id=l.colour_id LEFT JOIN yj_designs d ON d.id=l.design_id
-    WHERE l.order_id=? ORDER BY l.created_at, l.id`, o.id, o.id);
+    WHERE l.order_id=? ORDER BY l.created_at, l.id`, o.id);
   const booked = await all(c.db, ROLL_SQL + " WHERE r.booked_order_id=? AND r.status='booked' ORDER BY r.roll_no", o.id);
+  // a line counts only the booked rolls that fit it (quality, and colour / design when the line names them)
+  for (const l of lines) l.booked_mtr = booked.reduce((s, r) => s + (lineFits(l, r) ? r.mtr : 0), 0);
   const challans = await all(c.db, `SELECT sc.id, sc.challan_no, sc.date, sc.mtr, sc.roll_count, sc.status, sc.cancelled FROM yj_sale_challans sc WHERE sc.order_id=? ORDER BY sc.date, sc.challan_no`, o.id);
   const res = stripMoney(c, { order: { ...head, balance_mtr: o.qty_mtr - o.delivered_mtr }, lines: lines.map(l => ({ ...l, balance_mtr: l.qty_mtr - l.delivered_mtr, line_amount: calc.amt(l.qty_mtr, l.rate) })), booked_rolls: booked, challans }, MONEY_ORDER.concat(MONEY_ROLL));
   res.booked_rolls = hideCost(c, res.booked_rolls, ['cost_rate']);
@@ -172,11 +173,13 @@ async function saveChallan(c, mode, old, b) {
   for (const it of raw) {
     const roll_id = V.id(it, 'roll_id', { req: true, label: 'Roll' });
     if (seen.has(roll_id)) throw err(400, 'A roll is picked twice');
-    seen.add(roll_id); items.push({ roll_id, rate: V.int(it, 'rate', { max: 100000000, label: 'Rate' }) });
+    // no rate given (a godown user does not see the rates) keeps the rate the roll had on this challan
+    seen.add(roll_id); items.push({ roll_id, rate: it.rate == null || it.rate === '' ? null : V.int(it, 'rate', { max: 100000000, label: 'Rate' }) });
   }
   const rolls = await allIn(db, 'SELECT * FROM yj_rolls WHERE id IN (??)', items.map(i => i.roll_id));
   const byId = new Map(rolls.map(r => [r.id, r]));
   const oldItems = old ? await all(db, 'SELECT * FROM yj_sale_challan_items WHERE challan_id=?', old.id) : [];
+  const oldRateBy = new Map(oldItems.map(i => [i.roll_id, i.rate]));
   const oldMtrByLine = new Map(); for (const i of oldItems) if (i.order_line_id) oldMtrByLine.set(i.order_line_id, (oldMtrByLine.get(i.order_line_id) || 0) + i.mtr);
   const consumed = new Map(), lineDelta = new Map(), warnings = [], saved = [], sampleTouch = new Map(); // sampleTouch: item id -> new status
   let mtr = 0, amount = 0;
@@ -200,7 +203,7 @@ async function saveChallan(c, mode, old, b) {
       if (!sampleItem) throw err(409, 'Roll ' + r.roll_no + ' is not an open sample any more');
       if (b.sample_id && sampleItem.sample_id !== b.sample_id) throw err(400, 'Roll ' + r.roll_no + ' belongs to another sample');
     }
-    let rate = it.rate, orderLine = null;
+    let rate = it.rate != null ? it.rate : oldRateBy.get(r.id), orderLine = null;
     if (order) {
       const cands = lines.filter(l => l.quality_id === r.quality_id && (!l.colour_id || l.colour_id === r.colour_id) && (!l.design_id || l.design_id === r.design_id));
       orderLine = cands.find(l => remaining(l) + (oldMtrByLine.get(l.id) || 0) - (consumed.get(l.id) || 0) >= r.mtr) || null;
@@ -387,6 +390,8 @@ async function editOrder(c) {
   const o = await mustGet(c.db, 'yj_sales_orders', c.p.id, 'Sales order');
   if (!OPEN_ORDER.includes(o.status)) throw err(409, 'Only an open order can be changed');
   const b = c.body, date = o.date;
+  // the customer is fixed once the order is made (the bookings and the rate are for that customer)
+  if (b.customer_id != null && String(b.customer_id) !== o.customer_id) throw err(400, 'The customer of an order can not be changed: make a new order for the other customer');
   await checkLock(c, date);
   const broker = await roleOf(c.db, V.id(b, 'broker_id') || null, 'is_broker', 'Broker');
   const delivery = V.date(b, 'delivery_date'), remarks = V.str(b, 'remarks', { max: 300 });
