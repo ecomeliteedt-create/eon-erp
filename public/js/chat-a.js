@@ -18,7 +18,12 @@ const TCA_IC = { pdf: 'PDF', xlsx: 'XLS', xls: 'XLS', ods: 'XLS', csv: 'CSV', do
 TC_KIND.file = {
   prev: m => '📎 ' + ((m.meta && m.meta.name) || m.t || 'File'), // the chat list has no meta: there the text (caption, or the name) is shown
   html: (c, m) => { const f = m.meta || {}, ext = String(f.ext || (String(f.name || '').match(/\.([A-Za-z0-9]{1,5})$/) || [])[1] || '').toLowerCase();
-    return `<div class="tca_file"><span class="tca_ic tca_${esc(TCA_IC[ext] || 'DOC')}" aria-hidden="true">${esc(TCA_IC[ext] || 'FILE')}</span><span class="tca_fn"><b data-noi18n>${esc(f.name || 'File')}</b><small data-noi18n>${esc(tcaSize(f.size))}${ext ? ' · ' + esc(ext.toUpperCase()) : ''}</small></span>${m.pend ? '' : `<button type="button" class="tca_dl" data-tcadl="${esc(m.id)}" aria-label="Download ${esc(f.name || 'file')}" title="Download"${TCA.busy[m.id] ? ' disabled' : ''}>${TCA.busy[m.id] ? '…' : '⬇'}</button>`}</div>${m.t && m.t !== f.name ? `<div class="tctx" data-noi18n>${tcText(m.t)}</div>` : ''}`; }
+    const ic = `<span class="tca_ic tca_${esc(TCA_IC[ext] || 'DOC')}" aria-hidden="true">${esc(TCA_IC[ext] || 'FILE')}</span>`, pdf = ext === 'pdf' && !m.pend;
+    const fn = `<span class="tca_fn"><b data-noi18n>${esc(f.name || 'File')}</b><small data-noi18n>${esc(tcaSize(f.size))}${ext ? ' · ' + esc(ext.toUpperCase()) : ''}</small>${pdf ? '<small>View only</small>' : ''}</span>`;
+    // a PDF opens in the app's viewer (view only, no download button); other files keep their download button
+    const card = pdf ? `<button type="button" class="tca_file tca_view" data-tcaview="${esc(m.id)}" aria-label="View PDF ${esc(f.name || 'file')}">${ic}${fn}</button>`
+      : `<div class="tca_file">${ic}${fn}${m.pend ? '' : `<button type="button" class="tca_dl" data-tcadl="${esc(m.id)}" aria-label="Download ${esc(f.name || 'file')}" title="Download"${TCA.busy[m.id] ? ' disabled' : ''}>${TCA.busy[m.id] ? '…' : '⬇'}</button>`}</div>`;
+    return `${card}${m.t && m.t !== f.name ? `<div class="tctx" data-noi18n>${tcText(m.t)}</div>` : ''}`; }
 };
 TC_KIND.voice = {
   prev: m => '🎤 Voice note' + (m.meta && m.meta.dur ? ' (' + tcaTime(m.meta.dur) + ')' : ''),
@@ -27,7 +32,18 @@ TC_KIND.voice = {
 };
 
 /* ----- download and play (taps inside the message list; caught before the list's own "select this message") ----- */
+// V1: a PDF opens in the viewer (the server gives it inline, for members of the chat only). Nothing is saved from here.
+function tcaView(id) {
+  const S = TC.M[TC.open], m = S && S.list.find(x => x.id === id); if (!m || m.del || m.pend) return;
+  $('tcPdfTitle').textContent = (m.meta && m.meta.name) || 'PDF';
+  $('tcPdfFrame').src = '/api/chat/file/' + id + '?view=1#toolbar=0&navpanes=0';
+  $('tcPdfDlg').showModal();
+}
+$('tcPdfX').onclick = () => $('tcPdfDlg').close();
+$('tcPdfDlg').addEventListener('close', () => { $('tcPdfFrame').src = 'about:blank'; }); // the PDF is let go when the viewer closes
+$('tcPdfDlg').addEventListener('click', e => { if (e.target === $('tcPdfDlg')) $('tcPdfDlg').close(); });
 $('tcMsgs').addEventListener('click', async e => {
+  const vw = e.target.closest('[data-tcaview]'); if (vw) { e.stopPropagation(); e.preventDefault(); return tcaView(+vw.dataset.tcaview); }
   const dl = e.target.closest('[data-tcadl]'), pl = e.target.closest('[data-tcapl]'); if (!dl && !pl) return;
   e.stopPropagation(); e.preventDefault();
   const S = TC.M[TC.open], id = +(dl || pl).dataset[dl ? 'tcadl' : 'tcapl'], m = S && S.list.find(x => x.id === id); if (!m || m.del || TCA.busy[id]) return;

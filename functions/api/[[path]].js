@@ -1644,6 +1644,12 @@ CHAT_GET.file = async (u, env, url, parts) => {
   if (typeof meta.size === 'number' && len !== meta.size) return fail(404, 'not_found', 'The file is incomplete and cannot be opened'); // CT58: a piece is missing: never a cut-off file with 200
   const all = new Uint8Array(len); let at = 0; for (const b of out) { all.set(b, at); at += b.length; }
   const name = x.m.kind === 'voice' ? 'voice-note.' + ({ 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' }[meta.mime] || 'bin') : chataName(meta.name).name || 'file';
+  // V1: a PDF asked for with ?view=1 is shown inline in the app's viewer, never saved (same members-only check as above).
+  // Not sandboxed, so the browser's PDF viewer can show it inside the app's frame; no script of the app runs in it.
+  if (meta.ext === 'pdf' && x.m.kind === 'file' && new URL(url).searchParams.get('view') === '1') {
+    return new Response(all, { headers: { ...SEC, 'content-type': 'application/pdf', 'content-disposition': "inline; filename*=UTF-8''" + encodeURIComponent(name).replace(/['()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase()),
+      'content-length': String(len), 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; frame-ancestors 'self'" } });
+  }
   return new Response(all, { headers: { ...SEC, 'content-type': 'application/octet-stream', 'content-disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(name).replace(/['()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase()),
     'content-length': String(len), 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } });
 };
