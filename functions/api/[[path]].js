@@ -519,10 +519,12 @@ function rightsClash(u, ops, old, allOps) {
     if (col === 'edp') { // EDP reports: add a new day, edit a saved one; only an admin deletes
       if (o.del) return 'Only an admin can delete an EDP report';
       if (!has(u, 'edp', was ? 'e' : 'a')) return 'Not allowed: EDP (' + (was ? 'edit' : 'add') + ')';
+      if (was && was.kind === 'mc' && u.level !== 'admin' && !o.same) return EDP_MC_LOCKED; // a saved morning check is view-only (the same record sent again unchanged is not a change)
       continue;
     }
     if (col === 'att' && EDP_ATT.test(o.id)) { // a photo of an EDP report: with the edit right, or with add on a new report or the user's own
       const rid = edpOfAtt(o.id), rw = O('edp|' + rid), inOps = allOps.some(x => x.col === 'edp' && String(x.id) === rid && !x.del);
+      if (rw && rw.kind === 'mc' && u.level !== 'admin') return EDP_MC_LOCKED; // photos of a saved morning check are fixed too
       if (!(has(u, 'edp', 'e') || (has(u, 'edp', 'a') && ((!rw && inOps) || (rw && (!rw.by || rw.by === u.id)))))) return 'Not allowed: EDP photo';
       // a photo is removed from a report only together with the report save that takes it off (or by an admin)
       if (o.del && u.level !== 'admin') { const pr = allOps.find(x => x.col === 'edp' && String(x.id) === rid && !x.del); if (!(pr && Array.isArray(pr.data && pr.data.photos) && !pr.data.photos.map(String).includes(String(o.id).slice(('edp-' + rid + '-').length)))) return 'Only an admin can delete an EDP photo that is still on its report'; }
@@ -865,6 +867,7 @@ async function stockClash(env, ops) {
    id = kind-date: mc-YYYY-MM-DD (Morning Check) or dr-YYYY-MM-DD (Daily Report). Photos are 'att' records edp-<id>-<1..6>. */
 const EDP_ATT = /^edp-((?:mc|dr)-\d{4}-\d{2}-\d{2})-([1-6])$/, EDP_ROWS = 100, EDP_PHOTOS = 6;
 const edpOfAtt = id => (String(id).match(EDP_ATT) || [])[1] || '';
+const EDP_MC_LOCKED = 'A saved morning check cannot be changed. Only an admin can correct it.';
 const EDP_IMG = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 function edpBad(d, id) {
   const txt = (v, n) => v == null || (typeof v === 'string' && v.length <= n);

@@ -938,6 +938,7 @@
     "No user has this role yet.|अभी किसी यूज़र का यह रोल नहीं है।|હજી કોઈ યુઝરનો આ રોલ નથી.",
     "EON screens. EDP and Yamuna Ji have their own tabs: ticks here do not change them.|EON की स्क्रीन। EDP और यमुना जी के अपने टैब हैं: यहाँ के टिक उन्हें नहीं बदलते।|EON ના સ્ક્રીન. EDP અને યમુના જીના પોતાના ટેબ છે: અહીંની ટિક તેમને બદલતી નથી.",
     "EDP has one right of its own: EDP Reporting.|EDP का अपना एक अधिकार है: EDP रिपोर्टिंग।|EDP નો પોતાનો એક અધિકાર છે: EDP રિપોર્ટિંગ.",
+    "This morning check is saved. It can only be viewed.|यह सुबह की जाँच सेव हो चुकी है। अब इसे सिर्फ़ देखा जा सकता है।|આ સવારની તપાસ સેવ થઈ ગઈ છે. હવે તે ફક્ત જોઈ શકાય છે.",
     "Chat and Tasks are on for every user of every company. Here: may this role use Chat.|चैट और टास्क हर कंपनी के हर यूज़र के लिए चालू हैं। यहाँ: क्या यह रोल चैट चला सकता है।|ચેટ અને ટાસ્ક દરેક કંપનીના દરેક યુઝર માટે ચાલુ છે. અહીં: શું આ રોલ ચેટ વાપરી શકે.",
     "Admin and Super Admin can do everything in Yamuna Ji.|एडमिन और सुपर एडमिन यमुना जी में सब कुछ कर सकते हैं।|એડમિન અને સુપર એડમિન યમુના જીમાં બધું કરી શકે છે.",
     "Admin: everything in Yamuna Ji.|एडमिन: यमुना जी में सब कुछ।|એડમિન: યમુના જીમાં બધું.",
