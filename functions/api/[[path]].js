@@ -2130,7 +2130,7 @@ async function ai(u, env, request, context) {
    GET  /api/tasks/projects                  the project names
    POST /api/tasks/create | update | status | comment | item | delete,  POST /api/tasks/project {name}
    Who may see a task: its creator, anyone assigned to it, and an admin. Anyone else gets "not found", the same answer as a
-   task that does not exist (never 403). The EDP-only role gets no tasks at all (403). A viewer reads, but does not change.
+   task that does not exist (never 403). Tasks are for every user of every company (EDP-only too). A viewer reads, but does not change.
    Every change writes its task_activity rows in the same database batch as the change. */
 const TASK_STATUS = new Set(['todo', 'doing', 'waiting', 'done']), TASK_PRI = new Set(['low', 'normal', 'high', 'urgent']);
 const TASK_REP = new Set(['never', 'daily', 'weekly']), TASK_SRC = new Set(['manual', 'chat', 'voice']), TASK_VIEW = new Set(['mine', 'given', 'overdue', 'done', 'all']);
@@ -2205,10 +2205,9 @@ async function taskVals(env, b, was) {
     const list = b.assignees == null ? [] : b.assignees;
     if (!Array.isArray(list) || list.length > TASK_MAX.assignees || list.some(x => typeof x !== 'string' || !ID_RE.test(x))) return { err: 'Choose up to 20 people from the list' };
     const uids = [...new Set(list)];
-    const { results } = uids.length ? await env.DB.prepare(`SELECT d.id, d.data AS data, json_extract(d.data, '$.name') AS name FROM docs d WHERE d.col = 'ops' AND d.deleted = 0 AND COALESCE(json_extract(d.data, '$.active'), 1) != 0 AND d.id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(uids)).all() : { results: [] };
+    const { results } = uids.length ? await env.DB.prepare(`SELECT d.id, json_extract(d.data, '$.name') AS name FROM docs d WHERE d.col = 'ops' AND d.deleted = 0 AND COALESCE(json_extract(d.data, '$.active'), 1) != 0 AND d.id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(uids)).all() : { results: [] };
     const names = new Map(results.map(r => [r.id, r.name]));
     if (names.size !== uids.length) return { err: 'Choose people who are on the list' };
-    for (const r of results) if (await edpOnlyOp(env, JSON.parse(r.data))) return { err: `${r.name || 'That person'} cannot use Tasks (EDP-only role) — choose someone else` };
     o.assignees = uids.map(uid => ({ uid, name: String(names.get(uid) || uid) }));
   }
   if (!was) {
@@ -2372,20 +2371,11 @@ async function taskProjectNew(u, env, b) {
   return json({ project: made, existed: made.created_at !== ts }); // existed: another call added it first, so the app must not say "Project added" 
 }
 // The EDP-only role (EDP reports and chat, no Tasks) for a saved operator record; admins are never EDP-only.
-async function edpOnlyOp(env, o) {
-  if (levelOf(o) === 'admin') return false;
-  const r = rightsOf(o, await roleRow(env, o.role || 'staff'));
-  return !!(r.R && r.R.edp) && Object.keys(r.R).every(k => k === 'edp' || k === 'chat' || !r.R[k]);
-}
-// R81: GET /api/tasks/people: everyone a task can be given to, the asker included: active users who have Tasks (the rule of taskVals: not EDP-only).
+// R81: GET /api/tasks/people: everyone a task can be given to, the asker included: every active user, of every company (the rule of taskVals).
 async function taskPeople(u, env) {
-  const [{ results: ops }, { results: roles }] = await env.DB.batch([env.DB.prepare("SELECT id, data FROM docs WHERE col='ops' AND deleted=0"), env.DB.prepare("SELECT id, data FROM docs WHERE col='roles' AND deleted=0")]);
-  const RD = {}, out = [];
-  for (const r of roles) try { RD[r.id] = JSON.parse(r.data); } catch (e) {}
-  for (const r of ops) { let o; try { o = JSON.parse(r.data); } catch (e) { continue; }
+  const { results } = await env.DB.prepare("SELECT id, data FROM docs WHERE col='ops' AND deleted=0").all(), out = [];
+  for (const r of results) { let o; try { o = JSON.parse(r.data); } catch (e) { continue; }
     if (!o || typeof o !== 'object' || o.active === false || o.active === 0) continue;
-    const lv = levelOf(o), RO = rightsOf(o, RD[o.role || 'staff'] || null);
-    if (lv !== 'admin' && !!(RO.R && RO.R.edp) && Object.keys(RO.R).every(k => k === 'edp' || k === 'chat' || !RO.R[k])) continue; // EDP-only: the rule of edpOnlyOp
     out.push({ id: r.id, name: String(o.name || '') }); }
   return json({ people: out });
 }
@@ -2435,7 +2425,7 @@ async function taskList(u, env, url) {
   return json({ tasks: rows.map(r => taskJson(r, PE.get(r.id) || [], IT.get(r.id) || [])), more, next: more && last ? { before: last.updated_at, before_id: last.id } : null });
 }
 const TASK_POST = { create: taskCreate, update: taskUpdate, status: taskStatus, comment: taskComment, item: taskItemEdit, delete: taskDelete, project: taskProjectNew, 'comment-del': taskCommentDel };
-// The tasks routes: signed in already (onRequest); the EDP-only role has no tasks; a viewer only reads.
+// The tasks routes: signed in already (onRequest); every company has Tasks; a viewer only reads.
 async function tasksRoute(u, env, request, url, parts) {
   if (!coOk(u, 'tasks')) return fail(403, 'permission_denied', 'Tasks are not on for your role');
   const b = parts[1] || '';

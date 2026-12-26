@@ -162,7 +162,7 @@ for (const w of [390, 360, 820, 1366]) {
 /* 3. filter counts (desktop) */
 { const { page, S, errors, close } = await open(1366);
   const chips = await page.locator('#tkChips .chip').allInnerTexts();
-  eq(chips.map(s => s.replace(/\s+/g, '')), ['All8', 'Mine3', 'Givenbyme4', 'Overdue2', 'Waiting1', 'Done2'], 'filter chip counts: All counts every task; Mine and Given by me leave out done (R110)');
+  eq(chips.map(s => s.replace(/\s+/g, '')), ['All6', 'Mine3', 'Givenbyme4', 'Overdue2', 'Waiting1', 'Done2'], 'filter chip counts: All, Mine and Given by me leave out done; only Done counts them (R110, CT125)');
   await page.locator('#tkChips .chip[data-ch=done]').click(); await page.waitForTimeout(300);
   eq(await page.locator('#tkBody .tk-card').count(), 2, 'Done chip lists the two done tasks (board, Done column)');
   await page.locator('#tkChips .chip[data-ch=waiting]').click(); await page.waitForTimeout(300);

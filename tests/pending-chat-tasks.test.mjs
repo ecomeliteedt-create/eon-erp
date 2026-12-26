@@ -266,13 +266,13 @@ await test('CT109 and CT77: the list of tasks and the file clean-up read through
 });
 
 /* ---------- rows handed over by the EON agent (their list, our files) ---------- */
-await test('R81: the people a task can be given to come from Tasks itself: me too, a person without chat too, not an EDP-only person', async () => {
+await test('R81: the people a task can be given to come from Tasks itself: me too, a person without chat too, an EDP-only person too', async () => {
   const a = await app();
   a.seed('roles', 'edponly', { name: 'EDP desk', rights: { edp: 'va' } });
   a.seed('ops', 'ud', { name: 'Dina NoChat', role: 'nochat' }); a.seed('ops', 'ue', { name: 'Esha Edp', role: 'edponly' }); a.seed('ops', 'uz', { name: 'Zed Paused', role: 'staff', active: false });
   const r = await a.TG('people', 'ud'); eq(r.status, 200, 'a person without the chat right can open the list');
   const ids = r.body.people.map(p => p.id).sort(); ok(ids.includes('ud'), 'the asker is in it (a task for myself)'); ok(ids.includes('ua') && ids.includes('ux'));
-  ok(!ids.includes('ue'), 'an EDP-only person is not'); ok(!ids.includes('uz'), 'nor a paused one');
+  ok(ids.includes('ue'), 'an EDP-only person is (owner rule: Tasks is for every user)'); ok(!ids.includes('uz'), 'nor a paused one');
   eq(Object.keys(r.body.people[0]).sort(), ['id', 'name'], 'id and name, nothing else');
   eq((await a.T('ud', 'create', { title: 'For myself', assignees: ['ud'] })).status, 200, 'and the server takes each of them');
 });
