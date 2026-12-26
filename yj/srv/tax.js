@@ -3,9 +3,9 @@
    TDS (deducted, payable + challan, quarterly return data, receivable vs 26AS), MSME (45 / 15 day list).
    API path prefixes owned by this file (under /api/yj/): gst, tds, msme
    Read yj/CONTRACT.md first. Import helpers ONLY from '../core.js'. Never edit yj/index.js, yj/core.js or another area's file.
-   Amounts: paise. Quantities: mtr x 100. Percent: basis points. No ledger or stock is written here except what the
-   documents of other areas already wrote; the only writes are the tax registers themselves (2B lines, 26AS lines, TDS challans). */
-import { err, V, all, first, batch, ins, upd, audit, checkLock, need, calc, company, outstanding, millSummary, jobSummary, newId } from '../core.js';
+   Amounts: paise. Quantities: mtr x 100. Percent: basis points. The writes are the tax registers themselves (2B lines, 26AS lines,
+   TDS challans). One ledger entry is made here: a TDS challan posts its payment (Dr TDS Payable, Cr the cash or bank account). */
+import { allIn, err, V, all, first, batch, ins, upd, audit, checkLock, need, calc, company, outstanding, millSummary, jobSummary, newId, interestNoteTax, post, unpost, LED, mustGet, guard, raced } from '../core.js';
 
 const READ = ['owner', 'accountant', 'viewer'];
 const WRITE = ['owner', 'accountant'];
@@ -36,6 +36,17 @@ function allocate(total, weights) {
   let used = 0; const out = weights.map((w, i) => { if (i === weights.length - 1) return total - used; const v = calc.mulDiv(total, w, W); used += v; return v; });
   return out;
 }
+// YM7: the tax of a document by GST rate. groups: [{ gst_bp, w (taxable weight) }], head: { taxable, cgst, sgst, igst } of the document.
+// Taxable is shared by the weights, each tax by weight x rate (largest remainder), so the rate lines always add up to the document.
+const blendedBp = d => (d.taxable ? Math.round(((d.cgst + d.sgst + d.igst) * 10000) / d.taxable) : 0);
+function rateLines(groups, head) {
+  const m = new Map(); for (const g of groups) m.set(g.gst_bp | 0, (m.get(g.gst_bp | 0) || 0) + (g.w || 0));
+  const bps = [...m.keys()].sort((a, b) => a - b);
+  if (!bps.length || !bps.some(bp => m.get(bp))) return [{ gst_bp: blendedBp(head), taxable: head.taxable, cgst: head.cgst, sgst: head.sgst, igst: head.igst }];
+  const w = bps.map(bp => m.get(bp)), wt = bps.map((bp, i) => w[i] * bp), taxW = wt.some(x => x) ? wt : w;
+  const tx = allocate(head.taxable, w), cg = allocate(head.cgst, taxW), sg = allocate(head.sgst, taxW), ig = allocate(head.igst, taxW);
+  return bps.map((bp, i) => ({ gst_bp: bp, taxable: tx[i], cgst: cg[i], sgst: sg[i], igst: ig[i] })).filter(r => r.taxable || r.cgst || r.sgst || r.igst);
+}
 async function partyMap(db) {
   const rows = await all(db, 'SELECT id, name, gstin, pan, state_code, msme, msme_agreement, udyam_no FROM yj_parties');
   return new Map(rows.map(p => [p.id, p]));
@@ -52,7 +63,7 @@ async function salesDocs(c, from, to) {
       FROM yj_invoices i WHERE i.status<>'cancelled' AND i.date>=? AND i.date<=? ORDER BY i.date, i.invoice_no`, from, to),
     all(db, `SELECT l.invoice_id, l.hsn, l.gst_bp, l.mtr, l.amount, l.cgst, l.sgst, l.igst FROM yj_invoice_lines l JOIN yj_invoices i ON i.id=l.invoice_id
       WHERE i.status<>'cancelled' AND i.date>=? AND i.date<=?`, from, to),
-    all(db, `SELECT cn.id, cn.cn_no, cn.date, cn.kind, cn.reason, cn.customer_id, cn.taxable, cn.cgst, cn.sgst, cn.igst, cn.round_off, cn.total, cn.irn, cn.irn_status, cn.ack_date, i.invoice_no AS ref_no
+    all(db, `SELECT cn.id, cn.invoice_id, cn.cn_no, cn.date, cn.kind, cn.reason, cn.customer_id, cn.taxable, cn.cgst, cn.sgst, cn.igst, cn.round_off, cn.total, cn.irn, cn.irn_status, cn.ack_date, i.invoice_no AS ref_no
       FROM yj_credit_notes cn LEFT JOIN yj_invoices i ON i.id=cn.invoice_id WHERE cn.cancelled=0 AND cn.date>=? AND cn.date<=? ORDER BY cn.date, cn.cn_no`, from, to),
     all(db, `SELECT l.cn_id, l.hsn, l.amount, l.gst_bp, l.mtr FROM yj_credit_note_lines l JOIN yj_credit_notes cn ON cn.id=l.cn_id WHERE cn.cancelled=0 AND cn.date>=? AND cn.date<=?`, from, to),
     all(db, `SELECT n.id, n.note_no, n.date, n.party_id, n.amount, n.gst, n.total, n.remarks FROM yj_interest_notes n WHERE n.status='posted' AND n.date>=? AND n.date<=? ORDER BY n.date, n.note_no`, from, to)
@@ -61,30 +72,39 @@ async function salesDocs(c, from, to) {
   const hsnOf = new Map();
   for (const l of ilines) { if (!hsnOf.has(l.invoice_id)) hsnOf.set(l.invoice_id, new Set()); hsnOf.get(l.invoice_id).add(l.hsn || ''); }
   const docs = [], hsnLines = [];   // hsnLines: { hsn, gst_bp, mtr, taxable, cgst, sgst, igst, sign }
+  const invLines = new Map(); for (const l of ilines) { if (!invLines.has(l.invoice_id)) invLines.set(l.invoice_id, []); invLines.get(l.invoice_id).push(l); }
+  // a credit note with no lines of its own (old rate-difference notes) takes the rate mix of its invoice
+  const cnNoLine = cns.filter(n => n.invoice_id && !clines.some(l => l.cn_id === n.id)).map(n => n.invoice_id).filter(id => !invLines.has(id));
+  const refLines = new Map(invLines);
+  if (cnNoLine.length) for (const l of await allIn(db, 'SELECT invoice_id, gst_bp, amount FROM yj_invoice_lines WHERE invoice_id IN (??)', cnNoLine)) { if (!refLines.has(l.invoice_id)) refLines.set(l.invoice_id, []); refLines.get(l.invoice_id).push(l); }
   for (const i of invs) {
     const p = pm.get(i.customer_id) || {};
+    i.rates = rateLines((invLines.get(i.id) || []).map(l => ({ gst_bp: l.gst_bp, w: l.amount })), i);
     docs.push({ kind: 'Invoice', sign: 1, no: i.invoice_no, date: i.date, party_id: i.customer_id, party_name: p.name || '', gstin: p.gstin || '', state: stateOf(p),
       hsn: [...(hsnOf.get(i.id) || [])].filter(Boolean).join(', '), taxable: i.taxable, cgst: i.cgst, sgst: i.sgst, igst: i.igst, gst: i.cgst + i.sgst + i.igst,
-      total: i.total, irn: i.irn || '', irn_status: i.irn_status || '', ack_date: i.ack_date || '', eway: i.eway_no || '', valid: i.eway_valid || '', ref: '', reason: '', id: i.id });
+      total: i.total, irn: i.irn || '', irn_status: i.irn_status || '', ack_date: i.ack_date || '', eway: i.eway_no || '', valid: i.eway_valid || '', ref: '', reason: '', id: i.id, rates: i.rates });
   }
   for (const l of ilines) hsnLines.push({ hsn: l.hsn || '', gst_bp: l.gst_bp, mtr: l.mtr, taxable: l.amount, cgst: l.cgst, sgst: l.sgst, igst: l.igst, sign: 1 });
   // credit notes: tax of the document, allocated to its lines by amount (so the HSN table adds up to the note)
   const cnLines = new Map(); for (const l of clines) { if (!cnLines.has(l.cn_id)) cnLines.set(l.cn_id, []); cnLines.get(l.cn_id).push(l); }
   for (const n of cns) {
     const p = pm.get(n.customer_id) || {};
+    const own = cnLines.get(n.id) || [];
+    n.rates = rateLines((own.length ? own : refLines.get(n.invoice_id) || []).map(l => ({ gst_bp: l.gst_bp, w: l.amount })), n);
     docs.push({ kind: 'Credit Note', sign: -1, no: n.cn_no, date: n.date, party_id: n.customer_id, party_name: p.name || '', gstin: p.gstin || '', state: stateOf(p),
       hsn: [...new Set((cnLines.get(n.id) || []).map(l => l.hsn || ''))].filter(Boolean).join(', '), taxable: n.taxable, cgst: n.cgst, sgst: n.sgst, igst: n.igst, gst: n.cgst + n.sgst + n.igst,
-      total: n.total, irn: n.irn || '', irn_status: n.irn_status || '', ack_date: n.ack_date || '', eway: '', valid: '', ref: n.ref_no || '', reason: n.reason || n.kind || '', id: n.id });
-    const ls = cnLines.get(n.id) || [], w = ls.map(l => l.amount);
-    const cg = allocate(n.cgst, w), sg = allocate(n.sgst, w), ig = allocate(n.igst, w), tx = allocate(n.taxable, w);
+      total: n.total, irn: n.irn || '', irn_status: n.irn_status || '', ack_date: n.ack_date || '', eway: '', valid: '', ref: n.ref_no || '', reason: n.reason || n.kind || '', id: n.id, rates: n.rates });
+    const ls = cnLines.get(n.id) || [], w = ls.map(l => l.amount), wr = ls.map(l => l.amount * (l.gst_bp | 0)), tw = wr.some(x => x) ? wr : w;   // tax follows amount x rate
+    const cg = allocate(n.cgst, tw), sg = allocate(n.sgst, tw), ig = allocate(n.igst, tw), tx = allocate(n.taxable, w);
     ls.forEach((l, k) => hsnLines.push({ hsn: l.hsn || '', gst_bp: l.gst_bp, mtr: l.mtr, taxable: tx[k], cgst: cg[k], sgst: sg[k], igst: ig[k], sign: -1 }));
   }
-  // interest debit notes: no HSN (not in the HSN table); tax split by the company and customer states
+  // interest debit notes: no HSN (not in the HSN table)
+  const noteTax = await interestNoteTax(db, notes);
   for (const n of notes) {
     const p = pm.get(n.party_id) || {};
-    const t = calc.gstSplit({ taxable: n.amount, gstBp: s.interest_gst_bp | 0, fromState: co.state_code || '24', toState: stateOf(p) || co.state_code || '24' });
+    const t = noteTax.get(n.id);   // YM10: the tax the note was made with (stored rows, or its ledger lines for an old note), never today's setting
     docs.push({ kind: 'Interest Debit Note', sign: 1, no: n.note_no, date: n.date, party_id: n.party_id, party_name: p.name || '', gstin: p.gstin || '', state: stateOf(p),
-      hsn: '', taxable: n.amount, cgst: t.cgst, sgst: t.sgst, igst: t.igst, gst: t.tax, total: n.amount + t.tax, irn: '', irn_status: 'na', ack_date: '', eway: '', valid: '', ref: '', reason: 'Interest', id: n.id });
+      hsn: '', taxable: n.amount, cgst: t.cgst, sgst: t.sgst, igst: t.igst, gst: t.gst, total: n.amount + t.gst, rates: t.rates, irn: '', irn_status: 'na', ack_date: '', eway: '', valid: '', ref: '', reason: 'Interest', id: n.id });
   }
   return { docs, hsnLines, s, co, pm };
 }
@@ -195,21 +215,25 @@ async function gstr1(c) {
 async function gstr1Json(c) {
   const g = await gstr1(c), co = await company(c.db) || {};
   const rup = p => Number(calc.plain2(p || 0)), dmy = d => calc.dmy(d);
-  const itmsOf = d => [{ num: 1, itm_det: { rt: d.gst && d.taxable ? Math.round((d.gst * 10000) / d.taxable) / 100 : 0, txval: rup(d.taxable), iamt: rup(d.igst), camt: rup(d.cgst), samt: rup(d.sgst) } }];
-  const byCtin = new Map();
-  for (const d of g.b2b) { if (!byCtin.has(d.gstin)) byCtin.set(d.gstin, []); byCtin.get(d.gstin).push({ inum: d.no, idt: dmy(d.date), val: rup(d.total), pos: d.state || co.state_code || '24', rchrg: 'N', inv_typ: 'R', itms: itmsOf(d) }); }
-  const cdn = new Map();
-  for (const d of g.notes.filter(x => x.kind === 'Credit Note' && x.gstin)) { if (!cdn.has(d.gstin)) cdn.set(d.gstin, []); cdn.get(d.gstin).push({ nt_num: d.no, nt_dt: dmy(d.date), ntty: 'C', val: rup(d.total), inum: d.ref || '', itms: itmsOf(d) }); }
-  // B2C (no GSTIN): invoices summed by place of supply and rate; credit notes to B2C listed one by one
+  // YM7: one item line per GST rate of the document (the portal refuses a blended rate). num = rate x 100 + 1 (501, 1201, 1801), the offline tool's way.
+  const det = r => ({ rt: r.gst_bp / 100, txval: rup(r.taxable), iamt: rup(r.igst), camt: rup(r.cgst), samt: rup(r.sgst), csamt: 0 });
+  const itmsOf = d => d.rates.map(r => ({ num: r.gst_bp + 1, itm_det: det(r) }));
   const posOf = d => d.state || co.state_code || '24';
+  const byCtin = new Map();
+  for (const d of g.b2b) { if (!byCtin.has(d.gstin)) byCtin.set(d.gstin, []); byCtin.get(d.gstin).push({ inum: d.no, idt: dmy(d.date), val: rup(d.total), pos: posOf(d), rchrg: 'N', inv_typ: 'R', itms: itmsOf(d) }); }
+  // credit notes and interest debit notes (Sec 34: in the month the note is issued). Registered buyers: cdnr; no GSTIN: cdnur.
+  const isNote = x => x.kind === 'Credit Note' || x.kind === 'Interest Debit Note', ntty = d => (d.kind === 'Credit Note' ? 'C' : 'D');
+  const cdn = new Map();
+  for (const d of g.notes.filter(x => isNote(x) && x.gstin)) { if (!cdn.has(d.gstin)) cdn.set(d.gstin, []); cdn.get(d.gstin).push({ nt_num: d.no, nt_dt: dmy(d.date), ntty: ntty(d), val: rup(d.total), pos: posOf(d), rchrg: 'N', inv_typ: 'R', ...(d.kind === 'Credit Note' ? { inum: d.ref || '' } : {}), itms: itmsOf(d) }); }
+  // B2C (no GSTIN): invoices summed by place of supply and rate; notes to B2C listed one by one
   const b2csMap = new Map();
-  for (const d of g.b2c) {
-    const pos = posOf(d), rt = d.gst && d.taxable ? Math.round((d.gst * 10000) / d.taxable) / 100 : 0, k = pos + '|' + rt;
+  for (const d of g.b2c) for (const r of d.rates) {
+    const pos = posOf(d), rt = r.gst_bp / 100, k = pos + '|' + rt;
     const e = b2csMap.get(k) || { sply_ty: pos === (co.state_code || '24') ? 'INTRA' : 'INTER', typ: 'OE', pos, rt, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
-    e.txval += d.taxable; e.iamt += d.igst; e.camt += d.cgst; e.samt += d.sgst; b2csMap.set(k, e);
+    e.txval += r.taxable; e.iamt += r.igst; e.camt += r.cgst; e.samt += r.sgst; b2csMap.set(k, e);
   }
   const b2cs = [...b2csMap.values()].map(e => ({ ...e, txval: rup(e.txval), iamt: rup(e.iamt), camt: rup(e.camt), samt: rup(e.samt) }));
-  const cdnur = g.notes.filter(x => x.kind === 'Credit Note' && !x.gstin).map(d => ({ typ: 'B2CS', ntty: 'C', nt_num: d.no, nt_dt: dmy(d.date), val: rup(d.total), pos: posOf(d), rt: d.gst && d.taxable ? Math.round((d.gst * 10000) / d.taxable) / 100 : 0, txval: rup(d.taxable), iamt: rup(d.igst), camt: rup(d.cgst), samt: rup(d.sgst) }));
+  const cdnur = g.notes.filter(x => isNote(x) && !x.gstin).map(d => ({ typ: 'B2CS', ntty: ntty(d), nt_num: d.no, nt_dt: dmy(d.date), val: rup(d.total), pos: posOf(d), itms: itmsOf(d) }));
   return {
     gstin: co.gstin || '', period: g.to.slice(5, 7) + g.to.slice(0, 4), note: 'Upload layout for manual filing. Check on the GST portal before you file.',
     gstr1: {
@@ -297,10 +321,11 @@ async function reversal(c) {
 /* ================= TDS ================= */
 async function tdsSummary(c) {
   const fy = fyParam(c), [a, b] = fyBounds(fy), { from, to } = range(c);
+  // (the four sums are asked for together: one trip)
   const [ded, dedFy, paid, rec] = await Promise.all([
     first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=?", from, to),
     first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='payable' AND fy=? AND date<=?", fy, to),
-    first(c.db, 'SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_challans WHERE month>=? AND month<=? AND date<=?', a.slice(0, 7), b.slice(0, 7), to),
+    first(c.db, 'SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_challans WHERE month>=? AND month<=? AND date<=? AND id NOT IN (SELECT challan_id FROM yj_tds_challan_cancel)', a.slice(0, 7), b.slice(0, 7), to),
     first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='receivable' AND date>=? AND date<=?", from, to)]);
   return { fy, from, to, deducted: ded.v, payable: dedFy.v - paid.v, deposited: paid.v, receivable: rec.v };
 }
@@ -314,13 +339,15 @@ async function tdsDeducted(c) {
 }
 async function tdsPayable(c) {
   const fy = fyParam(c), months = fyMonths(fy), [a, b] = fyBounds(fy);
-  const [ded, ch] = await Promise.all([all(c.db, `SELECT substr(date,1,7) AS month, section, SUM(amount) AS deducted FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=? GROUP BY month, section`, a, b),
-    all(c.db, 'SELECT * FROM yj_tds_challans WHERE month>=? AND month<=? ORDER BY month, date, challan_no', months[0], months[11])]);
+  const [ded, chAll] = await Promise.all([
+    all(c.db, `SELECT substr(date,1,7) AS month, section, SUM(amount) AS deducted FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=? GROUP BY month, section`, a, b),
+    all(c.db, 'SELECT t.*, CASE WHEN x.challan_id IS NULL THEN 0 ELSE 1 END AS cancelled, x.reason AS cancel_reason, l.name AS paid_from FROM yj_tds_challans t LEFT JOIN yj_tds_challan_cancel x ON x.challan_id=t.id LEFT JOIN yj_gl g ON g.src_type=\'tds_challan\' AND g.src_id=t.id AND g.cr>0 LEFT JOIN yj_ledgers l ON l.id=g.ledger_id WHERE t.month>=? AND t.month<=? ORDER BY t.month, t.date, t.challan_no', months[0], months[11])]);
+  const ch = chAll.filter(x => !x.cancelled);   // a cancelled challan pays nothing (it stays in the list, marked)
   const k = (m, s) => m + '|' + s; const map = new Map();
   for (const d of ded) map.set(k(d.month, d.section), { month: d.month, section: d.section, deducted: d.deducted, paid: 0 });
   for (const x of ch) { const kk = k(x.month, x.section); if (!map.has(kk)) map.set(kk, { month: x.month, section: x.section, deducted: 0, paid: 0 }); map.get(kk).paid += x.amount; }
   const rows = [...map.values()].map(r => ({ ...r, balance: r.deducted - r.paid })).sort((x, y) => (x.month > y.month ? 1 : x.month < y.month ? -1 : x.section > y.section ? 1 : -1));
-  return { fy, rows, challans: ch, totals: { deducted: sumBy(rows, r => r.deducted), paid: sumBy(rows, r => r.paid), balance: sumBy(rows, r => r.balance) } };
+  return { fy, rows, challans: chAll, totals: { deducted: sumBy(rows, r => r.deducted), paid: sumBy(rows, r => r.paid), balance: sumBy(rows, r => r.balance) } };
 }
 async function tdsChallan(c) {
   need(c, ...WRITE);
@@ -331,12 +358,19 @@ async function tdsChallan(c) {
   const date = V.date(b, 'date', { req: true });
   const challan_no = V.str(b, 'challan_no', { max: 40, label: 'Challan no' }), bsr = V.str(b, 'bsr_code', { max: 20, label: 'BSR code' }), bank = V.str(b, 'bank', { max: 80, label: 'Bank' });
   if (date.slice(0, 7) < month) throw err(400, 'Challan date cannot be before its month');
+  // YM14: the payment is posted. The cash or bank account the money left from is needed.
+  const paid = await first(c.db, "SELECT id, name, kind, active FROM yj_ledgers WHERE id=?", V.id(b, 'bank_ledger_id', { req: true, label: 'Bank account (paid from)' }));
+  if (!paid || !['cash', 'bank'].includes(paid.kind)) throw err(400, 'Paid from must be a Cash or Bank account');
+  if (!paid.active) throw err(400, paid.name + ' is switched off');
+  if (date > c.today) throw err(400, 'Challan date cannot be in the future');
   await checkLock(c, date);
   // outstanding of that month and section before this challan
   const d = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='payable' AND section=? AND substr(date,1,7)=?", section, month);
-  const p = await first(c.db, 'SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_challans WHERE section=? AND month=?', section, month);
+  const p = await first(c.db, 'SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_challans WHERE section=? AND month=? AND id NOT IN (SELECT challan_id FROM yj_tds_challan_cancel)', section, month);
   const outstanding_before = d.v - p.v;
-  const id = newId('tc'), stmts = [ins(c, 'yj_tds_challans', { id, month, section, amount, challan_no: challan_no || null, bsr_code: bsr || null, date, bank: bank || null, voucher_id: null })];
+  const id = newId('tc'), stmts = [ins(c, 'yj_tds_challans', { id, month, section, amount, challan_no: challan_no || null, bsr_code: bsr || null, date, bank: bank || paid.name, voucher_id: null })];
+  stmts.push(post(c, { date, vtype: 'Payment', vno: challan_no || 'TDS-' + month + '-' + section, src_type: 'tds_challan', src_id: id, narration: 'TDS ' + section + ' for ' + month + ' paid to the government' + (challan_no ? ', challan ' + challan_no : ''),
+    lines: [{ ledger: LED.TDS_PAYABLE, dr: amount }, { ledger: paid.id, cr: amount }] }));
   if (outstanding_before > 0 && amount >= outstanding_before) {
     stmts.push(c.db.prepare("UPDATE yj_tds_entries SET tds_challan_id=?, updated_by=?, updated_at=? WHERE direction='payable' AND section=? AND substr(date,1,7)=? AND tds_challan_id IS NULL").bind(id, c.u.id, c.now, section, month));
   }
@@ -346,6 +380,23 @@ async function tdsChallan(c) {
   if (outstanding_before <= 0) warnings.push('No TDS was deducted for ' + section + ' in ' + month + ' (challan saved as entered)');
   else if (amount !== outstanding_before) warnings.push('Challan amount differs from the TDS due for ' + section + ' in ' + month + ' (' + calc.fmtRs(outstanding_before) + ')');
   return { id, warnings };
+}
+// POST tds/challans/:id/cancel { reason }: takes the payment entry out (TDS Payable and the bank are as before) and the month is due again.
+// The challan row stays, marked cancelled (yj_tds_challan_cancel).
+async function tdsChallanCancel(c) {
+  need(c, ...WRITE);
+  const ch = await mustGet(c.db, 'yj_tds_challans', c.p.id, 'TDS challan');
+  if (await first(c.db, 'SELECT challan_id FROM yj_tds_challan_cancel WHERE challan_id=?', ch.id)) throw err(409, 'This challan is already cancelled');
+  const reason = V.str(c.body, 'reason', { req: true, max: 200, label: 'Reason' });
+  await checkLock(c, ch.date);
+  try {
+    await batch(c.db, [
+      ins(c, 'yj_tds_challan_cancel', { challan_id: ch.id, reason }),   // primary key: a challan is cancelled once, also for two calls at once
+      unpost(c, 'tds_challan', ch.id),
+      c.db.prepare('UPDATE yj_tds_entries SET tds_challan_id=NULL, updated_by=?, updated_at=? WHERE tds_challan_id=?').bind(c.u.id, c.now, ch.id),
+      audit(c, { action: 'cancel', screen: 'TDS', tbl: 'yj_tds_challans', row_id: ch.id, doc_no: ch.challan_no || ch.month, old: { section: ch.section, amount: ch.amount, month: ch.month, date: ch.date }, note: reason })]);
+  } catch (e) { if (raced(e)) throw err(409, 'This challan is already cancelled'); throw e; }
+  return { ok: true };
 }
 async function tdsQuarterly(c) {
   const fy = fyParam(c), q = String(c.q.quarter || 'Q1').toUpperCase();
@@ -443,6 +494,7 @@ export const routes = [
   ['GET', 'tds/deducted', async c => tdsDeducted(c), { roles: READ }],
   ['GET', 'tds/payable', async c => tdsPayable(c), { roles: READ }],
   ['POST', 'tds/challans', async c => tdsChallan(c), { roles: WRITE }],
+  ['POST', 'tds/challans/:id/cancel', async c => tdsChallanCancel(c), { roles: WRITE }],
   ['GET', 'tds/quarterly', async c => tdsQuarterly(c), { roles: READ }],
   ['GET', 'tds/receivable', async c => tdsReceivable(c), { roles: READ }],
   ['POST', 'tds/26as', async c => tds26as(c), { roles: WRITE }],

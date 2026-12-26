@@ -580,6 +580,12 @@ CREATE TABLE IF NOT EXISTS yj_interest_note_lines (
   rate_bp INTEGER NOT NULL DEFAULT 0, interest INTEGER NOT NULL DEFAULT 0,
   created_by TEXT, created_at INTEGER, updated_by TEXT, updated_at INTEGER);
 CREATE INDEX IF NOT EXISTS yj_interest_note_lines_n ON yj_interest_note_lines (note_id);
+CREATE TABLE IF NOT EXISTS yj_interest_note_tax (   -- the tax an interest debit note was made with, one row per GST rate (the rate of the invoices it is for).
+                                                    -- A note with no row here was made before 26-Dec-2026: its tax is read from its ledger lines.
+  id TEXT PRIMARY KEY, note_id TEXT NOT NULL, gst_bp INTEGER NOT NULL DEFAULT 0,
+  taxable INTEGER NOT NULL DEFAULT 0, cgst INTEGER NOT NULL DEFAULT 0, sgst INTEGER NOT NULL DEFAULT 0, igst INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT, created_at INTEGER, updated_by TEXT, updated_at INTEGER);
+CREATE INDEX IF NOT EXISTS yj_interest_note_tax_n ON yj_interest_note_tax (note_id);
 CREATE INDEX IF NOT EXISTS yj_interest_note_lines_b ON yj_interest_note_lines (bill_id);
 
 CREATE TABLE IF NOT EXISTS yj_followups (           -- collection follow-up notes (Outstanding)
@@ -602,6 +608,9 @@ CREATE INDEX IF NOT EXISTS yj_tds_entries_src ON yj_tds_entries (src_type, src_i
 CREATE TABLE IF NOT EXISTS yj_tds_challans (
   id TEXT PRIMARY KEY, month TEXT NOT NULL,         -- YYYY-MM
   section TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 0, challan_no TEXT, bsr_code TEXT, date TEXT, bank TEXT, voucher_id TEXT,
+  created_by TEXT, created_at INTEGER, updated_by TEXT, updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS yj_tds_challan_cancel (  -- a TDS challan that was cancelled (its payment entry is reversed); the challan row itself is kept
+  challan_id TEXT PRIMARY KEY, reason TEXT,
   created_by TEXT, created_at INTEGER, updated_by TEXT, updated_at INTEGER);
 CREATE TABLE IF NOT EXISTS yj_tds_26as (
   id TEXT PRIMARY KEY, fy TEXT NOT NULL, party_id TEXT, deductor_tan TEXT, deductor_name TEXT, section TEXT,

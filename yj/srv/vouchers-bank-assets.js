@@ -10,7 +10,7 @@
    Bank rows: Receipt / Payment (party, bills settled oldest first), Contra (bank or cash ledger), Expense / Journal (other ledger).
    Fixed assets: purchase = journal (Dr Fixed Assets, Cr bank/cash); depreciation = journal per FY (Dr Depreciation, Cr Fixed Assets);
    sale / scrap = journal (bank Dr, Fixed Assets Cr the written-down value, loss on L_LOSS_SALE, gain on L_GAIN_SALE; scrap writes off the whole value, so it is a loss too). Old entries are not moved. */
-import { err, V, all, first, batch, ins, upd, audit, checkLock, need, withNo, takeNo, giveBack, post, unpost, uncost, costItem,
+import { guard, raced, err, V, all, first, batch, ins, upd, audit, checkLock, need, withNo, takeNo, giveBack, post, unpost, uncost, costItem,
   bill, alloc, unalloc, cancelBill, outstanding, billPending, tdsFor, tdsEntry, untds, gstFor, party, ledgerBalance, allIn, mustGet, newId, LED, calc, stmt } from '../core.js';
 
 const SCREEN_V = 'Journal / Contra / Expense', SCREEN_B = 'Bank Import', SCREEN_A = 'Fixed Assets';
@@ -122,9 +122,10 @@ async function expenseInput(c, b) {
   const g = await gstFor(c, party_id, taxable, gst_bp), tds_section = V.str(b, 'tds_section', { max: 20 }), warnings = [];
   let tds = 0, tdsInfo = null;
   if (tds_section && p) {
-    tdsInfo = await tdsFor(c, { party_id, section: tds_section, base: taxable, date });
+    tdsInfo = await tdsFor(c, { party_id, section: tds_section, base: taxable, date, exclude_src_id: (c.p && c.p.id) || '' });   // an edit does not count itself in the year base
     if (tdsInfo.applies) tds = tdsInfo.amount;
-    if (!tdsInfo.pan) warnings.push('PAN is not there for this party: check the TDS rate');
+    if (tdsInfo.no_pan && tdsInfo.applies) warnings.push('This party has no PAN: TDS is deducted at ' + calc.fmtPct(tdsInfo.bp) + ' (Sec 206AA)');
+    else if (tdsInfo.no_pan) warnings.push('PAN is not there for this party: check the TDS rate');
   }
   const total = taxable + g.tax, net = total - tds;
   const lines = [{ ledger_id: exp.id, dr: taxable, cr: 0, narration }];
@@ -333,10 +334,12 @@ async function listImports(c) {
 async function postLines(c) {
   need(c, ...WRITE);
   const req = V.arr(c.body, 'lines', { req: true, max: 300, label: 'Lines' });
-  const taken = [], stmts = [], outBal = new Map(), allocs = new Map();
+  const taken = [], stmts = [], outBal = new Map(), allocs = new Map(), seen = new Set();
   try {
     for (const rq of req) {
       const id = V.id(rq, 'id', { req: true, label: 'Line' }), ln = await mustGet(c.db, 'yj_bank_lines', id, 'Bank line');
+      if (seen.has(id)) throw err(400, 'The line dated ' + calc.dmy(ln.date) + ' is listed twice. Post it once.');   // YM12
+      seen.add(id);
       if (ln.status !== 'new') throw err(409, 'The line dated ' + calc.dmy(ln.date) + ' is already posted or ignored');
       const ledger_id = V.id(rq, 'ledger_id') || ln.ledger_id, party_id = V.id(rq, 'party_id') || ln.party_id;
       if (!ledger_id && !party_id) throw err(400, 'Pick a ledger or a party for the line dated ' + calc.dmy(ln.date));
@@ -379,6 +382,7 @@ async function postLines(c) {
         voucherBody(c, vid, no, vtype, d, header, lines, [
           ...allocRows.map(a => alloc(c, { bill_id: a.bill_id, date: ln.date, kind: 'payment', amount: a.amount, src_type: 'voucher', src_id: vid, src_no: no })),
           audit(c, { action: 'add', screen: SCREEN_B, tbl: 'yj_bank_lines', row_id: id, doc_no: no, new: { vtype, amount: drTotal } })])];
+      stmts.push(guard(c, 'yj_bank_lines', "id=? AND status<>'new'", id));   // YM12: stops the batch when another save posted this line a moment ago
       stmts.push(stm);
       stmts.push(upd(c, 'yj_bank_lines', id, { status: 'posted', voucher_id: vid, ledger_id: party_id ? null : ledger_id, party_id: party_id || null, alloc_json: allocRows.length ? JSON.stringify(allocRows.map(a => ({ bill_id: a.bill_id, amount: a.amount }))) : null }, "status='new'"));
       if (V.bool(rq, 'remember') && keywordOf(ln.narration)) stmts.push(rememberStmt(c, ln.narration, ledger_id, party_id));
@@ -386,7 +390,7 @@ async function postLines(c) {
     }
     await batch(c.db, stmts);
     return { ok: true, posted: req.length, voucher_ids: [...allocs.values()] };
-  } catch (e) { for (const t of [...taken].reverse()) await giveBack(c.db, t); throw e; } // YJ6-003: last taken first, so every number goes back (no gap)
+  } catch (e) { for (const t of [...taken].reverse()) await giveBack(c.db, t); if (raced(e)) throw err(409, 'A line was posted by someone else just now. Open the statement again and check.'); throw e; } // YJ6-003: last taken first, so every number goes back (no gap)
 }
 function rememberStmt(c, narr, ledger_id, party_id) {
   return c.db.prepare(`INSERT INTO yj_bank_rules (id, keyword, ledger_id, party_id, created_by, created_at, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?)
@@ -459,10 +463,19 @@ async function deleteRule(c) {
 
 /* ---------- fixed assets ---------- */
 const METHODS = ['wdv', 'slm'];
+/* YM17: an asset put to use for less than 180 days in the year it was bought gets half the normal rate in that year
+   (Income-tax Act, second proviso to Sec 32(1)). It applies to the written down value method (the income-tax block method);
+   straight line assets are left as they were. Put to use = the purchase date. Days = purchase date to 31 March, both counted. */
+const HALF_DAYS = 180;
+function depFirstYear(a, fy) {
+  const end = fyEnd(fy), start = calc.fyRange(end)[0], first = a.purchase_date >= start && a.purchase_date <= end;
+  const days_used = first ? calc.daysBetween(a.purchase_date, end) + 1 : null;
+  return { days_used, half: a.method !== 'slm' && first && days_used < HALF_DAYS };
+}
 async function listAssets(c) {
   const to = V.date(c.q, 'to', { def: c.today }), fy = calc.fyOf(to);
   const rows = await all(c.db, `SELECT a.*, COALESCE((SELECT SUM(d.amount) FROM yj_asset_dep d WHERE d.asset_id=a.id AND d.fy=?),0) AS dep_this_year FROM yj_assets a ORDER BY a.purchase_date, a.name`, fy);
-  const out = rows.map(r => ({ ...r, wdv: r.status === 'active' ? r.cost - r.dep_total : 0 }));
+  const out = rows.map(r => { const f = depFirstYear(r, fy); return { ...r, wdv: r.status === 'active' ? r.cost - r.dep_total : 0, days_used: f.days_used, half_year: f.half }; });
   const act = out.filter(r => r.status === 'active');
   const kpi = { total: act.reduce((s, r) => s + r.cost, 0), dep_year: out.reduce((s, r) => s + r.dep_this_year, 0), net: act.reduce((s, r) => s + r.wdv, 0), fy };
   return { rows: out, kpi };
@@ -509,8 +522,9 @@ async function runDepreciation(c) {
   for (const a of assets) {
     if (done.has(a.id)) continue;
     const rem = a.cost - a.dep_total; if (rem <= 0 || a.dep_bp <= 0) continue;
-    const amt = Math.min(rem, a.method === 'slm' ? calc.pctOf(a.cost, a.dep_bp) : calc.pctOf(rem, a.dep_bp));
-    if (amt > 0) items.push({ a, amt });
+    const half = depFirstYear(a, fy).half, bp = half ? Math.round(a.dep_bp / 2) : a.dep_bp;
+    const amt = Math.min(rem, a.method === 'slm' ? calc.pctOf(a.cost, bp) : calc.pctOf(rem, bp));
+    if (amt > 0) items.push({ a, amt, half });
   }
   if (!items.length) throw err(400, 'Nothing to depreciate for ' + fy + ': every asset is done or has no rate');
   const total = items.reduce((s, x) => s + x.amt, 0), vid = newId('vc'), d = { date: end, narration: 'Depreciation FY ' + fy };
@@ -519,9 +533,9 @@ async function runDepreciation(c) {
     voucherBody(c, vid, no, 'depreciation', d, {}, [{ ledger_id: LED.DEPRECIATION, dr: total, cr: 0 }, { ledger_id: LED.FIXED_ASSETS, dr: 0, cr: total }], [
       ...items.flatMap(({ a, amt }) => [ins(c, 'yj_asset_dep', { id: newId('ad'), asset_id: a.id, fy, amount: amt, voucher_id: vid }),
         upd(c, 'yj_assets', a.id, { dep_total: a.dep_total + amt }), ins(c, 'yj_asset_links', { id: newId('al2'), asset_id: a.id, voucher_id: vid, kind: 'depreciation' })]),
-      audit(c, { action: 'add', screen: SCREEN_A, tbl: 'yj_asset_dep', row_id: vid, doc_no: no, new: { fy, total, assets: items.length } })])
+      audit(c, { action: 'add', screen: SCREEN_A, tbl: 'yj_asset_dep', row_id: vid, doc_no: no, new: { fy, total, assets: items.length, half_rate: items.filter(x => x.half).map(x => x.a.name) } })])
   ].flat());
-  return { voucher_no: r.no, total, assets: items.length };
+  return { voucher_no: r.no, total, assets: items.length, half_rate: items.filter(x => x.half).length };
 }
 async function disposeAsset(c) {
   need(c, ...WRITE);

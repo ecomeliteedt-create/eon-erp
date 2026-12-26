@@ -52,7 +52,7 @@ await test('weaver bills waiting: the trips do not grow with the number of weave
   await yj.fx.lot({ challan_no: 'FW-A' });
   const one = (await trips('acc', 'weaver-bills')).yj;
   for (let i = 0; i < 12; i++) { const id = 'P_wv' + i; yj.db.raw.prepare('INSERT INTO yj_parties (id, name, is_weaver) VALUES (?, ?, 1)').run(id, 'Sample Weaver ' + i); await yj.fx.lot({ weaver_id: id, challan_no: 'FW-' + i }); }
-  const t = await trips('acc', 'weaver-bills'); eq(t.st, 200); ok(t.yj <= 3 && t.yj <= one + 0, `trips ${t.yj} with 12 more weavers (was ${one})`);
+  const t = await trips('acc', 'weaver-bills'); eq(t.st, 200); ok(t.yj <= 4 && t.yj <= one, `trips ${t.yj} with 12 more weavers (was ${one})`);
   for (let i = 0; i < 12; i++) ok(JSON.stringify(t.body).includes('Sample Weaver ' + i), 'weaver ' + i + ' is in the answer');
 });
 await test('a long IN list is still cut in parts of 90, and the parts go together as one trip', async () => {

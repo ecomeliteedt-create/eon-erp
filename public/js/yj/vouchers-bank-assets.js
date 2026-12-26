@@ -467,13 +467,13 @@
           { k: 'g', l: 'Group', v: r => r.group_name || '', r: r => esc(r.group_name || '—') },
           { k: 'pd', l: 'Purchase Date', v: r => r.purchase_date, r: r => `<span class="yjnw">${YJ.dmy(r.purchase_date)}</span>` },
           { k: 'c', l: 'Cost', n: 1, money: 1, v: r => r.cost, r: r => YJ.rs(r.cost) },
-          { k: 'r', l: 'Dep. Rate %', n: 1, v: r => r.dep_bp, r: r => YJ.pct(r.dep_bp) + (r.method === 'slm' ? ' SLM' : '') },
+          { k: 'r', l: 'Dep. Rate %', n: 1, v: r => r.dep_bp, r: r => YJ.pct(r.dep_bp) + (r.method === 'slm' ? ' SLM' : '') + (r.half_year ? ' <small title="In use for ' + r.days_used + ' days this year (under 180): half rate this year">half this year</small>' : '') },
           { k: 'dy', l: 'Dep. this year', n: 1, money: 1, v: r => r.dep_this_year, r: r => YJ.rs(r.dep_this_year) },
           { k: 'w', l: 'Written Down Value', n: 1, money: 1, v: r => r.wdv, r: r => r.status === 'active' ? YJ.rs(r.wdv) : '—' },
           { k: 's', l: 'Status', v: r => r.status, r: r => YJ.status(r.status === 'active' ? 'Active' : r.status === 'sold' ? 'Sold' : 'Scrapped') },
           { k: 'a', l: '', x: false, r: r => can ? `<div class="acts">${r.status === 'active' ? `<button data-act="aedit" data-id="${esc(r.id)}">Edit</button><button data-act="dispose" data-id="${esc(r.id)}">Sell / Scrap</button>` : ''}</div>` : '' }
         ], rows, { empty: 'No assets yet. Use + New Asset to add a machine, vehicle or computer.', max: '62vh', foot: [null, null, null, YJ.canMoney() ? YJ.rs(rows.reduce((s, r) => s + r.cost, 0)) : null, null, YJ.canMoney() ? YJ.rs(rows.reduce((s, r) => s + r.dep_this_year, 0)) : null, YJ.canMoney() ? YJ.rs(rows.reduce((s, r) => s + r.wdv, 0)) : null, null, null] })
-        + `<p class="note" style="margin-top:8px">Depreciation is run once a year from here and posts its own journal. Rates and methods are settings: check them with the CA. A sold or scrapped asset leaves the active total.</p>`;
+        + `<p class="note" style="margin-top:8px">Depreciation is run once a year from here and posts its own journal. A WDV asset bought and in use for less than 180 days in the year gets half its rate in that year (income-tax rule). Rates and methods are settings: check them with the CA. A sold or scrapped asset leaves the active total.</p>`;
     });
   } });
 

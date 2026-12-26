@@ -2,7 +2,7 @@
    Screens: Dashboard, Tax & Rules, Admin Panel.
    API path prefixes owned by this file (under /api/yj/): dashboard, rules, admin
    Read yj/CONTRACT.md first. Import helpers ONLY from '../core.js'. Never edit yj/index.js, yj/core.js or another area's file. */
-import { err, V, all, first, batch, ins, upd, audit, checkLock, need, calc, post, LED, newId, mustGet, bill, move, unmove, stockByStage,
+import { raced, err, V, all, first, batch, ins, upd, audit, checkLock, need, calc, post, LED, newId, mustGet, bill, move, unmove, stockByStage,
   outstanding, ledgerBalance, jobSummary, millSummary, takeNo, giveBack, setSetting, getSettings, cancelBill, unpost, DEFAULT_SETTINGS, ROLES, canMoney, company } from '../core.js';
 
 /* ---------- helpers ---------- */
@@ -123,6 +123,7 @@ const RULE_KEYS = {
   jobwork_limit_days: ['int', 1, 3650, 'Job-work limit (days)'], jobwork_alert_days: ['int', 1, 3650, 'Job-work alert from (days)'],
   credit_limit_mode: ['one', ['warn', 'block'], 'Credit limit or dhara crossed: warn or block'], interest_gst_bp: ['int', 0, 2800, 'GST on interest (bp)'], itc_reversal_days: ['int', 1, 365, 'ITC reversal days'],
   sample_alert_days: ['int', 0, 365, 'Sample alert (days)'], unbilled_alert_days: ['int', 0, 365, 'Unbilled challan alert (days)'],
+  tds_no_pan_bp: ['int', 0, 10000, 'TDS rate when the party has no PAN (bp)'], tds_no_pan_194q_bp: ['int', 0, 10000, 'TDS rate with no PAN on purchase of goods 194Q (bp)'],
   tds_brokerage_section: ['str', 10, 'TDS section for brokerage'], tds_job_section: ['str', 10, 'TDS section for job work'], tds_purchase_section: ['str', 10, 'TDS section for purchase']
 };
 const TDS_SECTION_KEYS = ['tds_brokerage_section', 'tds_job_section', 'tds_purchase_section'];
@@ -235,7 +236,7 @@ async function yearsGet(c) {
   const out = [], first0 = 2000 + +calc.fyOf(s.books_start).slice(0, 2), cur = calc.fyOf(c.today), curY = 2000 + +cur.slice(0, 2);   // the year the books start in (may begin in Jan-Mar)
   for (let y = first0; y <= curY; y++) {
     const fy = String(y % 100).padStart(2, '0') + String((y + 1) % 100).padStart(2, '0'), r = fyEnd(fy);
-    const pl = await all(c.db, `SELECT g.nature AS nature, COALESCE(SUM(gl.dr),0) AS dr, COALESCE(SUM(gl.cr),0) AS cr FROM yj_gl gl JOIN yj_ledgers l ON l.id=gl.ledger_id JOIN yj_ledger_groups g ON g.id=l.group_id WHERE gl.date BETWEEN ? AND ? AND g.nature IN ('income','expense') GROUP BY g.nature`, r.start, r.end);
+    const pl = await all(c.db, `SELECT g.nature AS nature, COALESCE(SUM(gl.dr),0) AS dr, COALESCE(SUM(gl.cr),0) AS cr FROM yj_gl gl JOIN yj_ledgers l ON l.id=gl.ledger_id JOIN yj_ledger_groups g ON g.id=l.group_id WHERE gl.date BETWEEN ? AND ? AND g.nature IN ('income','expense') AND gl.src_type<>'year_close' GROUP BY g.nature`, r.start, r.end);
     const inc = pl.find(x => x.nature === 'income'), exp = pl.find(x => x.nature === 'expense');
     const income = inc ? inc.cr - inc.dr : 0, expense = exp ? exp.dr - exp.cr : 0;
     out.push({ fy, label: calc.dmy(r.start) + ' to ' + calc.dmy(r.end), start: r.start, end: r.end, closed: cl.has(fy) ? 1 : 0, closed_at: cl.has(fy) ? cl.get(fy).closed_at : null, closed_by: cl.has(fy) ? cl.get(fy).closed_by : null, note: cl.has(fy) ? cl.get(fy).note : null, income, expense, profit: income - expense, current: fy === cur ? 1 : 0, ended: r.end < c.today ? 1 : 0 });
@@ -255,10 +256,19 @@ async function yearClose(c) {
   const lock = r.end > (s.lock_date || '') ? r.end : s.lock_date || '';
   // (the year-close table has no audit columns: its row is written as it is)
   const stmts = [c.db.prepare('INSERT INTO yj_year_close (fy, closed_at, closed_by, note) VALUES (?,?,?,?)').bind(fy, c.now, c.u.name || c.u.id, note || null)];
+  /* YM5: the closing entry. Every income and expense ledger is brought to zero as on the last day of the year and the difference
+     (profit: credit, loss: debit) goes to Capital. One balanced entry, src year_close / the year; the primary key of yj_year_close
+     in the same batch makes it once per year. Balances up to the year end are taken, so an earlier year that was closed before
+     this rule existed (no entry then) is carried along. Reports of the year leave this entry out (it is not income or expense). */
+  const nom = await all(c.db, `SELECT gl.ledger_id AS id, COALESCE(SUM(gl.dr),0) - COALESCE(SUM(gl.cr),0) AS b FROM yj_gl gl JOIN yj_ledgers l ON l.id=gl.ledger_id JOIN yj_ledger_groups g ON g.id=l.group_id
+    WHERE g.nature IN ('income','expense') AND gl.date<=? GROUP BY gl.ledger_id HAVING b<>0`, r.end);
+  const net = nom.reduce((t, x) => t + x.b, 0), profit = -net;   // net debit of the nominal ledgers = loss
+  if (nom.length) stmts.push(post(c, { date: r.end, vtype: 'Closing', vno: 'YC-' + fy, src_type: 'year_close', src_id: fy, narration: 'Year closing ' + fy + ': profit or loss moved to Capital',
+    lines: [...nom.map(x => ({ ledger: x.id, dr: x.b < 0 ? -x.b : 0, cr: x.b > 0 ? x.b : 0 })), { ledger: LED.CAPITAL, dr: net > 0 ? net : 0, cr: net < 0 ? -net : 0 }] }));
   if (lock !== (s.lock_date || '')) stmts.push(setSetting(c, 'lock_date', lock));
-  stmts.push(audit(c, { action: 'lock', screen: 'Admin Panel', tbl: 'yj_year_close', row_id: fy, doc_no: fy, old: { lock_date: s.lock_date || '' }, new: { lock_date: lock }, note: 'Year closed ' + calc.dmy(r.start) + ' to ' + calc.dmy(r.end) + (note ? '. ' + note : '') }));
-  await batch(c.db, stmts);
-  return { ok: true, fy, lock_date: lock };
+  stmts.push(audit(c, { action: 'lock', screen: 'Admin Panel', tbl: 'yj_year_close', row_id: fy, doc_no: fy, old: { lock_date: s.lock_date || '' }, new: { lock_date: lock }, note: 'Year closed ' + calc.dmy(r.start) + ' to ' + calc.dmy(r.end) + '. ' + (profit >= 0 ? 'Profit' : 'Loss') + ' Rs ' + calc.fmtRs(Math.abs(profit)) + ' moved to Capital' + (note ? '. ' + note : '') }));
+  try { await batch(c.db, stmts); } catch (e) { if (raced(e)) throw err(409, 'This year is already closed'); throw e; }
+  return { ok: true, fy, lock_date: lock, profit, closing_lines: nom.length };
 }
 async function auditList(c) {
   const from = V.date(c.q, 'from'), to = V.date(c.q, 'to'), q = V.str(c.q, 'q', { max: 80 }), screen = V.str(c.q, 'screen', { max: 60 }), action = V.str(c.q, 'action', { max: 20 });

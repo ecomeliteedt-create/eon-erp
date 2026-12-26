@@ -209,7 +209,9 @@ Rules:
 | `await outstanding(db, { side, party_id, broker_id, asOn, overdueOnly, all, bill_ids, withAllocs })` | the ONE source for pending / overdue / interest per bill (`paid, pending, days, over_days, interest, bucket, party_name, broker_name, msme`) |
 | `await billPending(db, billId)` | pending paise of one bill |
 | `await creditCheck(c, partyId, addAmount, date)` | `{ ok, mode: 'warn'|'block', limit, used, over_limit, overdue, reasons }`. `block`: refuse with `err(409, reasons.join('. '))`; `warn`: save and return `warnings: reasons` |
-| `await tdsFor(c, { party_id, section, base, date, exclude_src_id })` | `{ applies, section, bp, amount, kind, pan, year_before }` from `yj_tax_rules` |
+| `await tdsFor(c, { party_id, section, base, date, exclude_src_id })` | `{ applies, section, bp, amount, kind, pan, no_pan, year_before }` from `yj_tax_rules`. The year base is that section only, up to the date. No valid PAN: the rate is the higher of the section rate and `tds_no_pan_bp` (20%; `tds_no_pan_194q_bp` 5% for 194Q / 194-O) |
+| `guard(c, table, where, ...args)`, `raced(e)` | `guard` = a statement for a batch that stops the whole batch when a row matches `where` (use it so two saves at once cannot both pass a check); `raced(e)` tells that a batch stopped for that reason, to answer 409 |
+| `await interestGstPlan(c, party_id, [{ bill_id, interest }])`, `await interestNoteTax(db, notes)` | GST of an interest debit note at the rates of the invoices it is for; the stored tax of notes (old notes: from their ledger lines) |
 | `tdsEntry(c, { date, direction, section, party_id, pan, base, rate_bp, amount, src_type, src_id, doc_no })`, `untds(c, src_type, src_id)` | TDS register row |
 | `await gstFor(c, partyId, taxable, gstBp)` | `{ cgst, sgst, igst, tax, inter }` by company state vs party state |
 | `await company(db)`, `await party(db, id)`, `rolesOf(partyRow)`, `ROLE_COL` | small reads |
@@ -534,13 +536,15 @@ Every table also has `created_by, created_at, updated_by, updated_at` (not repea
 - `yj_assets`: id, name, group_name, purchase_date, bill_no, cost, dep_bp, method, dep_total, status, sold_date, sold_amount
 - `yj_asset_dep`: id, asset_id, fy, amount, voucher_id
 - `yj_interest_notes`: id, note_no, date, party_id, period_from, period_to, amount, gst, total, remarks, status, waive_reason, waived_by
+- `yj_interest_note_tax`: id, note_id, gst_bp, taxable, cgst, sgst, igst (one row per GST rate of an interest note; none = a note from before 26-Dec-2026)
 - `yj_interest_note_lines`: id, note_id, bill_id, bill_no, due_date, upto_date, overdue_amount, days, rate_bp, interest
 - `yj_followups`: id, party_id, date, note, next_date, promise_amount, done
 
 **tax**
 
 - `yj_tds_entries`: id, date, fy, direction, section, party_id, pan, base, rate_bp, amount, src_type, src_id, doc_no, tds_challan_id
-- `yj_tds_challans`: id, month, section, amount, challan_no, bsr_code, date, bank, voucher_id
+- `yj_tds_challans`: id, month, section, amount, challan_no, bsr_code, date, bank, voucher_id (its payment is in the ledger: `yj_gl.src_type='tds_challan'`)
+- `yj_tds_challan_cancel`: challan_id, reason (a row = that challan is cancelled; always read challans without these)
 - `yj_tds_26as`: id, fy, party_id, deductor_tan, deductor_name, section, amount_paid, tds, date, upload_id
 - `yj_gst_2b`: id, period, supplier_gstin, supplier_name, invoice_no, invoice_date, taxable, igst, cgst, sgst, total, result, bill_id, upload_id
 

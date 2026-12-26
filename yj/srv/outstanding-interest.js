@@ -9,7 +9,7 @@
    - Interest = overdue amount x (monthly % / 30) x days after the due date, recalculated on each part payment (calc.billInterest).
    - Ageing buckets count days from the BILL DATE (calc.ageBucket). Interest debit notes are receivables but never overdue bills.
    - Interest already charged (posted notes) or waived is not charged again: unbilled = interest till date - posted - waived. */
-import { err, V, all, first, batch, ins, upd, audit, checkLock, need, withNo, post, bill, LED, calc, newId, mustGet, outstanding, allIn, cancelBill, unpost, gstFor, company, party as partyRow, getSettings } from '../core.js';
+import { err, V, all, first, batch, ins, upd, audit, checkLock, need, withNo, post, bill, LED, calc, newId, mustGet, outstanding, allIn, cancelBill, unpost, gstFor, company, party as partyRow, getSettings, interestGstPlan, interestNoteTax } from '../core.js';
 
 const SEE = ['owner', 'accountant', 'sales', 'viewer'];   // Finance money: godown never sees it
 const WRITE = ['owner', 'accountant'];
@@ -279,9 +279,9 @@ async function notePreview(c, o) {
   if (calcRows.length !== o.bill_ids.length) throw err(400, 'Some selected bills are not open receivables of this party');
   const pick = calcRows.filter(r => r.unbilled > 0);
   const amount = sum(pick, r => r.unbilled);
-  const g = amount > 0 ? await gstFor(c, o.party_id, amount, s.interest_gst_bp | 0) : { cgst: 0, sgst: 0, igst: 0 };
-  const gst = g.cgst + g.sgst + g.igst;
-  return { pick, amount, cgst: g.cgst, sgst: g.sgst, igst: g.igst, gst, total: amount + gst, gst_bp: s.interest_gst_bp | 0 };
+  // GST: the rate of the invoice each bill is for (per rate, pro rata to taxable value); the setting only when a bill has no invoice
+  const g = await interestGstPlan(c, o.party_id, pick.map(r => ({ bill_id: r.bill_id, interest: r.unbilled })));
+  return { pick, amount, cgst: g.cgst, sgst: g.sgst, igst: g.igst, gst: g.gst, total: amount + g.gst, gst_bp: g.gst_bp, rates: g.rates };
 }
 
 async function previewRoute(c) {
@@ -292,7 +292,7 @@ async function previewRoute(c) {
   const p = await mustGet(c.db, 'yj_parties', party_id, 'Party');
   if (!p.interest_on) return { rows: [], amount: 0, gst: 0, total: 0, gst_bp: 0, not_applicable: 1, party_name: p.name };
   const pv = await notePreview(c, { date, party_id, bill_ids: bills, rate_bp });
-  return { rows: pv.pick, amount: pv.amount, gst: pv.gst, total: pv.total, gst_bp: pv.gst_bp, not_applicable: 0 };
+  return { rows: pv.pick, amount: pv.amount, gst: pv.gst, total: pv.total, gst_bp: pv.gst_bp, rates: pv.rates, not_applicable: 0 };
 }
 
 async function createNote(c) {
@@ -311,6 +311,8 @@ async function createNote(c) {
   const built = await withNo(c, 'interest_note', date, async no => [
     ins(c, 'yj_interest_notes', { id, note_no: no, date, party_id, period_from: minDue, period_to: date, amount: pv.amount, gst: pv.gst, total: pv.total, remarks: remarks || null, status: 'posted' }),
     pv.pick.map(r => ins(c, 'yj_interest_note_lines', { id: newId('inl'), note_id: id, bill_id: r.bill_id, bill_no: r.doc_no, due_date: r.due_date, upto_date: date, overdue_amount: r.overdue_amount, days: r.days, rate_bp: r.rate_bp, interest: r.unbilled })),
+    // YM10: the tax of the note is stored with it, one row per rate; later screens and returns read these rows, never today's setting
+    (pv.rates.length ? pv.rates : [{ gst_bp: 0, taxable: pv.amount, cgst: 0, sgst: 0, igst: 0 }]).map(r => ins(c, 'yj_interest_note_tax', { id: newId('int'), note_id: id, gst_bp: r.gst_bp, taxable: r.taxable, cgst: r.cgst, sgst: r.sgst, igst: r.igst })),
     bill(c, { side: 'R', party_id, doc_type: 'interest_note', doc_id: id, doc_no: no, doc_date: date, credit_days: 0, amount: pv.total, interest_bp: 0 }).stmt,
     post(c, { date, vtype: 'Interest', vno: no, src_type: 'interest_note', src_id: id, narration: remarks || 'Interest on overdue bills', lines: [
       { ledger: LED.DEBTORS, party: party_id, dr: pv.total },
@@ -326,7 +328,8 @@ async function noteView(c) {
   const lines = await all(c.db, 'SELECT * FROM yj_interest_note_lines WHERE note_id=? ORDER BY due_date, bill_no', n.id);
   const bl = await first(c.db, "SELECT id FROM yj_bills WHERE doc_type='interest_note' AND doc_id=?", n.id);
   const received = bl ? await first(c.db, 'SELECT COALESCE(SUM(amount),0) AS t FROM yj_allocs WHERE bill_id=?', bl.id) : { t: 0 };
-  return { note: { ...n, received: received.t }, lines, party: partyInfo(await partyRow(c.db, n.party_id)), company: await company(c.db), bank: await bankOf(c.db) };
+  const tax = (await interestNoteTax(c.db, [n])).get(n.id);
+  return { note: { ...n, received: received.t, cgst: tax.cgst, sgst: tax.sgst, igst: tax.igst }, tax: tax.rates, lines, party: partyInfo(await partyRow(c.db, n.party_id)), company: await company(c.db), bank: await bankOf(c.db) };
 }
 
 // waive (owner, with a reason) or cancel: removes the note's postings and its receivable bill; the interest is charged again only if the note is cancelled

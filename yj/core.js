@@ -45,6 +45,11 @@ export function ins(c, table, row) { const r = { ...row, created_by: c.u.id, cre
 export const insMany = (c, table, rows) => rows.map(r => ins(c, table, r));
 // upd(c, 'yj_parties', id, { name }) -> statement; adds updated_by / updated_at. where: extra SQL condition text, e.g. "cancelled = 0"
 export function upd(c, table, id, set, where) { const r = { ...set, updated_by: c.u.id, updated_at: c.now }; colsOk(r); const k = Object.keys(r); return c.db.prepare(`UPDATE ${TBL(table)} SET ${k.map(x => x + '=?').join(',')} WHERE id=?${where ? ' AND (' + where + ')' : ''}`).bind(...k.map(x => r[x] === undefined ? null : r[x]), id); }
+/* guard(c, 'yj_sale_challans', "id=? AND status<>'unbilled'", id) -> a statement that stops the WHOLE batch when a row matches
+   (it copies the row onto itself, which the primary key refuses). Put it before the writes: two saves that arrive together cannot
+   both pass, because the second batch runs after the first is stored. raced(e) tells such a stop from other errors. */
+export const guard = (c, table, where, ...args) => c.db.prepare(`INSERT INTO ${TBL(table)} SELECT * FROM ${TBL(table)} WHERE ${where} LIMIT 1`).bind(...args);
+export const raced = e => !(e instanceof YjError) && /UNIQUE|PRIMARY|constraint/i.test(String(e && e.message));
 export const del = (c, table, id) => c.db.prepare(`DELETE FROM ${TBL(table)} WHERE id=?`).bind(id);
 // row by id or 404
 export async function mustGet(db, table, id, label) { const r = id ? await first(db, `SELECT * FROM ${TBL(table)} WHERE id=?`, id) : null; if (!r) throw err(404, (label || 'Record') + ' not found'); return r; }
@@ -72,6 +77,8 @@ export const DEFAULT_SETTINGS = {
   sample_alert_days: 15, unbilled_alert_days: 7,
   lock_date: '',                   // period lock: no entry on or before this date
   brokerage_default_bp: 0, tds_brokerage_section: '194H', tds_job_section: '194C', tds_purchase_section: '194Q',
+  tds_no_pan_bp: 2000,             // TDS rate when the party has no PAN (Sec 206AA): the higher of the section rate and this (20%)
+  tds_no_pan_194q_bp: 500,         // the same for purchase of goods (194Q) and 194-O: 5%
   books_start: '2026-04-01'
 };
 export const settingsOf = rows => { const s = { ...DEFAULT_SETTINGS }; for (const r of rows) { try { s[r.k] = JSON.parse(r.v); } catch (e) {} } return s; };
@@ -156,20 +163,24 @@ const LEDGERS = [ // [id, name, group, kind]
   [LED.INTEREST_INCOME, 'Interest Income', 'G_IND_INCOME'], [LED.BROKERAGE, 'Brokerage', 'G_IND_EXP'], [LED.DISCOUNT, 'Discount', 'G_IND_EXP'], [LED.RATE_DIFF, 'Rate Difference', 'G_IND_EXP'], [LED.ROUND_OFF, 'Round Off', 'G_IND_EXP'],
   [LED.BANK_CHARGES, 'Bank Charges', 'G_IND_EXP'], [LED.GAIN_SALE, 'Profit on Sale of Assets', 'G_IND_INCOME'], [LED.LOSS_SALE, 'Loss on Sale of Assets', 'G_IND_EXP'], [LED.DEPRECIATION, 'Depreciation', 'G_IND_EXP'], [LED.FIXED_ASSETS, 'Fixed Assets', 'G_FIXED'], [LED.STOCK_ADJ, 'Stock Adjustment', 'G_DIRECT_EXP'], [LED.CAPITAL, 'Capital', 'G_CAPITAL'], [LED.SUSPENSE, 'Suspense', 'G_CUR_LIAB'], [LED.PDC_IN_HAND, 'Cheques in Hand (PDC)', 'G_CUR_ASSETS']];
 const TAX_RULES = [ // TDS defaults (CA to confirm; editable in Settings > Tax & Rules)
-  ['TR_194C', 'tds', '194C', 'Job work / contract', 100, 200, 3000000, 10000000], ['TR_194Q', 'tds', '194Q', 'Purchase of goods', 10, 10, 0, 500000000], ['TR_194H', 'tds', '194H', 'Brokerage / commission', 200, 200, 0, 0]];
+  ['TR_194C', 'tds', '194C', 'Job work / contract', 100, 200, 3000000, 10000000], ['TR_194Q', 'tds', '194Q', 'Purchase of goods', 10, 10, 0, 500000000], ['TR_194H', 'tds', '194H', 'Brokerage / commission', 200, 200, 0, 2000000]];   // 194H: 2%, yearly limit Rs 20,000 (from 1-Apr-2025)
+// A database seeded before 26-Dec-2026 has 194H with no yearly limit. It gets one more default row from that date (old bills keep the old row);
+// not when the owner has already set a 194H row of their own.
+const H194_NEW = ['TR_194H_20K', 'tds', '194H', 'Brokerage / commission', 200, 200, 0, 2000000], H194_FROM = '2026-12-26';
 /* ensureSeed(db): first use of an empty database fills the fixed rows (company YJ, groups, system ledgers, series, TDS rules, one godown).
    Idempotent (INSERT OR IGNORE). The router calls it once per server instance. */
 const seeded = new WeakSet();
 export async function ensureSeed(db) {
   if (seeded.has(db)) return;
-  const n = await first(db, "SELECT (SELECT COUNT(*) FROM yj_company) AS c, (SELECT COUNT(*) FROM yj_ledgers WHERE system=1) AS l, (SELECT COUNT(*) FROM yj_series_def) AS s");
-  if (!(n.c >= 1 && n.l >= LEDGERS.length && n.s >= Object.keys(SERIES).length)) {
+  const n = await first(db, "SELECT (SELECT COUNT(*) FROM yj_company) AS c, (SELECT COUNT(*) FROM yj_ledgers WHERE system=1) AS l, (SELECT COUNT(*) FROM yj_series_def) AS s, (SELECT COUNT(*) FROM yj_tax_rules WHERE kind='tds' AND code='194H' AND (threshold_year>0 OR id<>'TR_194H')) AS h, (SELECT COUNT(*) FROM yj_tax_rules WHERE id='TR_194H') AS h0");
+  if (!(n.c >= 1 && n.l >= LEDGERS.length && n.s >= Object.keys(SERIES).length && (n.h >= 1 || !n.h0))) {
     const now = Date.now(), S = [];
     S.push(db.prepare("INSERT OR IGNORE INTO yj_company (id, name, code, city, state_code, state, created_by, created_at) VALUES ('YJ','YAMUNAJI CREATION','YJ','Surat','24','Gujarat','system',?)").bind(now));
     GROUPS.forEach((g, i) => S.push(db.prepare('INSERT OR IGNORE INTO yj_ledger_groups (id, name, parent_id, nature, system, sort, created_by, created_at) VALUES (?,?,?,?,1,?,?,?)').bind(g[0], g[1], g[2], g[3], i, 'system', now)));
     LEDGERS.forEach(l => S.push(db.prepare('INSERT OR IGNORE INTO yj_ledgers (id, name, group_id, kind, system, created_by, created_at) VALUES (?,?,?,?,1,?,?)').bind(l[0], l[1], l[2], l[3] || null, 'system', now)));
     Object.entries(SERIES).forEach(([k, d]) => S.push(db.prepare('INSERT OR IGNORE INTO yj_series_def (key, label, template, width, created_by, created_at) VALUES (?,?,?,?,?,?)').bind(k, d[0], d[1], d[2], 'system', now)));
     TAX_RULES.forEach(t => S.push(db.prepare("INSERT OR IGNORE INTO yj_tax_rules (id, kind, code, name, rate_ind_bp, rate_other_bp, threshold_single, threshold_year, from_date, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,'2026-04-01','system',?)").bind(...t, now)));
+    if (n.h0 && !n.h) S.push(db.prepare("INSERT OR IGNORE INTO yj_tax_rules (id, kind, code, name, rate_ind_bp, rate_other_bp, threshold_single, threshold_year, from_date, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,'system',?)").bind(...H194_NEW, H194_FROM, now));
     S.push(db.prepare("INSERT OR IGNORE INTO yj_godowns (id, name, created_by, created_at) VALUES ('GD_MAIN','Main Godown','system',?)").bind(now));
     S.push(db.prepare("INSERT OR IGNORE INTO yj_hsn (hsn, description, gst_bp, from_date, created_by, created_at) VALUES ('5208','Woven fabrics of cotton',500,'2026-04-01','system',?)").bind(now));
     await db.batch(S);
@@ -344,21 +355,87 @@ export async function creditCheck(c, partyId, addAmount = 0, date) {
    Looks up the rule (yj_tax_rules, latest from_date <= date), the party's kind (individual / other) and this year's earlier base.
    tdsEntry(c, { date, direction, section, party_id, pan, base, rate_bp, amount, src_type, src_id, doc_no }) -> statement */
 export async function tdsFor(c, o) {
-  // the party, the year's earlier base and (when the section is given) the rule are asked for together
+  // speed: the same readings as before, sent together where one does not need the other (party + rule of a given section; then
+  // the rule of the party's own section + the year's earlier base). Nothing is worked out differently.
   const ruleOf = sec => first(c.db, "SELECT * FROM yj_tax_rules WHERE kind='tds' AND code=? AND active=1 AND (from_date IS NULL OR from_date<=?) ORDER BY from_date DESC LIMIT 1", sec, o.date);
-  const [p, yb, given] = await Promise.all([first(c.db, 'SELECT pan, gstin, tds_kind, tds_section FROM yj_parties WHERE id=?', o.party_id),
-    first(c.db, 'SELECT COALESCE(SUM(base),0) AS b FROM (SELECT taxable AS base FROM yj_purchase_bills WHERE party_id=? AND cancelled=0 AND bill_date>=? AND bill_date<=? AND id<>?)', o.party_id, calc.fyRange(o.date)[0], calc.fyRange(o.date)[1], o.exclude_src_id || ''),
-    o.section ? ruleOf(o.section) : null]);
+  const [p, given] = await Promise.all([first(c.db, 'SELECT pan, gstin, tds_kind, tds_section FROM yj_parties WHERE id=?', o.party_id), o.section ? ruleOf(o.section) : null]);
   const section = o.section || (p && p.tds_section) || '';
   if (!section) return { applies: false, section: '', bp: 0, amount: 0, rule: null };
-  const rule = o.section ? given : await ruleOf(section);
+  if (o.section && !given) return { applies: false, section, bp: 0, amount: 0, rule: null };
+  const [rule, ybv] = await Promise.all([o.section ? given : ruleOf(section), tdsYearBase(c, o.party_id, section, o.date, o.exclude_src_id || '', p)]);
   if (!rule) return { applies: false, section, bp: 0, amount: 0, rule: null };
   const pan = (p && (p.pan || calc.panOfGstin(p.gstin))) || '', kind = (p && p.tds_kind) || calc.tdsKindOfPan(pan);
+  const yb = { b: ybv };
   const t = calc.tds({ base: o.base, rule, kind, yearBefore: yb.b });
-  return { ...t, section, rule, kind, year_before: yb.b, pan };
+  // YM13, Sec 206AA: no PAN (or one that is not a PAN) -> the higher of the section rate and the no-PAN rate (20%; 5% for 194Q / 194-O)
+  const no_pan = !calc.validPan(pan);
+  if (no_pan && t.applies) { const s = await c.settings(), floor = (/194-?[QO]/i.test(String(rule.code)) ? s.tds_no_pan_194q_bp : s.tds_no_pan_bp) | 0; if (floor > t.bp) { t.bp = floor; t.amount = calc.pctOf(t.on, floor); } }
+  return { ...t, section, rule, kind, year_before: yb.b, pan, no_pan };
+}
+/* The base of earlier bills of the party in this financial year FOR THIS SECTION, up to the date (YM13): never the other sections,
+   never a bill dated later. Purchase bills by their type (grey / raw material = the purchase section; mill / jobber = the party's
+   section or the job section; a bill that stored its own section keeps it), expense vouchers entered with this section, and for
+   the brokerage section the commission on the broker's invoices (less what sales returns took back). Debit notes are NOT taken
+   off (the safe side: TDS is never under-deducted because of a note). exclude = the document being saved or edited. */
+async function tdsYearBase(c, partyId, section, date, exclude, p) {
+  const s = await c.settings(), [fa, fb] = calc.fyRange(date), upto = date < fb ? date : fb;
+  const secOf = b => b.tds_section || (['grey', 'rm'].includes(b.type) ? s.tds_purchase_section : ['mill', 'jobber'].includes(b.type) ? ((p && p.tds_section) || s.tds_job_section) : '');
+  const brk = section === s.tds_brokerage_section;   // (the readings go together: one trip)
+  const [bills, exp, bro, rev] = await Promise.all([
+    all(c.db, 'SELECT type, tds_section, taxable FROM yj_purchase_bills WHERE party_id=? AND cancelled=0 AND bill_date>=? AND bill_date<=? AND id<>?', partyId, fa, upto, exclude),
+    first(c.db, "SELECT COALESCE(SUM(taxable),0) AS v FROM yj_vouchers WHERE vtype='expense' AND status='posted' AND party_id=? AND tds_section=? AND date>=? AND date<=? AND id<>?", partyId, section, fa, upto, exclude),
+    brk ? first(c.db, "SELECT COALESCE(SUM(brokerage),0) AS v FROM yj_invoices WHERE broker_id=? AND status<>'cancelled' AND date>=? AND date<=? AND id<>?", partyId, fa, upto, exclude) : null,
+    brk ? first(c.db, 'SELECT COALESCE(SUM(r.brokerage_rev),0) AS v FROM yj_credit_note_broker r JOIN yj_credit_notes n ON n.id=r.cn_id WHERE r.broker_id=? AND n.cancelled=0 AND n.date>=? AND n.date<=? AND r.invoice_id<>?', partyId, fa, upto, exclude) : null]);
+  let base = bills.filter(b => secOf(b) === section).reduce((t, b) => t + b.taxable, 0);
+  base += exp.v;
+  if (brk) { base += bro.v; base -= rev.v; }
+  return Math.max(0, base);
 }
 export const tdsEntry = (c, t) => ins(c, 'yj_tds_entries', { id: newId('td'), date: t.date, fy: calc.fyOf(t.date), direction: t.direction || 'payable', section: t.section, party_id: t.party_id, pan: t.pan || null, base: t.base, rate_bp: t.rate_bp, amount: t.amount, src_type: t.src_type, src_id: t.src_id, doc_no: t.doc_no || null });
 export const untds = (c, src_type, src_id) => c.db.prepare('DELETE FROM yj_tds_entries WHERE src_type=? AND src_id=?').bind(src_type, src_id);
+
+/* ---------- GST of interest debit notes ----------
+   Interest on late payment is part of the value of supply (CGST Act Sec 15(2)(d)): it is taxed at the rate of the goods it is for.
+   interestGstPlan(c, partyId, picks): picks = [{ bill_id, interest }] -> { rates: [{ gst_bp, taxable, cgst, sgst, igst }], cgst, sgst, igst, gst, gst_bp }
+     Each bill's interest is split over the GST rates of its invoice, pro rata to the taxable value of each rate. A bill that is not
+     an invoice (opening bill, returned cheque ...) or an invoice with no lines uses the setting interest_gst_bp (the fallback).
+     gst_bp = the one rate, or null when there is more than one.
+   interestNoteTax(db, notes): notes = rows of yj_interest_notes -> Map id -> { rates, cgst, sgst, igst, gst }: the tax the note was made
+     with (yj_interest_note_tax). A note made before 26-Dec-2026 has no rows there: its tax is what its ledger lines say. Never the setting. */
+export async function interestGstPlan(c, partyId, picks) {
+  const s = await c.settings(), fallback = s.interest_gst_bp | 0, by = new Map();
+  const add = (bp, v) => { if (v) by.set(bp, (by.get(bp) || 0) + v); };
+  const bills = picks.length ? await allIn(c.db, "SELECT id, doc_type, doc_id FROM yj_bills WHERE id IN (??)", picks.map(x => x.bill_id)) : [];
+  const invOf = new Map(bills.filter(b => b.doc_type === 'invoice' && b.doc_id).map(b => [b.id, b.doc_id]));
+  const lines = invOf.size ? await allIn(c.db, 'SELECT invoice_id, gst_bp, SUM(amount) AS taxable FROM yj_invoice_lines WHERE invoice_id IN (??) GROUP BY invoice_id, gst_bp ORDER BY invoice_id, gst_bp', [...invOf.values()]) : [];
+  const mix = new Map(); for (const l of lines) { if (!(l.taxable > 0)) continue; if (!mix.has(l.invoice_id)) mix.set(l.invoice_id, []); mix.get(l.invoice_id).push(l); }
+  for (const x of picks) {
+    const m = mix.get(invOf.get(x.bill_id));
+    if (!m) { add(fallback, x.interest); continue; }
+    const W = m.reduce((t, l) => t + l.taxable, 0); let used = 0;
+    m.forEach((l, i) => { const v = i === m.length - 1 ? x.interest - used : calc.mulDiv(x.interest, l.taxable, W); used += v; add(l.gst_bp, v); });
+  }
+  const rates = [];
+  for (const bp of [...by.keys()].sort((a, b) => a - b)) { const g = await gstFor(c, partyId, by.get(bp), bp); rates.push({ gst_bp: bp, taxable: by.get(bp), cgst: g.cgst, sgst: g.sgst, igst: g.igst }); }
+  const t = k => rates.reduce((q, r) => q + r[k], 0), cgst = t('cgst'), sgst = t('sgst'), igst = t('igst');
+  return { rates, cgst, sgst, igst, gst: cgst + sgst + igst, gst_bp: rates.length === 1 ? rates[0].gst_bp : rates.length ? null : fallback };
+}
+export async function interestNoteTax(db, notes) {
+  const out = new Map(), ids = notes.map(n => n.id);
+  if (!ids.length) return out;
+  const stored = await allIn(db, 'SELECT note_id, gst_bp, taxable, cgst, sgst, igst FROM yj_interest_note_tax WHERE note_id IN (??) ORDER BY gst_bp', ids);
+  const st = new Map(); for (const r of stored) { if (!st.has(r.note_id)) st.set(r.note_id, []); st.get(r.note_id).push({ gst_bp: r.gst_bp, taxable: r.taxable, cgst: r.cgst, sgst: r.sgst, igst: r.igst }); }
+  const old = ids.filter(id => !st.has(id));
+  const gl = old.length ? await allIn(db, `SELECT src_id, ledger_id, COALESCE(SUM(cr),0) - COALESCE(SUM(dr),0) AS v FROM yj_gl WHERE src_type='interest_note' AND ledger_id IN ('${LED.CGST_OUT}','${LED.SGST_OUT}','${LED.IGST_OUT}') AND src_id IN (??) GROUP BY src_id, ledger_id`, old) : [];
+  const g = new Map(); for (const r of gl) { const x = g.get(r.src_id) || { cgst: 0, sgst: 0, igst: 0 }; x[r.ledger_id === LED.CGST_OUT ? 'cgst' : r.ledger_id === LED.SGST_OUT ? 'sgst' : 'igst'] += r.v; g.set(r.src_id, x); }
+  for (const n of notes) {
+    let rates = st.get(n.id);
+    if (!rates) { const x = g.get(n.id) || { cgst: 0, sgst: 0, igst: 0 }, tax = x.cgst + x.sgst + x.igst; rates = [{ gst_bp: n.amount > 0 ? Math.round((tax * 10000) / n.amount) : 0, taxable: n.amount, ...x }]; }
+    const t = k => rates.reduce((q, r) => q + r[k], 0), cgst = t('cgst'), sgst = t('sgst'), igst = t('igst');
+    out.set(n.id, { rates, cgst, sgst, igst, gst: cgst + sgst + igst });
+  }
+  return out;
+}
 
 /* ---------- small shared reads ---------- */
 export const company = db => first(db, "SELECT * FROM yj_company WHERE id='YJ'");

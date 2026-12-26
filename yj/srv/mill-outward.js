@@ -73,6 +73,8 @@ async function itc04(c) {
     return { id: r.id, challan_no: r.challan_no, date: r.date, type: r.type, mill_id: r.mill_id, mill_name: r.mill_name, mill_gstin: x.mill_gstin || '', mill_state: x.mill_state || '', mill_state_code: x.mill_state_code || '',
       description: r.quality_name || '', hsn: x.hsn || '', uqc: x.unit || 'MTR', qty: r.sent_mtr, taxable: r.grey_value, job_work: r.process_name || '',
       received_mtr: r.received_mtr, balance_mtr: r.balance_mtr, short_mtr: r.short_mtr, status: r.status, closed_date: r.closed_date, days: r.days, alert_300: sh.alert_300, limit_crossed: sh.limit_crossed, eway_no: r.eway_no || '' }; });
+  // the taxable value is the grey value: not for a user without the money right (YM3)
+  if (!canMoney(c.u)) return { rows: stripMoney(c, rows, ['taxable']), total: { qty: rows.reduce((a, r) => a + r.qty, 0), received_mtr: rows.reduce((a, r) => a + r.received_mtr, 0), balance_mtr: rows.reduce((a, r) => a + r.balance_mtr, 0) } };
   return { rows, total: { qty: rows.reduce((a, r) => a + r.qty, 0), taxable: rows.reduce((a, r) => a + r.taxable, 0), received_mtr: rows.reduce((a, r) => a + r.received_mtr, 0), balance_mtr: rows.reduce((a, r) => a + r.balance_mtr, 0) } };
 }
 // what the New / Edit popup needs: next number, grey TPs free to send, rolls that can go back, mill rates, the e-way limit
