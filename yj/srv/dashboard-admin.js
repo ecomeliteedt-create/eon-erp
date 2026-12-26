@@ -123,6 +123,7 @@ const RULE_KEYS = {
   jobwork_limit_days: ['int', 1, 3650, 'Job-work limit (days)'], jobwork_alert_days: ['int', 1, 3650, 'Job-work alert from (days)'],
   credit_limit_mode: ['one', ['warn', 'block'], 'Credit limit or dhara crossed: warn or block'], interest_gst_bp: ['int', 0, 2800, 'GST on interest (bp)'], itc_reversal_days: ['int', 1, 365, 'ITC reversal days'],
   sample_alert_days: ['int', 0, 365, 'Sample alert (days)'], unbilled_alert_days: ['int', 0, 365, 'Unbilled challan alert (days)'],
+  tds_no_pan_bp: ['int', 0, 10000, 'TDS rate when the party has no PAN (bp)'], tds_no_pan_194q_bp: ['int', 0, 10000, 'TDS rate with no PAN on purchase of goods 194Q (bp)'],
   tds_brokerage_section: ['str', 10, 'TDS section for brokerage'], tds_job_section: ['str', 10, 'TDS section for job work'], tds_purchase_section: ['str', 10, 'TDS section for purchase']
 };
 const TDS_SECTION_KEYS = ['tds_brokerage_section', 'tds_job_section', 'tds_purchase_section'];

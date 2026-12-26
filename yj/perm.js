@@ -177,6 +177,7 @@ add('finance/gst', 'a', 'POST gst/2b/import');
 add('finance/gst', 'e', 'POST gst/2b/match');
 get('finance/tds', 'tds/summary tds/deducted tds/payable tds/quarterly tds/receivable');
 add('finance/tds', 'a', 'POST tds/challans, POST tds/26as');
+add('finance/tds', 'a', 'POST tds/challans/:id/cancel');
 get('finance/msme', 'msme');
 
 /* ---- reports (which report groups: checked again in yj/srv/reports.js) ---- */

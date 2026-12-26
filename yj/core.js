@@ -75,6 +75,8 @@ export const DEFAULT_SETTINGS = {
   sample_alert_days: 15, unbilled_alert_days: 7,
   lock_date: '',                   // period lock: no entry on or before this date
   brokerage_default_bp: 0, tds_brokerage_section: '194H', tds_job_section: '194C', tds_purchase_section: '194Q',
+  tds_no_pan_bp: 2000,             // TDS rate when the party has no PAN (Sec 206AA): the higher of the section rate and this (20%)
+  tds_no_pan_194q_bp: 500,         // the same for purchase of goods (194Q) and 194-O: 5%
   books_start: '2026-04-01'
 };
 export async function getSettings(db) { const rows = await all(db, 'SELECT k, v FROM yj_settings'); const s = { ...DEFAULT_SETTINGS }; for (const r of rows) { try { s[r.k] = JSON.parse(r.v); } catch (e) {} } return s; }
@@ -158,20 +160,24 @@ const LEDGERS = [ // [id, name, group, kind]
   [LED.INTEREST_INCOME, 'Interest Income', 'G_IND_INCOME'], [LED.BROKERAGE, 'Brokerage', 'G_IND_EXP'], [LED.DISCOUNT, 'Discount', 'G_IND_EXP'], [LED.RATE_DIFF, 'Rate Difference', 'G_IND_EXP'], [LED.ROUND_OFF, 'Round Off', 'G_IND_EXP'],
   [LED.BANK_CHARGES, 'Bank Charges', 'G_IND_EXP'], [LED.GAIN_SALE, 'Profit on Sale of Assets', 'G_IND_INCOME'], [LED.LOSS_SALE, 'Loss on Sale of Assets', 'G_IND_EXP'], [LED.DEPRECIATION, 'Depreciation', 'G_IND_EXP'], [LED.FIXED_ASSETS, 'Fixed Assets', 'G_FIXED'], [LED.STOCK_ADJ, 'Stock Adjustment', 'G_DIRECT_EXP'], [LED.CAPITAL, 'Capital', 'G_CAPITAL'], [LED.SUSPENSE, 'Suspense', 'G_CUR_LIAB'], [LED.PDC_IN_HAND, 'Cheques in Hand (PDC)', 'G_CUR_ASSETS']];
 const TAX_RULES = [ // TDS defaults (CA to confirm; editable in Settings > Tax & Rules)
-  ['TR_194C', 'tds', '194C', 'Job work / contract', 100, 200, 3000000, 10000000], ['TR_194Q', 'tds', '194Q', 'Purchase of goods', 10, 10, 0, 500000000], ['TR_194H', 'tds', '194H', 'Brokerage / commission', 200, 200, 0, 0]];
+  ['TR_194C', 'tds', '194C', 'Job work / contract', 100, 200, 3000000, 10000000], ['TR_194Q', 'tds', '194Q', 'Purchase of goods', 10, 10, 0, 500000000], ['TR_194H', 'tds', '194H', 'Brokerage / commission', 200, 200, 0, 2000000]];   // 194H: 2%, yearly limit Rs 20,000 (from 1-Apr-2025)
+// A database seeded before 26-Dec-2026 has 194H with no yearly limit. It gets one more default row from that date (old bills keep the old row);
+// not when the owner has already set a 194H row of their own.
+const H194_NEW = ['TR_194H_20K', 'tds', '194H', 'Brokerage / commission', 200, 200, 0, 2000000], H194_FROM = '2026-12-26';
 /* ensureSeed(db): first use of an empty database fills the fixed rows (company YJ, groups, system ledgers, series, TDS rules, one godown).
    Idempotent (INSERT OR IGNORE). The router calls it once per server instance. */
 const seeded = new WeakSet();
 export async function ensureSeed(db) {
   if (seeded.has(db)) return;
-  const n = await first(db, "SELECT (SELECT COUNT(*) FROM yj_company) AS c, (SELECT COUNT(*) FROM yj_ledgers WHERE system=1) AS l, (SELECT COUNT(*) FROM yj_series_def) AS s");
-  if (!(n.c >= 1 && n.l >= LEDGERS.length && n.s >= Object.keys(SERIES).length)) {
+  const n = await first(db, "SELECT (SELECT COUNT(*) FROM yj_company) AS c, (SELECT COUNT(*) FROM yj_ledgers WHERE system=1) AS l, (SELECT COUNT(*) FROM yj_series_def) AS s, (SELECT COUNT(*) FROM yj_tax_rules WHERE kind='tds' AND code='194H' AND (threshold_year>0 OR id<>'TR_194H')) AS h, (SELECT COUNT(*) FROM yj_tax_rules WHERE id='TR_194H') AS h0");
+  if (!(n.c >= 1 && n.l >= LEDGERS.length && n.s >= Object.keys(SERIES).length && (n.h >= 1 || !n.h0))) {
     const now = Date.now(), S = [];
     S.push(db.prepare("INSERT OR IGNORE INTO yj_company (id, name, code, city, state_code, state, created_by, created_at) VALUES ('YJ','YAMUNAJI CREATION','YJ','Surat','24','Gujarat','system',?)").bind(now));
     GROUPS.forEach((g, i) => S.push(db.prepare('INSERT OR IGNORE INTO yj_ledger_groups (id, name, parent_id, nature, system, sort, created_by, created_at) VALUES (?,?,?,?,1,?,?,?)').bind(g[0], g[1], g[2], g[3], i, 'system', now)));
     LEDGERS.forEach(l => S.push(db.prepare('INSERT OR IGNORE INTO yj_ledgers (id, name, group_id, kind, system, created_by, created_at) VALUES (?,?,?,?,1,?,?)').bind(l[0], l[1], l[2], l[3] || null, 'system', now)));
     Object.entries(SERIES).forEach(([k, d]) => S.push(db.prepare('INSERT OR IGNORE INTO yj_series_def (key, label, template, width, created_by, created_at) VALUES (?,?,?,?,?,?)').bind(k, d[0], d[1], d[2], 'system', now)));
     TAX_RULES.forEach(t => S.push(db.prepare("INSERT OR IGNORE INTO yj_tax_rules (id, kind, code, name, rate_ind_bp, rate_other_bp, threshold_single, threshold_year, from_date, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,'2026-04-01','system',?)").bind(...t, now)));
+    if (n.h0 && !n.h) S.push(db.prepare("INSERT OR IGNORE INTO yj_tax_rules (id, kind, code, name, rate_ind_bp, rate_other_bp, threshold_single, threshold_year, from_date, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,'system',?)").bind(...H194_NEW, H194_FROM, now));
     S.push(db.prepare("INSERT OR IGNORE INTO yj_godowns (id, name, created_by, created_at) VALUES ('GD_MAIN','Main Godown','system',?)").bind(now));
     S.push(db.prepare("INSERT OR IGNORE INTO yj_hsn (hsn, description, gst_bp, from_date, created_by, created_at) VALUES ('5208','Woven fabrics of cotton',500,'2026-04-01','system',?)").bind(now));
     await db.batch(S);
@@ -346,9 +352,29 @@ export async function tdsFor(c, o) {
   const rule = await first(c.db, "SELECT * FROM yj_tax_rules WHERE kind='tds' AND code=? AND active=1 AND (from_date IS NULL OR from_date<=?) ORDER BY from_date DESC LIMIT 1", section, o.date);
   if (!rule) return { applies: false, section, bp: 0, amount: 0, rule: null };
   const pan = (p && (p.pan || calc.panOfGstin(p.gstin))) || '', kind = (p && p.tds_kind) || calc.tdsKindOfPan(pan);
-  const yb = await first(c.db, 'SELECT COALESCE(SUM(base),0) AS b FROM (SELECT taxable AS base FROM yj_purchase_bills WHERE party_id=? AND cancelled=0 AND bill_date>=? AND bill_date<=? AND id<>?)', o.party_id, calc.fyRange(o.date)[0], calc.fyRange(o.date)[1], o.exclude_src_id || '');
+  const yb = { b: await tdsYearBase(c, o.party_id, section, o.date, o.exclude_src_id || '', p) };
   const t = calc.tds({ base: o.base, rule, kind, yearBefore: yb.b });
-  return { ...t, section, rule, kind, year_before: yb.b, pan };
+  // YM13, Sec 206AA: no PAN (or one that is not a PAN) -> the higher of the section rate and the no-PAN rate (20%; 5% for 194Q / 194-O)
+  const no_pan = !calc.validPan(pan);
+  if (no_pan && t.applies) { const s = await c.settings(), floor = (/194-?[QO]/i.test(String(rule.code)) ? s.tds_no_pan_194q_bp : s.tds_no_pan_bp) | 0; if (floor > t.bp) { t.bp = floor; t.amount = calc.pctOf(t.on, floor); } }
+  return { ...t, section, rule, kind, year_before: yb.b, pan, no_pan };
+}
+/* The base of earlier bills of the party in this financial year FOR THIS SECTION, up to the date (YM13): never the other sections,
+   never a bill dated later. Purchase bills by their type (grey / raw material = the purchase section; mill / jobber = the party's
+   section or the job section; a bill that stored its own section keeps it), expense vouchers entered with this section, and for
+   the brokerage section the commission on the broker's invoices (less what sales returns took back). Debit notes are NOT taken
+   off (the safe side: TDS is never under-deducted because of a note). exclude = the document being saved or edited. */
+async function tdsYearBase(c, partyId, section, date, exclude, p) {
+  const s = await c.settings(), [fa, fb] = calc.fyRange(date), upto = date < fb ? date : fb;
+  const secOf = b => b.tds_section || (['grey', 'rm'].includes(b.type) ? s.tds_purchase_section : ['mill', 'jobber'].includes(b.type) ? ((p && p.tds_section) || s.tds_job_section) : '');
+  const bills = await all(c.db, 'SELECT type, tds_section, taxable FROM yj_purchase_bills WHERE party_id=? AND cancelled=0 AND bill_date>=? AND bill_date<=? AND id<>?', partyId, fa, upto, exclude);
+  let base = bills.filter(b => secOf(b) === section).reduce((t, b) => t + b.taxable, 0);
+  base += (await first(c.db, "SELECT COALESCE(SUM(taxable),0) AS v FROM yj_vouchers WHERE vtype='expense' AND status='posted' AND party_id=? AND tds_section=? AND date>=? AND date<=? AND id<>?", partyId, section, fa, upto, exclude)).v;
+  if (section === s.tds_brokerage_section) {
+    base += (await first(c.db, "SELECT COALESCE(SUM(brokerage),0) AS v FROM yj_invoices WHERE broker_id=? AND status<>'cancelled' AND date>=? AND date<=? AND id<>?", partyId, fa, upto, exclude)).v;
+    base -= (await first(c.db, 'SELECT COALESCE(SUM(r.brokerage_rev),0) AS v FROM yj_credit_note_broker r JOIN yj_credit_notes n ON n.id=r.cn_id WHERE r.broker_id=? AND n.cancelled=0 AND n.date>=? AND n.date<=? AND r.invoice_id<>?', partyId, fa, upto, exclude)).v;
+  }
+  return Math.max(0, base);
 }
 export const tdsEntry = (c, t) => ins(c, 'yj_tds_entries', { id: newId('td'), date: t.date, fy: calc.fyOf(t.date), direction: t.direction || 'payable', section: t.section, party_id: t.party_id, pan: t.pan || null, base: t.base, rate_bp: t.rate_bp, amount: t.amount, src_type: t.src_type, src_id: t.src_id, doc_no: t.doc_no || null });
 export const untds = (c, src_type, src_id) => c.db.prepare('DELETE FROM yj_tds_entries WHERE src_type=? AND src_id=?').bind(src_type, src_id);

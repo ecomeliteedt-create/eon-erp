@@ -571,7 +571,7 @@ D('tds-pay', 'TDS', 'Payable and challan', { roles: FIN, money: true, totals: ['
   cols: [{ k: 'month', l: 'Month', t: 't' }, { k: 'section', l: 'Section', t: 't' }, { k: 'ded', l: 'TDS Deducted Rs', t: 'rs' }, { k: 'paid', l: 'Paid Rs', t: 'rs' }, { k: 'bal', l: 'Balance Rs', t: 'rs' }, { k: 'challan', l: 'Challan No', t: 't' }, { k: 'bsr', l: 'BSR Code', t: 't' }, { k: 'paid_date', l: 'Paid Date', t: 'd' }],
   rows: async x => {
     const ded = await all(x.db, "SELECT substr(date,1,7) AS m, section, SUM(amount) AS a FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=? GROUP BY m, section", x.from, x.to);
-    const ch = await all(x.db, 'SELECT month, section, SUM(amount) AS a, MAX(challan_no) AS cno, MAX(bsr_code) AS bsr, MAX(date) AS d FROM yj_tds_challans WHERE month>=? AND month<=? GROUP BY month, section', x.from.slice(0, 7), x.to.slice(0, 7));
+    const ch = await all(x.db, 'SELECT month, section, SUM(amount) AS a, MAX(challan_no) AS cno, MAX(bsr_code) AS bsr, MAX(date) AS d FROM yj_tds_challans WHERE month>=? AND month<=? AND id NOT IN (SELECT challan_id FROM yj_tds_challan_cancel) GROUP BY month, section', x.from.slice(0, 7), x.to.slice(0, 7));
     const k = (m, s) => m + '|' + s, cm = new Map(ch.map(c => [k(c.month, c.section), c])), keys = new Map();
     for (const d of ded) keys.set(k(d.m, d.section), { month: d.m, section: d.section, ded: d.a });
     for (const c of ch) { const kk = k(c.month, c.section); if (!keys.has(kk)) keys.set(kk, { month: c.month, section: c.section, ded: 0 }); }
@@ -662,10 +662,13 @@ D('brokerage', 'MIS', 'Broker commission', { roles: FIN, money: true, totals: ['
       b.sale -= k.ret_taxable;
       b.comm -= revBy.has(k.cn_id) ? revBy.get(k.cn_id) : (k.inv_taxable > 0 ? calc.mulDiv(k.brokerage || 0, k.ret_taxable, k.inv_taxable) : 0);
     }
+    // TDS: what was really deducted on these invoices (their TDS entries), less what the returns of the period took back
+    const ded = await all(x.db, `SELECT e.party_id AS b, COALESCE(SUM(e.amount),0) AS v FROM yj_tds_entries e JOIN yj_invoices i ON i.id=e.src_id WHERE e.src_type='invoice' AND e.direction='payable' AND i.status<>'cancelled' AND i.date>=? AND i.date<=? GROUP BY e.party_id`, x.from, x.to);
+    const back = await all(x.db, `SELECT r.broker_id AS b, COALESCE(SUM(r.tds_rev),0) AS v FROM yj_credit_note_broker r JOIN yj_credit_notes n ON n.id=r.cn_id WHERE n.cancelled=0 AND n.date>=? AND n.date<=? GROUP BY r.broker_id`, x.from, x.to);
+    const dedBy = new Map(ded.map(r => [r.b, r.v])), backBy = new Map(back.map(r => [r.b, r.v]));
     const out = [];
     for (const r of byB.values()) {
-      const t = await tdsFor(x.c, { party_id: r.broker_id, section: '194H', base: r.comm, date: x.to }).catch(() => ({ amount: 0 }));
-      const tds = t && t.amount ? t.amount : 0;
+      const tds = Math.max(0, (dedBy.get(r.broker_id) || 0) - (backBy.get(r.broker_id) || 0));
       out.push({ broker: x.L.pn(r.broker_id), party_id: r.broker_id, invoices: r.n, sale: r.sale, comm: r.comm, tds, net: r.comm - tds });
     }
     return out;

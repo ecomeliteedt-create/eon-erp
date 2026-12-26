@@ -195,23 +195,23 @@ await test('TDS payable by month and section; challan entry clears it; over-amou
   const p0 = await api('GET', 'tds/payable?fy=2627');
   const m = p0.body.rows.find(x => x.month === '2026-05' && x.section === '194C');
   eq(m.deducted, 80000); eq(m.balance, 80000);
-  const bad = await api('POST', 'tds/challans', { month: '2026-05', section: '194C', amount: 0, date: '2026-06-07' }, 'acc');
+  const bad = await api('POST', 'tds/challans', { month: '2026-05', section: '194C', amount: 0, date: '2026-06-07', bank_ledger_id: 'L_BANK' }, 'acc');
   eq(bad.status, 400, 'zero refused');
-  const ok1 = await api('POST', 'tds/challans', { month: '2026-05', section: '194C', amount: 80000, challan_no: '12345', bsr_code: '1234567', date: '2026-06-07', bank: 'Sample Bank' }, 'acc');
+  const ok1 = await api('POST', 'tds/challans', { month: '2026-05', section: '194C', amount: 80000, challan_no: '12345', bsr_code: '1234567', date: '2026-06-07', bank: 'Sample Bank', bank_ledger_id: 'L_BANK' }, 'acc');
   eq(ok1.status, 200); eq(ok1.body.warnings.length, 0, 'exact amount, no warning');
   const p1 = await api('GET', 'tds/payable?fy=2627');
   const m1 = p1.body.rows.find(x => x.month === '2026-05' && x.section === '194C');
   eq(m1.paid, 80000); eq(m1.balance, 0);
   const ent = yj.q1("SELECT COUNT(*) AS n FROM yj_tds_entries WHERE substr(date,1,7)='2026-05' AND section='194C' AND tds_challan_id IS NOT NULL").n;
   ok(ent >= 1, 'entries marked paid');
-  const over = await api('POST', 'tds/challans', { month: '2026-08', section: '194C', amount: 70000, date: '2026-09-07' }, 'acc');
+  const over = await api('POST', 'tds/challans', { month: '2026-08', section: '194C', amount: 70000, date: '2026-09-07', bank_ledger_id: 'L_BANK' }, 'acc');
   eq(over.status, 200); ok(over.body.warnings.length === 1, 'warns when different from due');
-  eq((await api('POST', 'tds/challans', { month: '2026-08', section: '194C', amount: 1, date: '2026-09-07' }, 'viewer')).status, 403, 'viewer cannot');
-  eq((await api('POST', 'tds/challans', { month: '2026-08', section: '194C', amount: 1, date: '2026-09-07' }, 'sales')).status, 403, 'sales cannot');
+  eq((await api('POST', 'tds/challans', { month: '2026-08', section: '194C', amount: 1, date: '2026-09-07', bank_ledger_id: 'L_BANK' }, 'viewer')).status, 403, 'viewer cannot');
+  eq((await api('POST', 'tds/challans', { month: '2026-08', section: '194C', amount: 1, date: '2026-09-07', bank_ledger_id: 'L_BANK' }, 'sales')).status, 403, 'sales cannot');
 });
 await test('TDS challan in a locked period is refused (423)', async () => {
   await core.batch(yj.db, [core.setSetting(yj.c(), 'lock_date', '2026-06-30')]);
-  const r = await api('POST', 'tds/challans', { month: '2026-06', section: '194C', amount: 5, date: '2026-06-15' }, 'acc');
+  const r = await api('POST', 'tds/challans', { month: '2026-06', section: '194C', amount: 5, date: '2026-06-15', bank_ledger_id: 'L_BANK' }, 'acc');
   eq(r.status, 423);
   await core.batch(yj.db, [core.setSetting(yj.c(), 'lock_date', '')]);
 });
@@ -278,13 +278,14 @@ await test('MSME: a paid bill leaves the list; status filter works', async () =>
 });
 
 // ------------------------------------------------------------------ posting and totals
-await test('the whole ledger still balances (debit = credit) and tax screens write no ledger lines', async () => {
+await test('the whole ledger still balances (debit = credit); a TDS challan writes its payment entry (YM14), the 2B match writes none', async () => {
   const t = yj.q1('SELECT COALESCE(SUM(dr),0) AS dr, COALESCE(SUM(cr),0) AS cr FROM yj_gl');
   eq(t.dr, t.cr, 'trial balance tallies');
   const before = yj.q1('SELECT COUNT(*) AS n FROM yj_gl').n;
-  await api('POST', 'tds/challans', { month: '2026-09', section: '194Q', amount: 6000, date: '2026-10-07' }, 'acc');
+  await api('POST', 'tds/challans', { month: '2026-09', section: '194Q', amount: 6000, date: '2026-10-07', bank_ledger_id: 'L_BANK' }, 'acc');
   await api('POST', 'gst/2b/match?' + Q(`from=${FROM}&to=${TO}`), {}, 'acc');
-  eq(yj.q1('SELECT COUNT(*) AS n FROM yj_gl').n, before, 'no new ledger lines from the tax screens');
+  eq(yj.q1('SELECT COUNT(*) AS n FROM yj_gl').n, before + 2, 'the challan posts Dr TDS Payable, Cr Bank; the 2B match posts nothing');
+  const t2 = yj.q1('SELECT COALESCE(SUM(dr),0) AS dr, COALESCE(SUM(cr),0) AS cr FROM yj_gl'); eq(t2.dr, t2.cr, 'still tallies');
 });
 await test('audit rows written for imports, challans and matches', async () => {
   const n = yj.q1("SELECT COUNT(*) AS n FROM yj_audit WHERE screen IN ('TDS','GST')").n;

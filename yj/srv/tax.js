@@ -3,8 +3,8 @@
    TDS (deducted, payable + challan, quarterly return data, receivable vs 26AS), MSME (45 / 15 day list).
    API path prefixes owned by this file (under /api/yj/): gst, tds, msme
    Read yj/CONTRACT.md first. Import helpers ONLY from '../core.js'. Never edit yj/index.js, yj/core.js or another area's file.
-   Amounts: paise. Quantities: mtr x 100. Percent: basis points. No ledger or stock is written here except what the
-   documents of other areas already wrote; the only writes are the tax registers themselves (2B lines, 26AS lines, TDS challans). */
+   Amounts: paise. Quantities: mtr x 100. Percent: basis points. The writes are the tax registers themselves (2B lines, 26AS lines,
+   TDS challans). One ledger entry is made here: a TDS challan posts its payment (Dr TDS Payable, Cr the cash or bank account). */
 import { allIn, err, V, all, first, batch, ins, upd, audit, checkLock, need, calc, company, outstanding, millSummary, jobSummary, newId, interestNoteTax, post, unpost, LED, mustGet, guard, raced } from '../core.js';
 
 const READ = ['owner', 'accountant', 'viewer'];
@@ -324,7 +324,7 @@ async function tdsSummary(c) {
   const fy = fyParam(c), [a, b] = fyBounds(fy), { from, to } = range(c);
   const ded = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=?", from, to);
   const dedFy = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='payable' AND fy=? AND date<=?", fy, to);
-  const paid = await first(c.db, 'SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_challans WHERE month>=? AND month<=? AND date<=?', a.slice(0, 7), b.slice(0, 7), to);
+  const paid = await first(c.db, 'SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_challans WHERE month>=? AND month<=? AND date<=? AND id NOT IN (SELECT challan_id FROM yj_tds_challan_cancel)', a.slice(0, 7), b.slice(0, 7), to);
   const rec = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='receivable' AND date>=? AND date<=?", from, to);
   return { fy, from, to, deducted: ded.v, payable: dedFy.v - paid.v, deposited: paid.v, receivable: rec.v };
 }
@@ -339,12 +339,13 @@ async function tdsDeducted(c) {
 async function tdsPayable(c) {
   const fy = fyParam(c), months = fyMonths(fy), [a, b] = fyBounds(fy);
   const ded = await all(c.db, `SELECT substr(date,1,7) AS month, section, SUM(amount) AS deducted FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=? GROUP BY month, section`, a, b);
-  const ch = await all(c.db, 'SELECT * FROM yj_tds_challans WHERE month>=? AND month<=? ORDER BY month, date, challan_no', months[0], months[11]);
+  const chAll = await all(c.db, 'SELECT t.*, CASE WHEN x.challan_id IS NULL THEN 0 ELSE 1 END AS cancelled, x.reason AS cancel_reason, l.name AS paid_from FROM yj_tds_challans t LEFT JOIN yj_tds_challan_cancel x ON x.challan_id=t.id LEFT JOIN yj_gl g ON g.src_type=\'tds_challan\' AND g.src_id=t.id AND g.cr>0 LEFT JOIN yj_ledgers l ON l.id=g.ledger_id WHERE t.month>=? AND t.month<=? ORDER BY t.month, t.date, t.challan_no', months[0], months[11]);
+  const ch = chAll.filter(x => !x.cancelled);   // a cancelled challan pays nothing (it stays in the list, marked)
   const k = (m, s) => m + '|' + s; const map = new Map();
   for (const d of ded) map.set(k(d.month, d.section), { month: d.month, section: d.section, deducted: d.deducted, paid: 0 });
   for (const x of ch) { const kk = k(x.month, x.section); if (!map.has(kk)) map.set(kk, { month: x.month, section: x.section, deducted: 0, paid: 0 }); map.get(kk).paid += x.amount; }
   const rows = [...map.values()].map(r => ({ ...r, balance: r.deducted - r.paid })).sort((x, y) => (x.month > y.month ? 1 : x.month < y.month ? -1 : x.section > y.section ? 1 : -1));
-  return { fy, rows, challans: ch, totals: { deducted: sumBy(rows, r => r.deducted), paid: sumBy(rows, r => r.paid), balance: sumBy(rows, r => r.balance) } };
+  return { fy, rows, challans: chAll, totals: { deducted: sumBy(rows, r => r.deducted), paid: sumBy(rows, r => r.paid), balance: sumBy(rows, r => r.balance) } };
 }
 async function tdsChallan(c) {
   need(c, ...WRITE);
@@ -355,12 +356,19 @@ async function tdsChallan(c) {
   const date = V.date(b, 'date', { req: true });
   const challan_no = V.str(b, 'challan_no', { max: 40, label: 'Challan no' }), bsr = V.str(b, 'bsr_code', { max: 20, label: 'BSR code' }), bank = V.str(b, 'bank', { max: 80, label: 'Bank' });
   if (date.slice(0, 7) < month) throw err(400, 'Challan date cannot be before its month');
+  // YM14: the payment is posted. The cash or bank account the money left from is needed.
+  const paid = await first(c.db, "SELECT id, name, kind, active FROM yj_ledgers WHERE id=?", V.id(b, 'bank_ledger_id', { req: true, label: 'Bank account (paid from)' }));
+  if (!paid || !['cash', 'bank'].includes(paid.kind)) throw err(400, 'Paid from must be a Cash or Bank account');
+  if (!paid.active) throw err(400, paid.name + ' is switched off');
+  if (date > c.today) throw err(400, 'Challan date cannot be in the future');
   await checkLock(c, date);
   // outstanding of that month and section before this challan
   const d = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='payable' AND section=? AND substr(date,1,7)=?", section, month);
-  const p = await first(c.db, 'SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_challans WHERE section=? AND month=?', section, month);
+  const p = await first(c.db, 'SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_challans WHERE section=? AND month=? AND id NOT IN (SELECT challan_id FROM yj_tds_challan_cancel)', section, month);
   const outstanding_before = d.v - p.v;
-  const id = newId('tc'), stmts = [ins(c, 'yj_tds_challans', { id, month, section, amount, challan_no: challan_no || null, bsr_code: bsr || null, date, bank: bank || null, voucher_id: null })];
+  const id = newId('tc'), stmts = [ins(c, 'yj_tds_challans', { id, month, section, amount, challan_no: challan_no || null, bsr_code: bsr || null, date, bank: bank || paid.name, voucher_id: null })];
+  stmts.push(post(c, { date, vtype: 'Payment', vno: challan_no || 'TDS-' + month + '-' + section, src_type: 'tds_challan', src_id: id, narration: 'TDS ' + section + ' for ' + month + ' paid to the government' + (challan_no ? ', challan ' + challan_no : ''),
+    lines: [{ ledger: LED.TDS_PAYABLE, dr: amount }, { ledger: paid.id, cr: amount }] }));
   if (outstanding_before > 0 && amount >= outstanding_before) {
     stmts.push(c.db.prepare("UPDATE yj_tds_entries SET tds_challan_id=?, updated_by=?, updated_at=? WHERE direction='payable' AND section=? AND substr(date,1,7)=? AND tds_challan_id IS NULL").bind(id, c.u.id, c.now, section, month));
   }
@@ -370,6 +378,23 @@ async function tdsChallan(c) {
   if (outstanding_before <= 0) warnings.push('No TDS was deducted for ' + section + ' in ' + month + ' (challan saved as entered)');
   else if (amount !== outstanding_before) warnings.push('Challan amount differs from the TDS due for ' + section + ' in ' + month + ' (' + calc.fmtRs(outstanding_before) + ')');
   return { id, warnings };
+}
+// POST tds/challans/:id/cancel { reason }: takes the payment entry out (TDS Payable and the bank are as before) and the month is due again.
+// The challan row stays, marked cancelled (yj_tds_challan_cancel).
+async function tdsChallanCancel(c) {
+  need(c, ...WRITE);
+  const ch = await mustGet(c.db, 'yj_tds_challans', c.p.id, 'TDS challan');
+  if (await first(c.db, 'SELECT challan_id FROM yj_tds_challan_cancel WHERE challan_id=?', ch.id)) throw err(409, 'This challan is already cancelled');
+  const reason = V.str(c.body, 'reason', { req: true, max: 200, label: 'Reason' });
+  await checkLock(c, ch.date);
+  try {
+    await batch(c.db, [
+      ins(c, 'yj_tds_challan_cancel', { challan_id: ch.id, reason }),   // primary key: a challan is cancelled once, also for two calls at once
+      unpost(c, 'tds_challan', ch.id),
+      c.db.prepare('UPDATE yj_tds_entries SET tds_challan_id=NULL, updated_by=?, updated_at=? WHERE tds_challan_id=?').bind(c.u.id, c.now, ch.id),
+      audit(c, { action: 'cancel', screen: 'TDS', tbl: 'yj_tds_challans', row_id: ch.id, doc_no: ch.challan_no || ch.month, old: { section: ch.section, amount: ch.amount, month: ch.month, date: ch.date }, note: reason })]);
+  } catch (e) { if (raced(e)) throw err(409, 'This challan is already cancelled'); throw e; }
+  return { ok: true };
 }
 async function tdsQuarterly(c) {
   const fy = fyParam(c), q = String(c.q.quarter || 'Q1').toUpperCase();
@@ -465,6 +490,7 @@ export const routes = [
   ['GET', 'tds/deducted', async c => tdsDeducted(c), { roles: READ }],
   ['GET', 'tds/payable', async c => tdsPayable(c), { roles: READ }],
   ['POST', 'tds/challans', async c => tdsChallan(c), { roles: WRITE }],
+  ['POST', 'tds/challans/:id/cancel', async c => tdsChallanCancel(c), { roles: WRITE }],
   ['GET', 'tds/quarterly', async c => tdsQuarterly(c), { roles: READ }],
   ['GET', 'tds/receivable', async c => tdsReceivable(c), { roles: READ }],
   ['POST', 'tds/26as', async c => tds26as(c), { roles: WRITE }],

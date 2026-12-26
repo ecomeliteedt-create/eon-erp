@@ -108,7 +108,9 @@
     ['unbilled_alert_days', 'int', 'Unbilled challan alert (days)', ''],
     ['tds_purchase_section', 'txt', 'TDS section: purchase (weaver)', 'default 194Q'],
     ['tds_job_section', 'txt', 'TDS section: job work', 'default 194C'],
-    ['tds_brokerage_section', 'txt', 'TDS section: brokerage', 'default 194H']
+    ['tds_brokerage_section', 'txt', 'TDS section: brokerage', 'default 194H'],
+    ['tds_no_pan_bp', 'pct', 'TDS % when the party has no PAN', 'Sec 206AA: higher of the section rate and this. Default 20'],
+    ['tds_no_pan_194q_bp', 'pct', 'TDS % with no PAN on purchase of goods (194Q)', 'default 5']
   ];
   function setsCards(d, owner) {
     const by = Object.fromEntries(d.settings.map(s => [s.k, s]));
@@ -125,7 +127,7 @@
     };
     const groups = [['GST', ['eway_limit', 'einvoice_on', 'interest_gst_bp', 'itc_reversal_days']], ['Interest and credit', ['default_interest_bp', 'default_credit_days', 'credit_limit_mode']],
       ['Shortage and checking', ['default_allowed_shortage_bp', 'check_diff_bp']], ['MSME', ['msme_days', 'msme_days_no_agreement', 'msme_alert_before']],
-      ['Job work', ['jobwork_limit_days', 'jobwork_alert_days']], ['Alerts', ['sample_alert_days', 'unbilled_alert_days']], ['TDS sections (names)', ['tds_purchase_section', 'tds_job_section', 'tds_brokerage_section']]];
+      ['Job work', ['jobwork_limit_days', 'jobwork_alert_days']], ['Alerts', ['sample_alert_days', 'unbilled_alert_days']], ['TDS sections (names)', ['tds_purchase_section', 'tds_job_section', 'tds_brokerage_section']], ['TDS without PAN', ['tds_no_pan_bp', 'tds_no_pan_194q_bp']]];
     return groups.map(([title, keys]) => `<div class="card pad"><h3>${esc(title)}</h3><div class="yjrulesgrid">${keys.map(k => fld(SET_FIELDS.find(f => f[0] === k))).join('')}</div></div>`).join('');
   }
   YJ.screen('settings/tax-rules', {

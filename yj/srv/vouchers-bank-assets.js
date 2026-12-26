@@ -122,9 +122,10 @@ async function expenseInput(c, b) {
   const g = await gstFor(c, party_id, taxable, gst_bp), tds_section = V.str(b, 'tds_section', { max: 20 }), warnings = [];
   let tds = 0, tdsInfo = null;
   if (tds_section && p) {
-    tdsInfo = await tdsFor(c, { party_id, section: tds_section, base: taxable, date });
+    tdsInfo = await tdsFor(c, { party_id, section: tds_section, base: taxable, date, exclude_src_id: (c.p && c.p.id) || '' });   // an edit does not count itself in the year base
     if (tdsInfo.applies) tds = tdsInfo.amount;
-    if (!tdsInfo.pan) warnings.push('PAN is not there for this party: check the TDS rate');
+    if (tdsInfo.no_pan && tdsInfo.applies) warnings.push('This party has no PAN: TDS is deducted at ' + calc.fmtPct(tdsInfo.bp) + ' (Sec 206AA)');
+    else if (tdsInfo.no_pan) warnings.push('PAN is not there for this party: check the TDS rate');
   }
   const total = taxable + g.tax, net = total - tds;
   const lines = [{ ledger_id: exp.id, dr: taxable, cr: 0, narration }];
