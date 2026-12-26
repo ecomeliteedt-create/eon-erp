@@ -182,7 +182,7 @@ await test('sample cancel: all rolls still out, the moves and roll status are re
 
 await test('sample list: rows, days and the KPI counts', async () => {
   const [r] = await yj.fx.rolls({ count: 1, mtr: 1500 });
-  const s = (await yj.api('POST', 'samples', { customer_id: S.custX, roll_ids: [r.id], expected_date: calc.addDays(TODAY, -2) }, 'acc')).body;
+  const s = (await yj.api('POST', 'samples', { customer_id: S.custX, date: calc.addDays(TODAY, -5), roll_ids: [r.id], expected_date: calc.addDays(TODAY, -2) }, 'acc')).body;
   const res = await yj.api('GET', 'samples');
   eq(res.status, 200);
   const row = res.body.rows.find(x => x.id === s.id);

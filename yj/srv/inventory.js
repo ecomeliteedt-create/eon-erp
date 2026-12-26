@@ -63,14 +63,15 @@ function needStatus(r, ok, what) {
 }
 
 /* roll history: every document the roll went through, oldest first (weaver -> mill -> checking -> job -> sample -> sale) */
-async function rollHistory(db, r) {
+async function rollHistory(db, r, withRates = true) {
   const h = [];
+  const rt = (x) => withRates ? x : '';   // a godown user never sees a rate or a value
   if (r.mill_challan_id) {
     const lots = await all(db, `SELECT DISTINCT g.lot_no, g.date, g.rate, g.challan_no, w.name AS party FROM yj_mill_challan_items mi
       JOIN yj_grey_lots g ON g.id = mi.lot_id LEFT JOIN yj_parties w ON w.id = g.weaver_id WHERE mi.challan_id = ?`, r.mill_challan_id);
-    for (const l of lots) h.push({ date: l.date, stage: 'Weaver', doc_no: l.lot_no, party: l.party || '', detail: `Grey inward, weaver challan ${l.challan_no || '—'}, grey rate Rs ${calc.fmtRs(l.rate)} per mtr` });
+    for (const l of lots) h.push({ date: l.date, stage: 'Weaver', doc_no: l.lot_no, party: l.party || '', detail: `Grey inward, weaver challan ${l.challan_no || '—'}${rt(`, grey rate Rs ${calc.fmtRs(l.rate)} per mtr`)}` });
     const mc = await first(db, 'SELECT mc.challan_no, mc.date, mc.rate, p.name AS mill FROM yj_mill_challans mc LEFT JOIN yj_parties p ON p.id = mc.mill_id WHERE mc.id = ?', r.mill_challan_id);
-    if (mc) h.push({ date: mc.date, stage: 'Mill', doc_no: mc.challan_no, party: mc.mill || '', detail: `Sent to mill, mill rate Rs ${calc.fmtRs(mc.rate)} per mtr` });
+    if (mc) h.push({ date: mc.date, stage: 'Mill', doc_no: mc.challan_no, party: mc.mill || '', detail: 'Sent to mill' + rt(`, mill rate Rs ${calc.fmtRs(mc.rate)} per mtr`) });
   }
   if (r.receipt_id) {
     const rc = await first(db, 'SELECT rc.rfd_lot_no, rc.date, rc.suffix, p.name AS mill FROM yj_rfd_receipts rc LEFT JOIN yj_mill_challans mc ON mc.id = rc.challan_id LEFT JOIN yj_parties p ON p.id = mc.mill_id WHERE rc.id = ?', r.receipt_id);
@@ -111,7 +112,7 @@ async function finishView(c) {
   const r = await first(c.db, ROLL_SQL + ' WHERE r.id = ?', c.p.id);
   if (!r) throw err(404, 'Roll not found');
   const roll = stripMoney(c, shapeRoll(r, c.today), ['cost_rate', 'value']);
-  return { roll, history: await rollHistory(c.db, r), today: c.today };
+  return { roll, history: await rollHistory(c.db, r, money(c)), today: c.today };
 }
 
 // Transfer roll(s) to another godown / rack. No stage change: only the location moves (logged in yj_roll_transfers).
@@ -123,11 +124,15 @@ async function finishTransfer(c) {
   await checkLock(c, date);
   const rack = await first(c.db, 'SELECT * FROM yj_racks WHERE id = ?', toRk);
   if (!rack || rack.godown_id !== toGd) throw err(400, 'That rack is not in the chosen godown');
+  if (!rack.active) throw err(409, 'Rack ' + rack.name + ' is switched off. Choose another rack.');
+  const gd = await first(c.db, 'SELECT name, active FROM yj_godowns WHERE id = ?', toGd);
+  if (gd && !gd.active) throw err(409, 'Godown ' + gd.name + ' is switched off. Choose another godown.');
   const rolls = await rollsOf(c.db, ids);
   const stmts = [];
   for (const r of rolls) {
     needStatus(r, IN_GODOWN, 'only Free or Booked rolls can be transferred');
     if (r.godown_id === toGd && r.rack_id === toRk) throw err(400, `Roll ${r.roll_no} is already in that rack`);
+    if (r.finish_date && date < r.finish_date) throw err(400, `Roll ${r.roll_no} came into finish stock on ${r.finish_date}: the transfer cannot be dated before that`);
     stmts.push(upd(c, 'yj_rolls', r.id, { godown_id: toGd, rack_id: toRk }, `status IN ('free','booked')`));
     stmts.push(ins(c, 'yj_roll_transfers', { id: newId('rt'), date, roll_id: r.id, from_godown_id: r.godown_id, from_rack_id: r.rack_id, to_godown_id: toGd, to_rack_id: toRk, note: note || null }));
     stmts.push(audit(c, { action: 'edit', screen: 'Finish Stock', tbl: 'yj_rolls', row_id: r.id, doc_no: r.roll_no, old: { godown_id: r.godown_id, rack_id: r.rack_id }, new: { godown_id: toGd, rack_id: toRk }, note: 'Transfer' }));
@@ -201,7 +206,10 @@ async function sampleNew(c) {
   const b = c.body, date = V.date(b, 'date', { def: c.today }), customer_id = V.id(b, 'customer_id', { req: true, label: 'Customer' });
   const cust = await party(c.db, customer_id);
   if (!cust || !cust.is_customer) throw err(400, 'Choose a party with the customer role');
+  if (!cust.active) throw err(400, cust.name + ' is switched off in Party Master');
   const broker_id = V.id(b, 'broker_id', { label: 'Broker' }), expected = V.date(b, 'expected_date', { label: 'Expected return date' }), remarks = V.str(b, 'remarks', { max: 300 });
+  if (broker_id) { const br = await party(c.db, broker_id); if (!br || !br.is_broker) throw err(400, 'Broker must be a party with the Broker role'); if (!br.active) throw err(400, br.name + ' is switched off in Party Master'); }
+  if (expected && expected < date) throw err(400, 'Expected return date is before the sample date');
   const ids = idList(b, 'roll_ids', 'Roll(s)');
   await checkLock(c, date);
   const rolls = await rollsOf(c.db, ids);
@@ -228,6 +236,7 @@ async function sampleReturn(c) {
   const s = await mustGet(c.db, 'yj_samples', c.p.id, 'Sample');
   if (s.cancelled) throw err(409, 'This sample is cancelled');
   const b = c.body, date = V.date(b, 'date', { def: c.today }), ids = idList(b, 'roll_ids', 'Roll(s)');
+  if (date < s.date) throw err(400, 'The return date is before the date the sample went out');
   await checkLock(c, date);
   const items = await all(c.db, 'SELECT * FROM yj_sample_items WHERE sample_id = ?', s.id);
   const stmts = [];
@@ -339,6 +348,13 @@ async function checkStart(c) {
   return { id, check_no: res.no, book_rolls: rolls.length };
 }
 
+// a rack found in a stock check must be a rack of the godown being checked
+async function rackInGodown(db, rackId, godownId) {
+  if (!rackId) return;
+  const r = await first(db, 'SELECT godown_id, name, active FROM yj_racks WHERE id = ?', rackId);
+  if (!r || r.godown_id !== godownId) throw err(400, 'That rack is not in the godown being checked');
+  if (!r.active) throw err(409, 'Rack ' + r.name + ' is switched off. Choose another rack.');
+}
 // scan a roll number or barcode: counts it in this godown
 async function checkScan(c) {
   need(c, 'owner', 'accountant', 'godown');
@@ -347,6 +363,7 @@ async function checkScan(c) {
   const b = c.body, code = V.str(b, 'code', { req: true, max: 60, label: 'Roll number or barcode' });
   const foundMtr = b.found_mtr == null || b.found_mtr === '' ? null : V.int(b, 'found_mtr', { min: 0, max: 1e10, label: 'Metres found' });
   const foundRack = V.id(b, 'found_rack_id', { label: 'Found rack' });
+  await rackInGodown(c.db, foundRack, ck.godown_id);
   const roll = await first(c.db, 'SELECT * FROM yj_rolls WHERE roll_no = ? OR barcode = ? LIMIT 1', code, code);
   if (!roll) throw err(404, 'No roll with this number or barcode');
   const item = await first(c.db, 'SELECT * FROM yj_stock_check_items WHERE check_id = ? AND item_id = ?', ck.id, roll.id);
@@ -357,7 +374,12 @@ async function checkScan(c) {
     return batch(c.db, stmts).then(() => ({ ok: true, roll_no: roll.roll_no, state: itemState({ ...item, scanned: 1, found_mtr: foundMtr, roll_status: roll.status }).state }));
   }
   if (IN_GODOWN.includes(roll.status)) {
-    // a roll in finish stock that is not in this godown's book (arrived or moved after the check started)
+    // a roll in finish stock that is not in this godown's book (arrived or moved after the check started).
+    // A roll that is in ANOTHER godown is not counted here: posting would move it into this godown.
+    if (roll.godown_id && roll.godown_id !== ck.godown_id) {
+      const g = await first(c.db, 'SELECT name FROM yj_godowns WHERE id = ?', roll.godown_id);
+      throw err(409, `Roll ${roll.roll_no} is in ${g ? g.name : 'another godown'}. Count it in that godown's check, or transfer it here first.`);
+    }
   } else if (roll.status === 'gone') {
     if (!foundMtr) throw err(400, 'Enter the metres found for this roll');
   } else {
@@ -380,7 +402,7 @@ async function checkFound(c) {
   if (!item.scanned) throw err(409, 'Scan the roll first');
   const set = {};
   if (b.found_mtr != null && b.found_mtr !== '') set.found_mtr = V.int(b, 'found_mtr', { min: 0, max: 1e10, label: 'Metres found' });
-  if (b.found_rack_id != null && b.found_rack_id !== '') set.found_rack_id = V.id(b, 'found_rack_id', { req: true, label: 'Found rack' });
+  if (b.found_rack_id != null && b.found_rack_id !== '') { set.found_rack_id = V.id(b, 'found_rack_id', { req: true, label: 'Found rack' }); await rackInGodown(c.db, set.found_rack_id, ck.godown_id); }
   if (!Object.keys(set).length) throw err(400, 'Nothing to change');
   await batch(c.db, [upd(c, 'yj_stock_check_items', item.id, set), audit(c, { action: 'edit', screen: 'Physical Stock Check', tbl: 'yj_stock_check_items', row_id: item.id, doc_no: item.item_no, new: set })]);
   return { ok: true };
@@ -412,7 +434,7 @@ async function checkPost(c) {
     if (it.state === "extra" && live !== "gone") throw err(409, "Roll " + it.item_no + " is in the books again. Finish a new check");
     const guard = it.state === "extra" ? "status = 'gone'" : "status IN ('free','booked')";
     if (it.state === "missing") {
-      set.status = "gone"; set.mtr = 0;
+      set.status = "gone"; set.mtr = 0; set.booked_order_id = null; set.booked_party_id = null;
       mv.push(move(c, { date: ck.date, item_type: "roll", item_id: it.roll_id, from: "finish", to: "adjust", mtr: it.book_mtr, quality_id: it.quality_id, doc_type: "stock_check", doc_id: ck.id, doc_no: ck.check_no, ref_type: "stock_check", ref_id: ck.id }));
       loss += calc.amt(it.book_mtr, cost);
     } else if (it.state === "short" || it.state === "excess") {
@@ -456,7 +478,7 @@ async function rmList(c) {
   const rows = items.map(i => ({ id: i.id, name: i.name, unit: i.unit, hsn: i.hsn || '', gst_bp: i.gst_bp, min_qty: i.min_qty, active: i.active,
     balance: i.balance, inward: i.inward, issued: i.issued, last_date: i.last_date || null, low: i.min_qty > 0 && i.balance < i.min_qty }));
   const cnt = t => (mo.find(x => x.type === t) || { n: 0 }).n;
-  return { rows, kpi: { items: rows.filter(r => r.active).length, low: rows.filter(r => r.low).length, inward_month: cnt('in'), issued_month: cnt('out') } };
+  return { rows, kpi: { items: rows.filter(r => r.active).length, low: rows.filter(r => r.low && r.active).length, inward_month: cnt('in'), issued_month: cnt('out') } };
 }
 
 async function rmView(c) {
@@ -470,11 +492,22 @@ async function rmView(c) {
     moves: stripMoney(c, list, ['rate', 'amount']) };
 }
 
+// one raw material name, one row (capital and small letters count as the same); HSN as in the masters: 4, 6 or 8 digits
+async function rmUnique(db, name, exceptId) {
+  const r = await first(db, 'SELECT id FROM yj_rm_items WHERE lower(name) = lower(?)', name);
+  if (r && r.id !== exceptId) throw err(409, 'Item "' + name + '" is already there');
+}
+function rmHsn(b) {
+  const h = V.str(b, 'hsn', { max: 8, label: 'HSN' });
+  if (h && !/^\d{4}(\d{2})?(\d{2})?$/.test(h)) throw err(400, 'HSN must be 4, 6 or 8 digits');
+  return h;
+}
 async function rmNew(c) {
   need(c, 'owner', 'accountant');
   const b = c.body, name = V.str(b, 'name', { req: true, max: 80, label: 'Item name' }), unit = V.str(b, 'unit', { max: 12, label: 'Unit' }) || 'KG';
-  const hsn = V.str(b, 'hsn', { max: 12, label: 'HSN' }), gst_bp = V.int(b, 'gst_bp', { max: 3000, label: 'GST' }), min_qty = V.int(b, 'min_qty', { max: 1e10, label: 'Minimum quantity' });
+  const hsn = rmHsn(b), gst_bp = V.int(b, 'gst_bp', { max: 3000, label: 'GST' }), min_qty = V.int(b, 'min_qty', { max: 1e10, label: 'Minimum quantity' });
   const opening = V.int(b, 'opening_qty', { max: 1e10, label: 'Opening quantity' }), date = V.date(b, 'date', { def: c.today });
+  await rmUnique(c.db, name, null);
   await checkLock(c, date);
   const id = newId('rm'), st = [ins(c, 'yj_rm_items', { id, name, unit, hsn: hsn || null, gst_bp, min_qty, active: 1 })];
   if (opening > 0) st.push(ins(c, 'yj_rm_moves', { id: newId('rmm'), date, item_id: id, type: 'in', qty: opening, rate: 0, amount: 0, remarks: 'Opening stock' }));
@@ -487,9 +520,9 @@ async function rmEdit(c) {
   need(c, 'owner', 'accountant');
   const item = await mustGet(c.db, 'yj_rm_items', c.p.id, 'Item');
   const b = c.body, set = {};
-  if (b.name != null) set.name = V.str(b, 'name', { req: true, max: 80, label: 'Item name' });
+  if (b.name != null) { set.name = V.str(b, 'name', { req: true, max: 80, label: 'Item name' }); await rmUnique(c.db, set.name, item.id); }
   if (b.unit != null) set.unit = V.str(b, 'unit', { req: true, max: 12, label: 'Unit' });
-  if (b.hsn != null) set.hsn = V.str(b, 'hsn', { max: 12, label: 'HSN' }) || null;
+  if (b.hsn != null) set.hsn = rmHsn(b) || null;
   if (b.gst_bp != null) set.gst_bp = V.int(b, 'gst_bp', { max: 3000, label: 'GST' });
   if (b.min_qty != null) set.min_qty = V.int(b, 'min_qty', { max: 1e10, label: 'Minimum quantity' });
   if (b.active != null) set.active = V.bool(b, 'active');
@@ -503,11 +536,13 @@ async function rmMove(c) {
   const b = c.body, type = V.one(b, 'type', ['in', 'out', 'adjust'], { req: true, label: 'Type' });
   need(c, ...(type === 'adjust' ? ['owner'] : ['owner', 'accountant', 'godown']));
   const item = await mustGet(c.db, 'yj_rm_items', c.p.id, 'Item');
+  if (!item.active && type !== 'adjust') throw err(409, 'Raw material ' + item.name + ' is switched off. Switch it on in the masters first');
   const date = V.date(b, 'date', { def: c.today });
   await checkLock(c, date);
   const qty = V.int(b, 'qty', { req: true, min: type === 'adjust' ? -1e10 : 1, max: 1e10, label: 'Quantity' });
   if (qty === 0) throw err(400, 'Quantity cannot be zero');
   const rate = V.int(b, 'rate', { max: 1e10, label: 'Rate' }), remarks = V.str(b, 'remarks', { max: 200 });
+  if (type === 'in' && rate > 0 && !money(c)) throw err(403, 'A godown user records the quantity only. The rate and the supplier bill are entered by the owner or accountant.');
   const bal = (await first(c.db, 'SELECT COALESCE(SUM(qty), 0) AS b FROM yj_rm_moves WHERE item_id = ?', item.id)).b;
   const signed = type === 'out' ? -qty : qty;
   if (type === 'out' && qty > bal) throw err(400, `Only ${calc.fmtMtr(bal)} ${item.unit} in stock`);
@@ -519,6 +554,8 @@ async function rmMove(c) {
     bill_no = V.str(b, 'bill_no', { req: true, max: 40, label: 'Bill number' });
     const p = await party(c.db, party_id);
     if (!p) throw err(400, 'Supplier not found');
+    if (!p.active) throw err(400, p.name + ' is switched off in Party Master');
+    if (await first(c.db, "SELECT id FROM yj_rm_moves WHERE party_id = ? AND lower(bill_no) = lower(?) AND type = 'in'", party_id, bill_no)) throw err(409, 'Bill ' + bill_no + ' is already entered for ' + p.name);
     amount = calc.amt(qty, rate);
     const g = await gstFor(c, party_id, amount, item.gst_bp || 0);
     const total = amount + g.tax;
@@ -530,6 +567,8 @@ async function rmMove(c) {
       { ledger: LED.CREDITORS, party: party_id, cr: total }] }));
   } else if (type === 'in' && rate === 0 && b.party_id) {
     party_id = V.id(b, 'party_id', { label: 'Supplier' });
+    const sp = party_id ? await party(c.db, party_id) : null;
+    if (party_id && (!sp || !sp.active)) throw err(400, sp ? sp.name + ' is switched off in Party Master' : 'Supplier not found');
   }
   st.push(ins(c, 'yj_rm_moves', { id, date, item_id: item.id, type, qty: signed, rate, amount, party_id, bill_no, bill_id: billId, remarks: remarks || null }));
   st.push(audit(c, { action: 'add', screen: 'Raw Material', tbl: 'yj_rm_moves', row_id: id, doc_no: item.name, new: { type, qty: signed, rate } }));

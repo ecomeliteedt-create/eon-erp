@@ -65,7 +65,7 @@
   } });
 
   /* ================= Party Master ================= */
-  const ROLE_TABS = [['all', 'All'], ['customer', 'Customers'], ['weaver', 'Weavers'], ['mill', 'Mills'], ['jobber', 'Jobbers'], ['broker', 'Brokers'], ['transport', 'Transport']];
+  const ROLE_TABS = [['all', 'All'], ['customer', 'Customers'], ['weaver', 'Weavers'], ['mill', 'Mills'], ['jobber', 'Jobbers'], ['broker', 'Brokers'], ['transport', 'Transport'], ['supplier', 'Supplier']];
 
   YJ.screen('settings/parties', { title: 'Party Master', async render(el, ctx) {
     const st = ctx.state; st.role = st.role || 'all'; st.q = st.q || ''; st.inactive = !!st.inactive;
@@ -98,7 +98,9 @@
         { k: 'a', l: '', x: false, r: r => `<div class="acts">${EDIT() ? `<button data-act="edit" data-id="${esc(r.id)}">Edit</button>` : ''}<button data-act="ledger" data-id="${esc(r.id)}">Ledger</button>
           <button data-act="wa" data-id="${esc(r.id)}">WhatsApp ledger</button>${EDIT() ? `<button data-act="toggle" data-id="${esc(r.id)}">${r.active ? 'Deactivate' : 'Activate'}</button>` : ''}</div>` }
       ];
-      const count = t => t === 'all' ? rows.length : rows.filter(r => r.roles.includes(t)).length;
+      // the tab counts are the rows the table shows (inactive parties only when Show inactive is on)
+      const shown = rows.filter(r => st.inactive || r.active);
+      const count = t => t === 'all' ? shown.length : shown.filter(r => r.roles.includes(t)).length;
       el.innerHTML = YJ.kpis([
         { l: 'Total Parties', v: String(k.total || 0), s: (k.inactive || 0) + ' inactive', c: 'c-ind' },
         { l: 'Weavers', v: String(k.weavers || 0), s: 'grey lots', c: 'c-blu', go: 'fabric/grey' },
@@ -106,7 +108,7 @@
         { l: 'Customers', v: String(k.customers || 0), s: 'sales', c: 'c-grn', go: 'sales/invoices' },
         { l: 'Brokers', v: String(k.brokers || 0), s: 'commission', c: 'c-org' },
         { l: 'GSTIN missing', v: String(k.gstin_missing || 0), s: 'add before the bill', c: k.gstin_missing ? 'c-red' : 'c-grn' }
-      ]) + `<div class="tool card">${YJ.search('q', st.q, 'Search name, GSTIN, city, phone')}
+      ]) + `<div class="tool card ptool">${YJ.search('q', st.q, 'Search name, GSTIN, city, phone')}
           ${YJ.seg('role', ROLE_TABS.map(([v, l]) => [v, l, count(v)]), st.role)}
           <div class="acts"><button class="chip ${st.inactive ? 'on' : ''}" data-act="inact">${st.inactive ? 'Showing inactive' : 'Show inactive'}</button><button data-act="xls">Export Excel</button>${EDIT() ? '<button data-act="imp">Import from Excel</button><button class="b-ind" data-act="new">+ New Party</button>' : ''}</div></div>`
         + YJ.table('parties', cols, list, { onRow: id => openParty(id, { onSaved: () => ctx.reload() }), empty: 'No parties match. Clear the search or pick another role.', max: '66vh' });
@@ -122,11 +124,15 @@
     try { g = id ? await YJ.get('parties/' + id) : null; } catch (e) { YJ.error(e); return; }
     const p = g ? g.party : null, rates = g ? g.rates : [], opens = g ? g.openings : [], money = YJ.canMoney(), ro = EDIT() ? '' : 'readonly disabled';
     const has = r => p ? p.roles.includes(r) : o.role === r;
+    // a switched-off broker / transport / process that this party already has stays in its box (shown as switched off), so a save keeps it
+    const offSet = (list, cur) => list.filter(x => x.active || x.id === cur);
+    const offLabel = x => x.name + (x.active ? '' : ' (switched off)');
     const procs = (YJ.boot.processes || []).filter(x => x.active);
-    const brokers = (YJ.boot.parties || []).filter(x => x.is_broker && x.active && (!p || x.id !== p.id));
-    const transports = (YJ.boot.parties || []).filter(x => x.is_transport && x.active && (!p || x.id !== p.id));
+    const procAll = YJ.boot.processes || [];
+    const brokers = (YJ.boot.parties || []).filter(x => x.is_broker && (!p || x.id !== p.id));
+    const transports = (YJ.boot.parties || []).filter(x => x.is_transport && (!p || x.id !== p.id));
     const v = k => p && p[k] != null ? esc(p[k]) : '';
-    const rateRow = r => `<tr><td><select name="process_id" ${ro}>${YJ.opts(procs, r ? r.process_id : '', x => x.name + ' (' + (x.for_type === 'job' ? 'Job' : 'Mill') + ')', 'Choose process')}</select></td>
+    const rateRow = r => `<tr><td><select name="process_id" ${ro}>${YJ.opts(procAll.filter(x => x.active || (r && x.id === r.process_id)), r ? r.process_id : '', x => x.name + ' (' + (x.for_type === 'job' ? 'Job' : 'Mill') + ')' + (x.active ? '' : ' (switched off)'), 'Choose process')}</select></td>
         <td><input name="rate" data-t="money" value="${r ? YJ.inVal(r.rate) : ''}" ${money ? '' : 'hidden'} ${ro}></td>
         <td><select name="basis" ${ro}><option value="grey" ${!r || r.basis === 'grey' ? 'selected' : ''}>Grey (sent)</option><option value="finish" ${r && r.basis === 'finish' ? 'selected' : ''}>Finish (received)</option></select></td>
         <td>${EDIT() ? '<button type="button" data-act="delrow">Remove</button>' : ''}</td></tr>`;
@@ -162,9 +168,9 @@
             <label class="chk"><span><input type="checkbox" name="interest_on" ${p && p.interest_on ? 'checked' : ''} ${ro}> Interest applies</span></label>
             <label>Interest % per month <input name="interest_bp" data-t="pct" value="${bpIn(p ? p.interest_bp : 0)}" ${ro}></label>
             <label>Credit limit (Rs) <input name="credit_limit" data-t="money" value="${p && money ? YJ.inVal(p.credit_limit) : ''}" placeholder="0 = no limit" ${ro}></label>
-            <label>Default broker <select name="broker_id" ${ro}>${YJ.opts(brokers, p ? p.broker_id : '', x => x.name, 'None')}</select></label>
+            <label>Default broker <select name="broker_id" ${ro}>${YJ.opts(offSet(brokers, p ? p.broker_id : ''), p ? p.broker_id : '', offLabel, 'None')}</select></label>
             <label>Brokerage % <input name="brokerage_bp" data-t="pct" value="${bpIn(p ? p.brokerage_bp : 0)}" ${ro}></label>
-            <label>Default transport <select name="transporter_id" ${ro}>${YJ.opts(transports, p ? p.transporter_id : '', x => x.name, 'None')}</select></label>
+            <label>Default transport <select name="transporter_id" ${ro}>${YJ.opts(offSet(transports, p ? p.transporter_id : ''), p ? p.transporter_id : '', offLabel, 'None')}</select></label>
           </div>
           <div class="sec">Tax and MSME</div>
           <div class="fgrid">

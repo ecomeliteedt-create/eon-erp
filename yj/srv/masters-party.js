@@ -77,7 +77,7 @@ async function partyList(c) {
   const out = rows.map(p => shape(c, { ...p, balance: bal.get(p.id) || 0, opening: op.get(p.id) || 0 }));
   const act = rows.filter(p => p.active);
   const kpi = { total: act.length, inactive: rows.length - act.length, customers: act.filter(p => p.is_customer).length, weavers: act.filter(p => p.is_weaver).length, mills: act.filter(p => p.is_mill).length,
-    jobbers: act.filter(p => p.is_jobber).length, brokers: act.filter(p => p.is_broker).length, transports: act.filter(p => p.is_transport).length, msme: act.filter(p => p.msme).length,
+    jobbers: act.filter(p => p.is_jobber).length, brokers: act.filter(p => p.is_broker).length, transports: act.filter(p => p.is_transport).length, suppliers: act.filter(p => p.is_supplier).length, msme: act.filter(p => p.msme).length,
     gstin_missing: act.filter(p => !p.gstin && !(p.is_broker && !p.is_customer && !p.is_weaver && !p.is_mill && !p.is_jobber) && !(p.is_transport && rolesOf(p).length === 1)).length };
   return { rows: out, kpi };
 }
@@ -110,7 +110,8 @@ const USES = [['yj_gl', 'party_id'], ['yj_bills', 'party_id'], ['yj_bills', 'bro
   ['yj_debit_notes', 'party_id'], ['yj_mill_challans', 'mill_id'], ['yj_job_challans', 'jobber_id'], ['yj_samples', 'customer_id'], ['yj_samples', 'broker_id'], ['yj_sales_orders', 'customer_id'], ['yj_sales_orders', 'broker_id'],
   ['yj_sale_challans', 'customer_id'], ['yj_sale_challans', 'broker_id'], ['yj_sale_challans', 'transport_id'], ['yj_invoices', 'customer_id'], ['yj_invoices', 'broker_id'], ['yj_invoices', 'transport_id'], ['yj_credit_notes', 'customer_id'],
   ['yj_vouchers', 'party_id'], ['yj_vouchers', 'broker_id'], ['yj_cheques', 'party_id'], ['yj_interest_notes', 'party_id'], ['yj_followups', 'party_id'], ['yj_rm_moves', 'party_id'], ['yj_stock_moves', 'party_id'],
-  ['yj_tds_entries', 'party_id'], ['yj_parties', 'broker_id'], ['yj_parties', 'transporter_id']];
+  ['yj_tds_entries', 'party_id'], ['yj_parties', 'broker_id'], ['yj_parties', 'transporter_id'],
+  ['yj_ledger_letters', 'party_id'], ['yj_voucher_lines', 'party_id'], ['yj_bank_rules', 'party_id'], ['yj_bank_lines', 'party_id']];
 async function usedIn(db, id) {
   const r = await first(db, 'SELECT ' + USES.map(([t, k], i) => `EXISTS(SELECT 1 FROM ${t} WHERE ${k}=?${i + 1}) AS u${i}`).join(', '), ...USES.map(() => id)).catch(() => null);
   if (!r) { // a table is missing in an old database: check one by one
@@ -134,8 +135,11 @@ function cleanParty(c, b, old, ctx) {
   let roles = Array.isArray(b.roles) ? b.roles.map(String) : ROLES.filter(k => V.bool(b, ROLE_COL[k]));
   roles = [...new Set(roles)];
   for (const k of roles) if (!ROLE_COL[k]) throw err(400, 'Role must be one of: ' + ROLES.join(', '));
-  if (!roles.length) throw err(400, 'Choose at least one role (Customer, Weaver, Mill, Jobber, Broker or Transport)');
+  if (!roles.length) throw err(400, 'Choose at least one role (Customer, Weaver, Mill, Jobber, Broker, Transport or Supplier)');
   for (const k of ROLES) r[ROLE_COL[k]] = roles.includes(k) ? 1 : 0;
+  // a party that is the default broker / transport of another party keeps that role until the other parties change
+  if (old && old.is_broker && !r.is_broker) { const dep = ctx.list.find(p => p.id !== id && p.broker_id === id); if (dep) throw err(409, 'The Broker role cannot be taken off: ' + dep.name + ' has ' + old.name + ' as default broker. Change its default broker first'); }
+  if (old && old.is_transport && !r.is_transport) { const dep = ctx.list.find(p => p.id !== id && p.transporter_id === id); if (dep) throw err(409, 'The Transport role cannot be taken off: ' + dep.name + ' has ' + old.name + ' as default transport. Change its default transport first'); }
   r.gstin = up(V.str(b, 'gstin', { max: 20, label: 'GSTIN' })); r.pan = up(V.str(b, 'pan', { max: 12, label: 'PAN' }));
   r.state_code = V.str(b, 'state_code', { max: 2, label: 'State' });
   if (r.gstin) {
@@ -158,7 +162,7 @@ function cleanParty(c, b, old, ctx) {
   r.address = V.str(b, 'address', { max: 300, label: 'Address' }); r.city = V.str(b, 'city', { max: 60, label: 'City' }); r.pin = V.str(b, 'pin', { max: 6, label: 'PIN' });
   if (r.pin && !/^\d{6}$/.test(r.pin)) throw err(400, 'PIN must be 6 digits');
   r.phone = V.str(b, 'phone', { max: 40, label: 'Phone' });
-  if (r.phone) { const d = r.phone.replace(/\D/g, ''); if (d.length < 10 || d.length > 13) throw err(400, 'Phone must have 10 digits'); }
+  if (r.phone) { const d = r.phone.replace(/\D/g, ''); if (d.length < 10 || d.length > 13) throw err(400, 'Phone must have 10 to 13 digits'); }
   r.email = V.str(b, 'email', { max: 120, label: 'Email' });
   if (r.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email)) throw err(400, 'Email is not valid');
   r.contact = V.str(b, 'contact', { max: 80, label: 'Contact person' });
@@ -170,7 +174,7 @@ function cleanParty(c, b, old, ctx) {
   if (r.interest_on && !r.interest_bp) throw err(400, 'Interest % per month is needed when interest is on');
   r.credit_limit = V.int(b, 'credit_limit', { max: 1e13, label: 'Credit limit' });
   r.broker_id = V.id(b, 'broker_id', { label: 'Default broker' });
-  if (r.broker_id) { const br = ctx.list.find(p => p.id === r.broker_id); if (!br || !br.is_broker) throw err(400, 'Default broker must be a party with the Broker role'); if (r.broker_id === id) throw err(400, 'A party cannot be its own broker'); }
+  if (r.broker_id) { const br = ctx.list.find(p => p.id === r.broker_id); if (!br || !br.is_broker) throw err(400, 'Default broker must be a party with the Broker role'); if (!br.active && r.broker_id !== (old && old.broker_id)) throw err(400, 'Default broker ' + br.name + ' is switched off. Choose an active broker'); if (r.broker_id === id) throw err(400, 'A party cannot be its own broker'); }
   r.brokerage_bp = V.int(b, 'brokerage_bp', { max: 2000, label: 'Brokerage %' });
   // tax
   r.msme = V.bool(b, 'msme'); r.udyam_no = up(V.str(b, 'udyam_no', { max: 24, label: 'Udyam no' }));
@@ -188,14 +192,14 @@ function cleanParty(c, b, old, ctx) {
   r.bank_ifsc = up(V.str(b, 'bank_ifsc', { max: 11, label: 'IFSC' }));
   if (r.bank_ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(r.bank_ifsc)) throw err(400, 'IFSC is not in the right format (11 characters, like SAMP0000000)');
   r.transporter_id = V.id(b, 'transporter_id', { label: 'Default transport' });
-  if (r.transporter_id) { const t = ctx.list.find(p => p.id === r.transporter_id); if (!t || !t.is_transport) throw err(400, 'Default transport must be a party with the Transport role'); if (r.transporter_id === id) throw err(400, 'A party cannot be its own transport'); }
+  if (r.transporter_id) { const t = ctx.list.find(p => p.id === r.transporter_id); if (!t || !t.is_transport) throw err(400, 'Default transport must be a party with the Transport role'); if (!t.active && r.transporter_id !== (old && old.transporter_id)) throw err(400, 'Default transport ' + t.name + ' is switched off. Choose an active transport'); if (r.transporter_id === id) throw err(400, 'A party cannot be its own transport'); }
   r.notes = V.str(b, 'notes', { max: 500, label: 'Notes' });
   r.active = b.active === undefined || b.active === null || b.active === '' ? (old ? old.active : 1) : V.bool(b, 'active');
   for (const k of ['gstin', 'pan', 'udyam_no', 'tds_section']) if (!r[k]) r[k] = null;   // empty GSTIN must be NULL (unique index)
   return r;
 }
 async function saveCtx(c) {
-  const [list, rules, company, settings] = await Promise.all([all(c.db, 'SELECT id, name, gstin, is_broker, is_transport FROM yj_parties'), all(c.db, "SELECT code FROM yj_tax_rules WHERE kind='tds'"), first(c.db, "SELECT state_code FROM yj_company WHERE id='YJ'"), c.settings()]);
+  const [list, rules, company, settings] = await Promise.all([all(c.db, 'SELECT id, name, gstin, is_broker, is_transport, active, broker_id, transporter_id FROM yj_parties'), all(c.db, "SELECT code FROM yj_tax_rules WHERE kind='tds'"), first(c.db, "SELECT state_code FROM yj_company WHERE id='YJ'"), c.settings()]);
   return { list, sections: new Set(rules.map(r => String(r.code).toUpperCase())), company, settings };
 }
 
@@ -203,10 +207,12 @@ async function saveCtx(c) {
 async function rateStmts(c, partyId, list, row) {
   if (!Array.isArray(list)) throw err(400, 'Process rates must be a list');
   if (list.length && !(row.is_mill || row.is_jobber)) throw err(400, 'Process rates are only for a Mill or a Jobber');
-  const procs = new Map((await all(c.db, 'SELECT id, name FROM yj_processes')).map(p => [p.id, p])), seen = new Set(), rows = [];
+  const procs = new Map((await all(c.db, 'SELECT id, name, active FROM yj_processes')).map(p => [p.id, p])), seen = new Set(), rows = [];
+  const had = new Set((await all(c.db, 'SELECT process_id FROM yj_party_rates WHERE party_id=?', partyId)).map(x => x.process_id));
   for (const x of list) {
     const process_id = V.id(x, 'process_id', { req: true, label: 'Process' });
     if (!procs.has(process_id)) throw err(400, 'Process not found');
+    if (!procs.get(process_id).active && !had.has(process_id)) throw err(400, 'Process ' + procs.get(process_id).name + ' is switched off. Choose an active process');
     if (seen.has(process_id)) throw err(400, 'Process ' + procs.get(process_id).name + ' is twice in the rates');
     seen.add(process_id);
     const rate = V.int(x, 'rate', { req: true, max: 100000000, label: 'Rate of ' + procs.get(process_id).name });
@@ -239,6 +245,7 @@ async function openingStmts(c, p, list, isNew) {
     const old = x.id ? byId.get(String(x.id)) : null;
     if (x.id && !old) throw err(409, 'Opening bill ' + o.bill_no + ' was changed by someone else. Open the party again.');
     if (!old) {
+      if (!p.active) throw err(400, 'Party ' + p.name + ' is switched off. Switch it on before adding an opening bill');
       o.id = newId('ob'); locks.add(o.date); added++;
       st.push(bill(c, { id: o.id, side: o.side, party_id: p.id, doc_type: 'opening', doc_id: o.id, doc_no: o.bill_no, doc_date: o.date, credit_days: o.credit_days, due_date: o.due_date, amount: o.amount, interest_bp, broker_id: o.side === 'R' ? p.broker_id : null }).stmt, openingEntry(c, p, o));
       continue;
@@ -265,11 +272,14 @@ async function partySave(c) {
   const r = cleanParty(c, b, old, ctx), id = old ? old.id : newId('pt'), st = [], row = { ...r, id };
   if (old && b.updated_at != null && Number(b.updated_at) !== old.updated_at) throw err(409, 'This party was changed by someone else. Open it again.');
   st.push(old ? upd(c, 'yj_parties', id, r) : ins(c, 'yj_parties', row));
+  // process rates are only kept for a Mill or a Jobber: when that role goes, the rates go too, and the edit log keeps them
+  const priorRates = old ? await ratesOf(c.db, id) : [], dropsRates = !!old && priorRates.length > 0 && !(row.is_mill || row.is_jobber);
   if (b.rates !== undefined) st.push(await rateStmts(c, id, b.rates || [], row));
   else if (old && !(row.is_mill || row.is_jobber)) st.push(stmt(c.db, 'DELETE FROM yj_party_rates WHERE party_id=?', id));
   let op = null;
   if (b.openings !== undefined) { op = await openingStmts(c, row, b.openings || [], !old); st.push(op.st); }
   const diff = {}, was = {}; if (old) for (const k of Object.keys(r)) if ((old[k] == null ? '' : old[k]) !== (r[k] == null ? '' : r[k])) { diff[k] = r[k]; was[k] = old[k]; }
+  if (dropsRates) was.process_rates = priorRates.map(x => ({ process_name: x.process_name, rate: x.rate, basis: x.basis }));
   st.push(audit(c, { action: old ? 'edit' : 'add', screen: 'Party Master', tbl: 'yj_parties', row_id: id, doc_no: r.name, old: old ? was : null, new: old ? diff : r,
     note: op && (op.added || op.changed || op.removed) ? `Opening bills: ${op.added} added, ${op.changed} changed, ${op.removed} removed` : null }));
   try { await batch(c.db, st); }
@@ -361,7 +371,7 @@ async function partyImport(c) {
   const rows = V.arr(c.body, 'rows', { req: true, max: 2000, label: 'Rows' }), dry = V.bool(c.body, 'dry');
   const ctx = await saveCtx(c), full = new Map((await all(c.db, 'SELECT * FROM yj_parties')).map(p => [p.id, p]));
   const haveOp = new Set((await all(c.db, "SELECT party_id, side, doc_no FROM yj_bills WHERE doc_type='opening' AND cancelled=0")).map(o => o.party_id + '|' + o.side + '|' + String(o.doc_no).toLowerCase()));
-  const errors = [], work = [], touched = new Map(), fileOps = new Set(); let added = 0, updated = 0, openings = 0;
+  const errors = [], work = [], touched = new Map(), fileOps = new Set(), firstLine = new Map(); let added = 0, updated = 0, openings = 0;
   for (let i = 0; i < rows.length; i++) {
     const raw = rows[i], x = {}, rowNo = i + 2;
     if (!raw || typeof raw !== 'object') continue;
@@ -376,7 +386,15 @@ async function partyImport(c) {
       const again = old && touched.has(old.id);                         // same party on a later line: only its opening bill is read
       const prev = old ? full.get(old.id) || null : null;
       let row = again ? touched.get(old.id) : null, id = old ? old.id : newId('pt');
+      if (again) {
+        // the details come from the party's first line: a later line may repeat them (an export does) but not change them
+        const f1 = firstLine.get(old.id) || {};
+        if (cell(f1.name).replace(/\s+/g, ' ').toLowerCase() !== name.toLowerCase()) throw err(400, 'GSTIN ' + gst + ' is on an earlier line as ' + cell(f1.name) + ' (another name here): one GSTIN is one party');
+        const differs = Object.keys(x).some(k => !k.startsWith('op_') && k !== 'name' && cell(x[k]).toUpperCase() !== cell(f1[k]).toUpperCase());
+        if (differs) throw err(400, 'Party ' + name + ' is on an earlier line of this file. Its details are taken from that line: only the opening bill can be given here');
+      }
       if (!again) {
+        firstLine.set(id, x);
         const b = prev ? { ...prev, roles: rolesOf(prev) } : {};
         b.name = name;
         if (x.roles !== undefined) b.roles = rolesCell(x.roles);
@@ -394,21 +412,23 @@ async function partyImport(c) {
         if (x.msme !== undefined) b.msme = isY(x.msme) ? 1 : 0;
         if (x.msme_agreement !== undefined) b.msme_agreement = isY(x.msme_agreement) ? 1 : 0;
         if (x.active !== undefined) b.active = isY(x.active) ? 1 : 0;
-        if (x.broker !== undefined) { const bn = cell(x.broker).toLowerCase(), br = ctx.list.find(p => p.is_broker && p.name.trim().toLowerCase() === bn); if (!br) throw err(400, 'Default broker "' + cell(x.broker) + '" is not in the party master as a Broker (put the broker above this line)'); b.broker_id = br.id; }
+        if (x.broker !== undefined) { const bn = cell(x.broker).toLowerCase(), br = ctx.list.find(p => p.is_broker && (p.active || (prev && prev.broker_id === p.id)) && p.name.trim().toLowerCase() === bn); if (!br) throw err(400, 'Default broker "' + cell(x.broker) + '" is not in the party master as a Broker (put the broker above this line)'); b.broker_id = br.id; }
         if (x.pan !== undefined || gst) delete b.tds_kind;
         const r = cleanParty(c, b, prev, ctx);
         row = { ...r, id };
         work.push({ kind: prev ? 'upd' : 'ins', id, r, name, rowNo, st: [prev ? upd(c, 'yj_parties', id, r) : ins(c, 'yj_parties', row)] });
         if (prev) updated++; else added++;
         // later lines of the same file see this party (broker names, repeated GSTIN / name)
-        const lite = { id, name: r.name, gstin: r.gstin, is_broker: r.is_broker, is_transport: r.is_transport };
+        const lite = { id, name: r.name, gstin: r.gstin, is_broker: r.is_broker, is_transport: r.is_transport, active: r.active, broker_id: r.broker_id, transporter_id: r.transporter_id };
         const at = ctx.list.findIndex(p => p.id === id); if (at >= 0) ctx.list[at] = lite; else ctx.list.push(lite);
         touched.set(id, row); full.set(id, { ...(prev || {}), ...row });
       }
       if (x.op_amount !== undefined) {
         const amount = numCell(x.op_amount, calc.toPaise, 'Opening amount');
         if (amount > 0) {
-          const sideTxt = cell(x.op_side).toLowerCase(), side = /^(cr|p|payable|credit)/.test(sideTxt) ? 'P' : /^(dr|r|receivable|debit)/.test(sideTxt) ? 'R' : row.is_customer ? 'R' : 'P';
+          const sideTxt = cell(x.op_side).toLowerCase();
+          if (sideTxt && !/^(cr|p|payable|credit|dr|r|receivable|debit)/.test(sideTxt)) throw err(400, 'Opening Dr/Cr must be Dr or Cr (or left empty for the party\'s usual side)');
+          const side = /^(cr|p|payable|credit)/.test(sideTxt) ? 'P' : /^(dr|r|receivable|debit)/.test(sideTxt) ? 'R' : row.is_customer ? 'R' : 'P';
           const o = { bill_no: cell(x.op_no) || 'OPENING', date: dateCell(x.op_date, 'Opening date') || (ctx.settings.books_start && calc.isDate(ctx.settings.books_start) ? calc.addDays(ctx.settings.books_start, -1) : c.today), amount, side, due_date: dateCell(x.op_due, 'Opening due date') };
           const key = id + '|' + side + '|' + o.bill_no.toLowerCase();
           if (fileOps.has(key)) throw err(400, 'Opening bill ' + o.bill_no + ' is twice in the file for this party');

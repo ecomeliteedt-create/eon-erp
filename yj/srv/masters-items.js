@@ -12,7 +12,7 @@ export const GRADES = [{ id: 'fresh', name: 'Fresh' }, { id: 'second', name: 'Se
 const GST_MAX = 2800; // 28%
 const TERM_DOCS = ['invoice', 'sale_challan', 'mill_challan', 'job_challan'];
 
-const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
+const clean = s => String(s || '').replace(/[\x00-\x1F\x7F]+/g, ' ').replace(/\s+/g, ' ').trim();   // control characters (a stray bell, tab or newline) are spaces
 const hsnOk = h => /^\d{4}(\d{2})?(\d{2})?$/.test(h);
 function hsnIn(b, o = {}) { const h = V.str(b, 'hsn', { max: 8, label: 'HSN', req: o.req }); if (h && !hsnOk(h)) throw err(400, 'HSN must be 4, 6 or 8 digits'); return h; }
 const gstIn = (b, def) => V.int(b, 'gst_bp', { max: GST_MAX, def, label: 'GST %' });
@@ -39,7 +39,9 @@ async function qualityIn(c, old) {
   const gst_bp = b.gst_bp == null || b.gst_bp === '' ? (h ? h.gst_bp : old ? old.gst_bp : 500) : gstIn(b, 500);
   const units = await unitsOf(c), unit = clean(V.str(b, 'unit', { max: 10 })).toUpperCase() || (old ? old.unit : 'MTR');
   if (!units.includes(unit) && !(old && old.unit === unit)) throw err(400, 'Unit must be one of: ' + units.join(', '));
-  return { name, width: V.str(b, 'width', { max: 30 }), hsn: hsn || null, gst_bp, unit };
+  // the unit of a quality is fixed once rolls, lots or orders use it (their metres would change meaning)
+  if (old && old.unit !== unit && (await first(c.db, `SELECT (${Q_USE}) AS n FROM yj_qualities q WHERE q.id=?`, old.id)).n) throw err(409, 'Quality ' + old.name + ' is in use: its unit cannot be changed from ' + old.unit + ' to ' + unit);
+  return { name, width: clean(V.str(b, 'width', { max: 30 })), hsn: hsn || null, gst_bp, unit };
 }
 const Q_COLS = ['name', 'width', 'hsn', 'gst_bp', 'unit', 'active'];
 
@@ -48,7 +50,13 @@ async function processIn(c, old) {
   const b = c.body, name = clean(V.str(b, 'name', { req: true, max: 80, label: 'Process name' }));
   await unique(c.db, 'yj_processes', 'name', name, old && old.id, 'Process');
   const hsn = hsnIn(b), h = await hsnRow(c.db, hsn);
-  const row = { name, for_type: V.one(b, 'for_type', ['mill', 'job'], { def: old ? old.for_type : 'mill', label: 'For' }), hsn: hsn || null,
+  const for_type = V.one(b, 'for_type', ['mill', 'job'], { def: old ? old.for_type : 'mill', label: 'For' });
+  // a process that a mill / jobber rate or a challan uses keeps its type (a mill rate on a job process would be wrong)
+  if (old && for_type !== old.for_type) {
+    const n = await cnt(c.db, 'yj_party_rates WHERE process_id=?', old.id) + await cnt(c.db, 'yj_mill_challans WHERE process_id=?', old.id) + await cnt(c.db, 'yj_job_challans WHERE process_id=?', old.id);
+    if (n) throw err(409, 'Process ' + old.name + ' is in use (' + n + ' rate or challan): its type cannot change from ' + (old.for_type === 'job' ? 'Job' : 'Mill') + ' to ' + (for_type === 'job' ? 'Job' : 'Mill'));
+  }
+  const row = { name, for_type, hsn: hsn || null,
     gst_bp: b.gst_bp == null || b.gst_bp === '' ? (h ? h.gst_bp : old ? old.gst_bp : 500) : gstIn(b, 500) };
   // a godown user never sees or sets a rate
   if (canMoney(c.u)) row.rate = V.int(b, 'rate', { max: 100000000, def: old ? old.rate : 0, label: 'Default rate' }); else if (!old) row.rate = 0;
@@ -146,17 +154,23 @@ const godownRoutes = master({ path: 'godowns', table: 'yj_godowns', prefix: 'gd'
   canOff: async (c, g) => {
     const n = await cnt(c.db, `yj_rolls WHERE godown_id=? AND ${IN_GODOWN}`, g.id); if (n) throw err(409, n + ' roll(s) are lying in ' + g.name + '. Transfer them first.');
     if (await cnt(c.db, 'yj_godowns WHERE active=1 AND id<>?', g.id) === 0) throw err(409, 'At least one godown must stay active');
+    const gr = await cnt(c.db, "yj_grey_tps t JOIN yj_grey_lots l ON l.id=t.lot_id WHERE t.stage='grey' AND l.cancelled=0 AND l.godown_id=?", g.id);
+    if (gr) throw err(409, gr + ' grey piece(s) are lying in ' + g.name + '. Move them first.');
   } });
 const rackRoutes = master({ path: 'racks', table: 'yj_racks', prefix: 'rk', label: 'Rack', screen: 'Other Masters', cols: ['name', 'godown_id'],
   listSql: `SELECT r.*, g.name AS godown_name, (SELECT COUNT(*) FROM yj_rolls x WHERE x.rack_id=r.id AND x.${IN_GODOWN}) AS rolls FROM yj_racks r LEFT JOIN yj_godowns g ON g.id=r.godown_id ORDER BY g.name, r.name`,
   read: async (c, old) => {
     const name = clean(V.str(c.body, 'name', { req: true, max: 40, label: 'Rack no' })), godown_id = V.id(c.body, 'godown_id', { req: true, label: 'Godown' });
-    await mustGet(c.db, 'yj_godowns', godown_id, 'Godown');
+    const gd = await mustGet(c.db, 'yj_godowns', godown_id, 'Godown');
+    if (!gd.active && (!old || old.godown_id !== godown_id)) throw err(409, 'Godown ' + gd.name + ' is switched off. Switch it on before adding a rack.');
     const d = await first(c.db, 'SELECT id FROM yj_racks WHERE godown_id=? AND lower(name)=lower(?)', godown_id, name); if (d && d.id !== (old && old.id)) throw err(409, 'Rack "' + name + '" is already there in this godown');
     if (old && old.godown_id !== godown_id && await cnt(c.db, `yj_rolls WHERE rack_id=? AND ${IN_GODOWN}`, old.id)) throw err(409, 'Rolls are lying on this rack. It cannot move to another godown.');
+    if (old && old.godown_id !== godown_id && await cnt(c.db, "yj_grey_tps t JOIN yj_grey_lots l ON l.id=t.lot_id WHERE t.stage='grey' AND l.cancelled=0 AND COALESCE(t.rack_id, l.rack_id)=?", old.id)) throw err(409, 'Grey pieces are lying on this rack. It cannot move to another godown.');
     return { name, godown_id };
   },
-  canOff: async (c, r) => { const n = await cnt(c.db, `yj_rolls WHERE rack_id=? AND ${IN_GODOWN}`, r.id); if (n) throw err(409, n + ' roll(s) are lying on rack ' + r.name + '. Transfer them first.'); } });
+  canOff: async (c, r) => { const n = await cnt(c.db, `yj_rolls WHERE rack_id=? AND ${IN_GODOWN}`, r.id); if (n) throw err(409, n + ' roll(s) are lying on rack ' + r.name + '. Transfer them first.');
+    const gr = await cnt(c.db, "yj_grey_tps t JOIN yj_grey_lots l ON l.id=t.lot_id WHERE t.stage='grey' AND l.cancelled=0 AND COALESCE(t.rack_id, l.rack_id)=?", r.id);
+    if (gr) throw err(409, gr + ' grey piece(s) are lying on rack ' + r.name + '. Move them first.'); } });
 
 /* ---------- bank accounts: each has its own ledger (group Bank Accounts, kind bank) ---------- */
 const bankLedgerName = (name, ac) => name + (ac ? ' A/c ' + ac.slice(-4) : '');
@@ -177,6 +191,7 @@ async function bankAdd(c) {
   const row = await bankIn(c, null), id = newId('bk'), ledger_id = newId('led');
   const lname = await freeLedgerName(c.db, bankLedgerName(row.bank_name, row.ac_no));
   const op = openingIn(c.body);
+  if (op.opening_dr || op.opening_cr) await checkOpeningLock(c);   // a new opening moves the balance of a locked period too
   await batch(c.db, [
     ins(c, 'yj_ledgers', { id: ledger_id, name: lname, group_id: 'G_BANK', kind: 'bank', opening_dr: op.opening_dr, opening_cr: op.opening_cr, system: 0, active: 1 }),
     row.on_invoice ? stmt(c.db, 'UPDATE yj_banks SET on_invoice=0 WHERE on_invoice=1') : null, // one bank is printed on the invoice
@@ -186,14 +201,29 @@ async function bankAdd(c) {
 }
 async function bankEdit(c) {
   const old = await mustGet(c.db, 'yj_banks', c.p.id, 'Bank account'), row = await bankIn(c, old);
+  if (row.on_invoice && !old.active) throw err(409, old.bank_name + ' is switched off. Switch it on before printing it on the invoice.');
   const led = old.ledger_id ? await first(c.db, 'SELECT * FROM yj_ledgers WHERE id=?', old.ledger_id) : null;
-  const S = [];
-  // a bank with its own ledger: the ledger name follows the bank; the shared system ledger "Bank Account" keeps its name
-  if (led && !led.system) { const set = { name: await freeLedgerName(c.db, bankLedgerName(row.bank_name, row.ac_no), led.id) }; S.push(upd(c, 'yj_ledgers', led.id, set)); }
-  if (led && (c.body.opening_dr != null || c.body.opening_cr != null)) { const op = openingIn(c.body);
-    if (op.opening_dr !== led.opening_dr || op.opening_cr !== led.opening_cr) { // same rule as a ledger: the opening is locked with the period
-      const s = await c.settings(); if (s.lock_date && s.books_start && s.books_start <= s.lock_date) throw err(423, 'Period is locked up to ' + calc.dmy(s.lock_date) + '. The opening balance cannot be changed.'); }
-    S.push(upd(c, 'yj_ledgers', led.id, op)); }
+  const S = [], money = { opening_dr: c.body.opening_dr != null, opening_cr: c.body.opening_cr != null };
+  const lockedOpening = async () => { const s = await c.settings(); if (s.lock_date && s.books_start && s.books_start <= s.lock_date) throw err(423, 'Period is locked up to ' + calc.dmy(s.lock_date) + '. The opening balance cannot be changed.'); };
+  // every bank has its OWN ledger. The shared system ledger (L_BANK, "Bank Account") is never written by a bank.
+  const shared = !!led && (led.system || led.id === LED.BANK);
+  if (shared) {
+    // a bank still on the shared ledger keeps it (its old postings stay there); its opening cannot be set through the bank
+    if (money.opening_dr || money.opening_cr) { const op = openingIn(c.body); if (op.opening_dr !== led.opening_dr || op.opening_cr !== led.opening_cr) throw err(409, 'This bank uses the shared Bank Account ledger, so its opening cannot be changed here. Ask the owner.'); }
+  } else if (led) {
+    // a bank with its own ledger: the ledger name follows the bank
+    const set = { name: await freeLedgerName(c.db, bankLedgerName(row.bank_name, row.ac_no), led.id) };
+    if (money.opening_dr || money.opening_cr) { const op = openingIn(c.body);
+      if (op.opening_dr !== led.opening_dr || op.opening_cr !== led.opening_cr) await lockedOpening(); // same rule as a ledger: the opening is locked with the period
+      Object.assign(set, op); }
+    S.push(upd(c, 'yj_ledgers', led.id, set));
+  } else {
+    // no ledger yet (or it is missing): create the bank's own ledger now
+    const op = openingIn(c.body), ledger_id = newId('led');
+    if (op.opening_dr || op.opening_cr) await lockedOpening();
+    S.push(ins(c, 'yj_ledgers', { id: ledger_id, name: await freeLedgerName(c.db, bankLedgerName(row.bank_name, row.ac_no)), group_id: 'G_BANK', kind: 'bank', opening_dr: op.opening_dr, opening_cr: op.opening_cr, system: 0, active: old.active ? 1 : 0 }));
+    row.ledger_id = ledger_id;
+  }
   if (row.on_invoice) S.push(stmt(c.db, 'UPDATE yj_banks SET on_invoice=0 WHERE on_invoice=1 AND id<>?', old.id));
   S.push(upd(c, 'yj_banks', old.id, row), audit(c, { action: 'edit', screen: 'Other Masters', tbl: 'yj_banks', row_id: old.id, doc_no: row.bank_name, old: pick(old, ['bank_name', 'ac_no', 'ifsc', 'branch', 'on_invoice']), new: row }));
   await batch(c.db, S);
@@ -261,6 +291,8 @@ async function groupDel(c) {
 
 /* ---------- ledgers ---------- */
 // Opening balance: one side only (Dr or Cr), whole paise.
+// the opening of a ledger / bank is a figure of the first day of the books: it is locked with the period
+async function checkOpeningLock(c) { const s = await c.settings(); if (s.lock_date && s.books_start && s.books_start <= s.lock_date) throw err(423, 'Period is locked up to ' + calc.dmy(s.lock_date) + '. The opening balance cannot be changed.'); }
 function openingIn(b) {
   const opening_dr = V.int(b, 'opening_dr', { max: 1e13, label: 'Opening Dr' }), opening_cr = V.int(b, 'opening_cr', { max: 1e13, label: 'Opening Cr' });
   if (opening_dr && opening_cr) throw err(400, 'Opening balance is either Dr or Cr, not both');
@@ -283,16 +315,20 @@ async function ledgerIn(c, old) {
   const group_id = V.id(b, 'group_id', { req: true, label: 'Group' }), group = await mustGet(c.db, 'yj_ledger_groups', group_id, 'Group');
   if (!group.parent_id) throw err(400, 'Choose a group under ' + group.name + ', not ' + group.name + ' itself');
   if (sys && group_id !== old.group_id) throw err(409, 'The group of a system ledger cannot be changed');
+  if (old && !sys && group_id !== old.group_id && await first(c.db, 'SELECT id FROM yj_banks WHERE ledger_id=?', old.id)) throw err(409, 'This is the ledger of a bank account: its group stays Bank Accounts');
   // cash / bank kind follows the group (so the ledger shows in receipt / payment pickers); a system ledger keeps its kind
   let kind = old ? old.kind : null;
   if (!sys) { kind = group_id === 'G_CASH' ? 'cash' : group_id === 'G_BANK' ? 'bank' : (old && (old.kind === 'cash' || old.kind === 'bank') ? null : kind); }
   const party = old && (old.kind === 'debtors' || old.kind === 'creditors');
   if (party && (b.opening_dr || b.opening_cr)) throw err(400, 'This ledger is the total of the parties. Give the opening balance party-wise (opening bills).');
-  return { name, group_id, kind, ...openingIn(b), gst_on: V.bool(b, 'gst_on') ? 1 : 0, tds_on: V.bool(b, 'tds_on') ? 1 : 0 };
+  // a save that does not send the opening figures keeps the ones the ledger has (only a sent figure changes it)
+  const op = old && b.opening_dr === undefined && b.opening_cr === undefined ? { opening_dr: old.opening_dr, opening_cr: old.opening_cr } : openingIn(b);
+  return { name, group_id, kind, ...op, gst_on: V.bool(b, 'gst_on') ? 1 : 0, tds_on: V.bool(b, 'tds_on') ? 1 : 0 };
 }
 const L_COLS = ['name', 'group_id', 'opening_dr', 'opening_cr', 'gst_on', 'tds_on', 'kind'];
 async function ledgerAdd(c) {
   const row = await ledgerIn(c, null), id = newId('led');
+  if (row.opening_dr || row.opening_cr) await checkOpeningLock(c);
   await batch(c.db, [ins(c, 'yj_ledgers', { id, ...row, system: 0, active: 1 }), audit(c, { action: 'add', screen: 'Ledger & Groups', tbl: 'yj_ledgers', row_id: id, doc_no: row.name, new: row })]);
   return { id };
 }
@@ -309,6 +345,7 @@ async function ledgerUse(db, id) { return { entries: await cnt(db, 'yj_gl WHERE 
 async function ledgerActive(c) {
   const old = await mustGet(c.db, 'yj_ledgers', c.p.id, 'Ledger'), on = activeIn(c);
   if (old.system && !on) throw err(409, 'A system ledger cannot be switched off');
+  if (await first(c.db, 'SELECT id FROM yj_banks WHERE ledger_id=?', old.id)) throw err(409, 'This is the ledger of a bank account. Switch the bank account on or off in Other Masters instead.');
   if (!on) { const bal = old.opening_dr - old.opening_cr + (await first(c.db, 'SELECT COALESCE(SUM(dr),0) - COALESCE(SUM(cr),0) AS b FROM yj_gl WHERE ledger_id=?', old.id)).b; if (bal) throw err(409, 'This ledger has a balance of ' + calc.fmtRs(Math.abs(bal)) + (bal > 0 ? ' Dr' : ' Cr') + '. Make it zero first.'); }
   await batch(c.db, [upd(c, 'yj_ledgers', old.id, { active: on }), audit(c, { action: 'edit', screen: 'Ledger & Groups', tbl: 'yj_ledgers', row_id: old.id, doc_no: old.name, old: { active: old.active }, new: { active: on }, note: on ? 'Activated' : 'Deactivated' })]);
   return { id: old.id, active: on };

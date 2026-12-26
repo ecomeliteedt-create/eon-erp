@@ -26,8 +26,9 @@ const FIGURE_OF = { sales: 'sales/invoices', purchase: 'purchase/bills', grey: '
 /* ---------- DASHBOARD (13 cards, one source per figure: the same queries the screens use) ---------- */
 async function dashboard(c) {
   const db = c.db, { from, to } = periodOf(c), t = c.today, money = canMoney(c.u), s = await c.settings(), end30 = addDays(t, 30);
-  const [sales, purch, lotsIn, stock, tpRows, finRows, millOpen, jobOpen, recAll, payAll, recToday, payToday, pendLots, unb, cashLeds, pdcOut, pdcIn] = await Promise.all([
+  const [sales, cnSales, purch, lotsIn, stock, tpRows, finRows, millOpen, jobOpen, recAll, payAll, recToday, payToday, pendLots, unb, cashLeds, pdcOut, pdcIn] = await Promise.all([
     first(db, "SELECT COALESCE(SUM(taxable),0) AS s, COUNT(*) AS n FROM yj_invoices WHERE status='posted' AND date BETWEEN ? AND ?", from, to),
+    first(db, 'SELECT COALESCE(SUM(taxable),0) AS s FROM yj_credit_notes WHERE cancelled=0 AND date BETWEEN ? AND ?', from, to),
     first(db, "SELECT COALESCE(SUM(taxable),0) AS s FROM yj_purchase_bills WHERE type='grey' AND cancelled=0 AND bill_date BETWEEN ? AND ?", from, to),
     all(db, 'SELECT total_mtr, rate FROM yj_grey_lots WHERE cancelled=0 AND date BETWEEN ? AND ?', from, to),
     stockByStage(db, to),
@@ -59,7 +60,7 @@ async function dashboard(c) {
   const pendEst = sum(pendLots, r => calc.amt(r.total_mtr, r.rate));
   const M = (v, extra) => ({ v: money ? v : null, ...extra });
   const f = {
-    sales: M(sales.s, { n: sales.n, s: sales.n + ' invoices' }),
+    sales: M(sales.s - cnSales.s, { n: sales.n, s: sales.n + ' invoices' + (cnSales.s ? ' · less credit notes' : '') }),
     purchase: M(purch.s, { s: lotsIn.length + ' lots · ' + calc.fmtMtr(lotsMtr) + ' mtr inwarded' }),
     grey: { v: stock.grey, s: tpRows.length + ' TP' },
     mill: { v: stock.mill, s: millOpen.n + ' challans open' },
@@ -71,7 +72,7 @@ async function dashboard(c) {
     pendingBills: { v: pendLots.length, s: 'est. ' + (money ? 'Rs ' + calc.fmtRs(pendEst) : 'count only'), val: money ? pendEst : null },
     unbilled: { v: unb.n, s: 'Sale challans', val: money ? unb.a : null },
     cash: M(cashTotal, { s: cashLeds.length + ' cash / bank ledgers' }),
-    cashflow: M(recDue30 - payDue30 - pdcOut.a, { s: 'Receivable due by ' + calc.dmy(end30) + ' − payable − PDC issued', recDue30, payDue30, pdcOut: pdcOut.a, pdcIn: pdcIn.a })
+    cashflow: M(recDue30 - payDue30 - pdcOut.a, { s: 'Receivable due by ' + calc.dmy(end30) + ' − payable − PDC issued', ...(money ? { recDue30, payDue30, pdcOut: pdcOut.a, pdcIn: pdcIn.a } : {}) })
   };
   // Top overdue parties (bill-wise overdue receivable, grouped)
   const byParty = new Map();
@@ -137,7 +138,7 @@ async function rulesGet(c) {
     all(c.db, 'SELECT k, updated_by, updated_at FROM yj_settings')
   ]);
   const by = Object.fromEntries(setRows.map(r => [r.k, r]));
-  const settings = Object.keys(RULE_KEYS).map(k => ({ k, v: s[k], label: RULE_KEYS[k][RULE_KEYS[k][0] === 'int' ? 3 : RULE_KEYS[k][0] === 'one' ? 2 : 1], kind: RULE_KEYS[k][0], by_name: by[k] ? by[k].updated_by : null, at: by[k] ? by[k].updated_at : null }));
+  const settings = Object.keys(RULE_KEYS).map(k => ({ k, v: s[k], label: RULE_KEYS[k][RULE_KEYS[k].length - 1], kind: RULE_KEYS[k][0], by_name: by[k] ? by[k].updated_by : null, at: by[k] ? by[k].updated_at : null }));
   return { rules_write: c.u.role === 'owner', settings, defaults: Object.fromEntries(Object.keys(RULE_KEYS).map(k => [k, DEFAULT_SETTINGS[k]])), tds: tds, hsn, qualities: quals, lock_date: s.lock_date, company: co && co.state_code };
 }
 async function rulesSetSettings(c) {
@@ -145,10 +146,14 @@ async function rulesSetSettings(c) {
   const b = c.body, s = await c.settings(), set = [], oldv = {}, newv = {};
   for (const k of Object.keys(b)) {
     if (!RULE_KEYS[k]) throw err(400, 'Unknown setting ' + k);
-    if (b[k] === null || b[k] === undefined) throw err(400, (RULE_KEYS[k][RULE_KEYS[k][0] === 'int' ? 3 : RULE_KEYS[k][0] === 'one' ? 2 : 1] || k) + ' is needed');
+    if (b[k] === null || b[k] === undefined) throw err(400, (RULE_KEYS[k][RULE_KEYS[k].length - 1] || k) + ' is needed');
     const v = checkSetting(k, b[k]);
     if (JSON.stringify(s[k]) !== JSON.stringify(v)) { set.push(setSetting(c, k, v)); oldv[k] = s[k]; newv[k] = v; }
   }
+  // the alert days must fit inside their limits (checked with the values the settings will have after this save)
+  const eff = k => (k in newv ? newv[k] : s[k]);
+  if (eff('jobwork_alert_days') > eff('jobwork_limit_days')) throw err(400, 'Job-work alert from day cannot be after the job-work limit (' + eff('jobwork_limit_days') + ' days)');
+  if (eff('msme_alert_before') >= Math.min(eff('msme_days'), eff('msme_days_no_agreement'))) throw err(400, 'MSME alert days before must be less than both MSME day counts');
   if (!set.length) return { ok: true, changed: 0 };
   await batch(c.db, [set, audit(c, { action: 'setting', screen: 'Tax & Rules', tbl: 'yj_settings', row_id: Object.keys(newv).join(','), old: oldv, new: newv, note: 'Tax & Rules changed' })]);
   return { ok: true, changed: set.length };
@@ -161,6 +166,8 @@ async function rulesAddTds(c) {
     rate_ind_bp: V.int(b, 'rate_ind_bp', { max: 10000, label: 'Rate for individual / HUF' }), rate_other_bp: V.int(b, 'rate_other_bp', { max: 10000, label: 'Rate for others' }),
     threshold_single: V.int(b, 'threshold_single', { max: 1e12, label: 'Single bill threshold' }), threshold_year: V.int(b, 'threshold_year', { max: 1e12, label: 'Yearly threshold' }),
     from_date: V.date(b, 'from_date', { req: true, label: 'Applies from' }), active: 1 };
+  // one rate per section per start date (two rates from the same day would be ambiguous)
+  if (await first(c.db, "SELECT id FROM yj_tax_rules WHERE kind='tds' AND code=? AND from_date=?", code, row.from_date)) throw err(409, 'A ' + code + ' rate already starts on ' + calc.dmy(row.from_date) + '. Use another date.');
   const stmt = ins(c, 'yj_tax_rules', row);
   await checkLock(c, row.from_date);
   await batch(c.db, [stmt, audit(c, { action: 'add', screen: 'Tax & Rules', tbl: 'yj_tax_rules', row_id: row.id, doc_no: code, new: row, note: 'New TDS rate from ' + row.from_date })]);
@@ -196,6 +203,7 @@ async function adminUserSave(c) {
   const name = V.str(b, 'name', { req: true, max: 80, label: 'Name' }), role = V.one(b, 'role', ROLES, { req: true, label: 'Role' }), active = V.bool(b, 'active');
   const old = await first(c.db, 'SELECT * FROM yj_users WHERE op=?', op);
   if (op === c.u.op && !active) throw err(400, 'You cannot switch off your own access');
+  if (op === c.u.op && c.u.role === 'owner' && role !== 'owner') throw err(400, 'You cannot take the owner role off your own access');
   const row = { op, name, role, active };
   const stmt = old ? c.db.prepare('UPDATE yj_users SET name=?, role=?, active=?, updated_by=?, updated_at=? WHERE op=?').bind(name, role, active, c.u.id, c.now, op) : ins(c, 'yj_users', { ...row, last_seen: null });
   await batch(c.db, [stmt, audit(c, { action: old ? 'edit' : 'add', screen: 'Admin Panel', tbl: 'yj_users', row_id: op, doc_no: name, old: old ? { name: old.name, role: old.role, active: old.active } : null, new: { name, role, active }, note: 'User role' })]);
@@ -214,7 +222,7 @@ async function lockSet(c) {
 const fyEnd = fy => { const y = 2000 + +fy.slice(0, 2); return { start: y + '-04-01', end: (y + 1) + '-03-31' }; };
 async function yearsGet(c) {
   const s = await c.settings(), closed = await all(c.db, 'SELECT * FROM yj_year_close ORDER BY fy'), cl = new Map(closed.map(r => [r.fy, r]));
-  const out = [], first0 = +s.books_start.slice(0, 4), cur = calc.fyOf(c.today), curY = 2000 + +cur.slice(0, 2);
+  const out = [], first0 = 2000 + +calc.fyOf(s.books_start).slice(0, 2), cur = calc.fyOf(c.today), curY = 2000 + +cur.slice(0, 2);   // the year the books start in (may begin in Jan-Mar)
   for (let y = first0; y <= curY; y++) {
     const fy = String(y % 100).padStart(2, '0') + String((y + 1) % 100).padStart(2, '0'), r = fyEnd(fy);
     const pl = await all(c.db, `SELECT g.nature AS nature, COALESCE(SUM(gl.dr),0) AS dr, COALESCE(SUM(gl.cr),0) AS cr FROM yj_gl gl JOIN yj_ledgers l ON l.id=gl.ledger_id JOIN yj_ledger_groups g ON g.id=l.group_id WHERE gl.date BETWEEN ? AND ? AND g.nature IN ('income','expense') GROUP BY g.nature`, r.start, r.end);
@@ -232,10 +240,11 @@ async function yearClose(c) {
   if (r.end >= c.today) throw err(400, 'The year ' + calc.dmy(r.start) + ' to ' + calc.dmy(r.end) + ' has not ended yet');
   if (await first(c.db, 'SELECT fy FROM yj_year_close WHERE fy=?', fy)) throw err(409, 'This year is already closed');
   const prev = String((2000 + +fy.slice(0, 2) - 1) % 100).padStart(2, '0') + fy.slice(0, 2);
-  if (+r.start.slice(0, 4) > +s.books_start.slice(0, 4) && !(await first(c.db, 'SELECT fy FROM yj_year_close WHERE fy=?', prev))) throw err(409, 'Close the earlier year first');
+  if (r.start > fyEnd(calc.fyOf(s.books_start)).start && !(await first(c.db, 'SELECT fy FROM yj_year_close WHERE fy=?', prev))) throw err(409, 'Close the earlier year first');
   const note = V.str(c.body, 'note', { max: 200 });
   const lock = r.end > (s.lock_date || '') ? r.end : s.lock_date || '';
-  const stmts = [ins(c, 'yj_year_close', { fy, closed_at: c.now, closed_by: c.u.name || c.u.id, note: note || null })];
+  // (the year-close table has no audit columns: its row is written as it is)
+  const stmts = [c.db.prepare('INSERT INTO yj_year_close (fy, closed_at, closed_by, note) VALUES (?,?,?,?)').bind(fy, c.now, c.u.name || c.u.id, note || null)];
   if (lock !== (s.lock_date || '')) stmts.push(setSetting(c, 'lock_date', lock));
   stmts.push(audit(c, { action: 'lock', screen: 'Admin Panel', tbl: 'yj_year_close', row_id: fy, doc_no: fy, old: { lock_date: s.lock_date || '' }, new: { lock_date: lock }, note: 'Year closed ' + calc.dmy(r.start) + ' to ' + calc.dmy(r.end) + (note ? '. ' + note : '') }));
   await batch(c.db, stmts);
@@ -248,7 +257,7 @@ async function auditList(c) {
   if (to) { w.push('at < ?'); a.push(Date.parse(calc.addDays(to, 1) + 'T00:00:00+05:30')); }
   if (screen) { w.push('screen = ?'); a.push(screen); }
   if (action) { w.push('action = ?'); a.push(action); }
-  if (q) { w.push('(doc_no LIKE ? OR by_name LIKE ? OR note LIKE ? OR row_id LIKE ?)'); const like = '%' + q + '%'; a.push(like, like, like, like); }
+  if (q) { w.push("(doc_no LIKE ? ESCAPE '\\' OR by_name LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\' OR row_id LIKE ? ESCAPE '\\')"); const like = '%' + q.replace(/[\\%_]/g, x => '\\' + x) + '%'; a.push(like, like, like, like); }
   const rows = await all(c.db, `SELECT id, at, by_name, action, screen, tbl, row_id, doc_no, old_json, new_json, note FROM yj_audit ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY at DESC LIMIT 500`, ...a);
   const screens = await all(c.db, 'SELECT DISTINCT screen FROM yj_audit WHERE screen IS NOT NULL ORDER BY screen');
   return { rows, screens: screens.map(x => x.screen) };
@@ -282,12 +291,16 @@ async function openingImport(c) {
     const seen = new Set();
     for (const [i, r] of rows.entries()) {
       const side = V.one(r, 'side', ['R', 'P'], { req: true, label: 'Side (row ' + (i + 1) + ')' }), party_id = V.id(r, 'party_id', { req: true, label: 'Party (row ' + (i + 1) + ')' });
-      const p = await first(c.db, 'SELECT id, name FROM yj_parties WHERE id=?', party_id); if (!p) throw err(400, 'Row ' + (i + 1) + ': party not found');
+      const p = await first(c.db, 'SELECT id, name, credit_days, active FROM yj_parties WHERE id=?', party_id); if (!p) throw err(400, 'Row ' + (i + 1) + ': party not found');
+      if (!p.active) throw err(400, 'Row ' + (i + 1) + ': ' + p.name + ' is switched off in Party Master');
       const doc_no = V.str(r, 'doc_no', { req: true, max: 40, label: 'Bill no (row ' + (i + 1) + ')' }), doc_date = V.date(r, 'doc_date', { req: true, label: 'Bill date' });
       if (doc_date > date) throw err(400, 'Row ' + (i + 1) + ': bill date is after the opening date');
-      const amountP = V.int(r, 'amount', { req: true, min: 1, max: 1e12, label: 'Amount' }), credit_days = V.int(r, 'credit_days', { max: 999, label: 'Credit days' }), interest_bp = V.int(r, 'interest_bp', { max: 5000, label: 'Interest % per month' });
-      const key = party_id + '|' + doc_no; if (seen.has(key)) throw err(400, 'Row ' + (i + 1) + ': same bill no twice for this party'); seen.add(key);
-      if (await first(c.db, 'SELECT id FROM yj_bills WHERE party_id=? AND doc_no=? AND cancelled=0', party_id, doc_no)) throw err(409, 'Row ' + (i + 1) + ': bill ' + doc_no + ' already exists for ' + p.name);
+      await checkLock(c, doc_date);   // each bill posts on its own date: that date must be open too
+      const amountP = V.int(r, 'amount', { req: true, min: 1, max: 1e12, label: 'Amount' }), credit_days = V.int(r, 'credit_days', { max: 999, def: p.credit_days | 0, label: 'Credit days' });
+      // interest is charged on what the party owes us only (same rule as the party opening bills)
+      const interest_bp = side === 'R' ? V.int(r, 'interest_bp', { max: 5000, label: 'Interest % per month' }) : 0;
+      const key = party_id + '|' + doc_no.toLowerCase(); if (seen.has(key)) throw err(400, 'Row ' + (i + 1) + ': same bill no twice for this party'); seen.add(key);
+      if (await first(c.db, 'SELECT id FROM yj_bills WHERE party_id=? AND lower(doc_no)=lower(?) AND cancelled=0', party_id, doc_no)) throw err(409, 'Row ' + (i + 1) + ': bill ' + doc_no + ' already exists for ' + p.name);
       const bl = bill(c, { side, party_id, doc_type: 'opening', doc_id: id, doc_no, doc_date, credit_days, amount: amountP, interest_bp });
       stmts.push(bl.stmt);
       stmts.push(side === 'R'
@@ -296,10 +309,10 @@ async function openingImport(c) {
       count++; amount += amountP;
     }
   } else if (kind === 'grey') {
-    const quals = new Set((await all(c.db, 'SELECT id FROM yj_qualities')).map(r => r.id)), weav = new Set((await all(c.db, 'SELECT id FROM yj_parties WHERE is_weaver=1')).map(r => r.id));
+    const quals = new Set((await all(c.db, 'SELECT id FROM yj_qualities WHERE active=1')).map(r => r.id)), weav = new Map((await all(c.db, 'SELECT id, name, active FROM yj_parties WHERE is_weaver=1')).map(r => [r.id, r]));
     const lots = rows.map((r, i) => {
       const weaver_id = V.id(r, 'weaver_id', { req: true, label: 'Weaver (row ' + (i + 1) + ')' }), quality_id = V.id(r, 'quality_id', { req: true, label: 'Quality (row ' + (i + 1) + ')' });
-      if (!weav.has(weaver_id)) throw err(400, 'Row ' + (i + 1) + ': weaver not found'); if (!quals.has(quality_id)) throw err(400, 'Row ' + (i + 1) + ': quality not found');
+      const wv = weav.get(weaver_id); if (!wv) throw err(400, 'Row ' + (i + 1) + ': weaver not found'); if (!wv.active) throw err(400, 'Row ' + (i + 1) + ': ' + wv.name + ' is switched off in Party Master'); if (!quals.has(quality_id)) throw err(400, 'Row ' + (i + 1) + ': quality not found');
       const rate = V.int(r, 'rate', { req: true, min: 0, max: 1e9, label: 'Rate (paise per metre)' }), tps = V.arr(r, 'tps', { req: true, max: 500, label: 'TP metres' });
       const tpm = tps.map((m, j) => { const v = Number(m); if (!Number.isSafeInteger(v) || v <= 0) throw err(400, 'Row ' + (i + 1) + ', TP ' + (j + 1) + ': metres must be more than zero'); return v; });
       return { weaver_id, quality_id, rate, tpm };
@@ -317,7 +330,9 @@ async function openingImport(c) {
     } catch (e) { await giveBack(c.db, t); throw e; }
     return { batch: id, count, amount, nos: t.nos };
   } else if (kind === 'finish') {
-    const quals = new Set((await all(c.db, 'SELECT id FROM yj_qualities')).map(r => r.id)), cols = new Set((await all(c.db, 'SELECT id FROM yj_colours')).map(r => r.id)), dess = new Set((await all(c.db, 'SELECT id FROM yj_designs')).map(r => r.id));
+    const main = await first(c.db, 'SELECT name, active FROM yj_godowns WHERE id = ?', 'GD_MAIN');
+    if (!main || !main.active) throw err(409, (main ? main.name : 'Main Godown') + ' is switched off. Switch it on before importing opening finish stock.');
+    const quals = new Set((await all(c.db, 'SELECT id FROM yj_qualities WHERE active=1')).map(r => r.id)), cols = new Set((await all(c.db, 'SELECT id FROM yj_colours WHERE active=1')).map(r => r.id)), dess = new Set((await all(c.db, 'SELECT id FROM yj_designs WHERE active=1')).map(r => r.id));
     const items = rows.map((r, i) => {
       const quality_id = V.id(r, 'quality_id', { req: true, label: 'Quality (row ' + (i + 1) + ')' }), colour_id = V.id(r, 'colour_id', { label: 'Colour' }), design_id = V.id(r, 'design_id', { label: 'Design' });
       if (!quals.has(quality_id)) throw err(400, 'Row ' + (i + 1) + ': quality not found'); if (colour_id && !cols.has(colour_id)) throw err(400, 'Row ' + (i + 1) + ': colour not found'); if (design_id && !dess.has(design_id)) throw err(400, 'Row ' + (i + 1) + ': design not found');
@@ -347,6 +362,13 @@ async function openingReverse(c) {
   if (await first(c.db, "SELECT id FROM yj_audit WHERE screen='Opening balances' AND action='delete' AND row_id=?", id)) throw err(409, 'Already reversed');
   const nj = JSON.parse(a.new_json || '{}');
   await checkLock(c, nj.date || c.today);
+  // the stock of this import must still be where the import put it: a roll that went on sample, was booked or sold, or a grey lot that went to a mill, cannot be taken back
+  const gone = await first(c.db, "SELECT COUNT(*) AS n FROM yj_rolls WHERE rfd_lot_no = ? AND src_type = 'opening' AND status NOT IN ('free', 'gone')", id);
+  if (gone && gone.n) throw err(409, gone.n + ' roll(s) of this opening stock have already gone on sample, been booked or sold. Reverse those first.');
+  const moved = await first(c.db, "SELECT COUNT(*) AS n FROM yj_grey_tps WHERE stage <> 'grey' AND stage <> 'adjust' AND lot_id IN (SELECT id FROM yj_grey_lots WHERE remarks = ?)", id);
+  if (moved && moved.n) throw err(409, moved.n + ' TP(s) of this opening grey stock have already moved on (mill, job or sale). Reverse those first.');
+  const paid = await first(c.db, 'SELECT COUNT(*) AS n FROM yj_allocs WHERE bill_id IN (SELECT id FROM yj_bills WHERE doc_id = ? AND doc_type = \'opening\')', id);
+  if (paid && paid.n) throw err(409, 'An opening bill of this import is already adjusted against a receipt or payment. Remove that first.');
   const stmts = [unpost(c, 'opening', id), cancelBill(c, 'opening', id), unmove(c, 'opening', id),
     c.db.prepare("UPDATE yj_grey_lots SET cancelled=1, updated_by=?, updated_at=? WHERE remarks=? AND cancelled=0").bind(c.u.id, c.now, id),
     c.db.prepare("UPDATE yj_grey_tps SET stage='adjust', updated_by=?, updated_at=? WHERE lot_id IN (SELECT id FROM yj_grey_lots WHERE remarks=?)").bind(c.u.id, c.now, id),
