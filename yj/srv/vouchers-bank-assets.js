@@ -387,7 +387,7 @@ async function postLines(c) {
     }
     await batch(c.db, stmts);
     return { ok: true, posted: req.length, voucher_ids: [...allocs.values()] };
-  } catch (e) { for (const t of taken) await giveBack(c.db, t); throw e; }
+  } catch (e) { for (const t of [...taken].reverse()) await giveBack(c.db, t); throw e; } // YJ6-003: last taken first, so every number goes back (no gap)
 }
 function rememberStmt(c, narr, ledger_id, party_id) {
   return c.db.prepare(`INSERT INTO yj_bank_rules (id, keyword, ledger_id, party_id, created_by, created_at, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?)

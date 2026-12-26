@@ -395,6 +395,10 @@ async function seriesPut(c) {
   const curRow = await first(c.db, 'SELECT next FROM yj_series WHERE key=? AND fy=?', key, k), cur = curRow ? curRow.next : 1;
   const next = b.next == null || b.next === '' ? cur : V.int(b, 'next', { min: 1, max: 99999999, label: 'Next number' });
   if (String(next).length > width) throw err(400, 'Next number ' + next + ' does not fit in ' + width + ' digits');
+  // YJ6-004: no two series may make the same numbers in this year, whatever table they write to (prefix resolved for the year:
+  // one must be the start of the other and only digits may follow, e.g. YJ-2627- against YJ-{FY}- both make YJ-2627-0001)
+  const inYear = t => t.replace('{FY}', fy), collide = (a, b) => { const [p, q] = a.length <= b.length ? [a, b] : [b, a]; return q.startsWith(p) && /^\d*$/.test(q.slice(p.length)); };
+  for (const r of rows) if (r.key !== key && collide(inYear(template), inYear(r.template))) throw err(409, 'Prefix ' + template + ' would make the same numbers as ' + r.label + ' (' + r.template + ') in this year');
   // no two series may make the same numbers
   for (const r of rows) if (r.key !== key && (r.template.startsWith(template) || template.startsWith(r.template)) && !(SERIES_AT[r.key] && SERIES_AT[key] && SERIES_AT[r.key][0] !== SERIES_AT[key][0])) throw err(409, 'Prefix ' + template + ' clashes with the series of ' + r.label + ' (' + r.template + ')');
   for (const r of rows) if (r.key !== key && r.template === template) throw err(409, 'Prefix ' + template + ' is already used by ' + r.label);
@@ -402,7 +406,7 @@ async function seriesPut(c) {
   if (at && (next !== cur || template !== old.template || width !== old.width)) { // the number the next document would get must be free
     const no = fmtNo(template, width, fy, next), hit = await first(c.db, `SELECT ${at[1]} AS no FROM ${at[0]} WHERE ${at[1]}=?`, no);
     if (hit) throw err(409, 'Number ' + no + ' is already on a document. Give a higher next number.');
-    if (next < cur && template === old.template) { // going back: every number from the new next up to the present one must be free
+    { // YJ6-002: every number from the new next up must be free under the (new) prefix, else the counter runs into a used number
       const prefix = template.replace('{FY}', fy), used = await all(c.db, `SELECT ${at[1]} AS no FROM ${at[0]} WHERE ${at[1]} LIKE ?`, prefix.replace(/[%_]/g, '') + '%');
       const taken = used.map(u => u.no.slice(prefix.length)).filter(s => /^\d+$/.test(s)).map(Number).filter(n => n >= next);
       if (taken.length) throw err(409, 'Numbers from ' + fmtNo(template, width, fy, Math.min(...taken)) + ' are already used. The next number cannot go below ' + (Math.max(...taken) + 1) + '.');

@@ -91,14 +91,14 @@ function match(method, parts) {
   return { pathHit };
 }
 
-// The YJ role of the signed-in EON user: yj_users row, else EON admin = owner, EON viewer = viewer, any other = accountant.
+// The YJ role of the signed-in EON user: yj_users row, else EON admin = owner, EON viewer = viewer, any other = viewer (YJ6-001: never accountant by default, accountant can write money).
 // A role that has saved Yamuna Ji screen ticks (u.yj, Admin > Roles & rights) goes by those ticks instead (not Admins: they keep
 // everything). perm = what the ticks give; role is then only used by the screens to leave rates out ('godown') or show them.
 async function yjUser(db, u) {
   const row = await first(db, 'SELECT role, active FROM yj_users WHERE op=?', u.op || '');
   if (row && !row.active && u.level !== 'admin') return null;
   if (u.level !== 'admin' && u.yj) { const perm = YJR.effective(u.yj); return { id: u.id, op: u.op, name: u.name, level: u.level, role: perm.money ? 'accountant' : 'godown', perm }; }
-  const role = u.level === 'admin' ? 'owner' : row && ROLES.includes(row.role) ? row.role : u.level === 'view' ? 'viewer' : 'accountant';
+  const role = u.level === 'admin' ? 'owner' : row && ROLES.includes(row.role) ? row.role : 'viewer';
   return { id: u.id, op: u.op, name: u.name, level: u.level, role };
 }
 
