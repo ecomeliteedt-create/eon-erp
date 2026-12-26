@@ -106,7 +106,7 @@ async function readBill(c, b, old) {
   const bill_no = V.str(b, 'bill_no', { req: true, max: 40, label: 'Bill No' }), bill_date = V.date(b, 'bill_date', { req: true, label: 'Bill Date' });
   if (bill_date > c.today) throw err(400, 'Bill Date cannot be after today');
   const basis = V.one(b, 'basis', ['grey', 'finish'], { def: 'grey', label: 'Basis' });
-  const dupe = await first(c.db, "SELECT id FROM yj_purchase_bills WHERE party_id=? AND bill_no=? AND type='mill' AND cancelled=0 AND id<>?", mill_id, bill_no, old ? old.id : '');
+  const dupe = await first(c.db, "SELECT id FROM yj_purchase_bills WHERE party_id=? AND LOWER(bill_no)=LOWER(?) AND type='mill' AND cancelled=0 AND id<>?", mill_id, bill_no, old ? old.id : '');
   if (dupe) throw err(409, 'Bill No ' + bill_no + ' of this mill is already entered');
   const inLines = V.arr(b, 'lines', { req: true, max: 60, label: 'Linked Challans' });
   const sums = await millSummary(c.db, { mill_id }), procs = await all(c.db, 'SELECT id, gst_bp, hsn FROM yj_processes');
@@ -119,7 +119,7 @@ async function readBill(c, b, old) {
     if (ch.date > bill_date) throw err(400, 'Bill Date is before the date of challan ' + ch.challan_no);
     const max = basis === 'finish' ? ch.received_mtr : ch.sent_mtr;
     if (max <= 0) throw err(400, 'Challan ' + ch.challan_no + ': nothing is received yet, so it cannot be billed on Finish Mtr');
-    const mtr = V.int(x, 'mtr', { def: max, label: 'Bill Mtr' }) || max, rate = V.int(x, 'rate', { def: ch.rate, label: 'Rate' }) || ch.rate;
+    const mtr = V.int(x, 'mtr', { def: max, min: 1, label: 'Bill Mtr' }), rate = V.int(x, 'rate', { def: ch.rate, min: 1, label: 'Rate' });
     if (mtr > max) throw err(400, 'Challan ' + ch.challan_no + ': bill metres ' + calc.fmtMtr(mtr) + ' are more than the challan metres ' + calc.fmtMtr(max) + ' (' + (basis === 'finish' ? 'Finish' : 'Grey') + ' Mtr)');
     if (rate <= 0) throw err(400, 'Challan ' + ch.challan_no + ': Rate is needed');
     lines.push({ ch, challan_id: cid, mtr, rate, amount: calc.amt(mtr, rate) });
