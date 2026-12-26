@@ -13,7 +13,7 @@ function nextNo(type, date, pre0, more) {
   while (used.has(normNo(pre + pad(n))) || (more && [...more].some(x => normNo(x) === normNo(pre + pad(n))))) n++; return pre + pad(n);
 }
 const rateKind = type => TYPE[type].rate;
-const showRate = type => rateKind(type) === 'sale' || (rateKind(type) === 'buy' && seeMoney);
+const showRate = type => rateKind(type) === 'sale' || ((rateKind(type) === 'buy' || rateKind(type) === 'value') && seeMoney); // value: the transfer value is cost, so only for users who may see prices
 const facMode = type => TYPE[type].fac;
 const stockFacs = (k, type) => [...V.fac, ...(type === 'pret' || type === 'adj' ? [DMG] : [])].map(f => [f, V.stock[k + '|' + f] || 0]).filter(x => (type === 'adj' || x[1] > 0) && (!myFacs || myFacs.includes(x[0]) || x[0] === DMG));
 
@@ -79,7 +79,7 @@ function drawLines() { if (drawing) { redraw = true; return; } drawing = true; t
 function drawLines0() {
   const type = E.type, fm = facMode(type), sr = showRate(type), ord = isOrder(type);
   if (type === 'conv') { const ts = V.styleBy[$('eTStyle').value.trim().toLowerCase()]; if (ts) E.lines.forEach(l => { if (l.pid && !l.tcode) { const o = V.skuBy[skuCode(ts, l.size).toLowerCase()]; if (o && o.pid === ts.id) { l.tpid = o.pid; l.tsize = o.s; l.tcode = o.code; } } }); }
-  $('eHead').innerHTML = `<tr><th>SKU code</th><th>Item</th>${ord ? '' : `<th>${fm === 'input' ? 'Facility' : type === 'adj' || type === 'conv' ? 'Facility' : 'From facility'}</th>`}${type === 'tr' ? '<th>To facility</th>' : ''}${type === 'conv' ? '<th>New SKU code</th><th>New item</th>' : ''}${type === 'sret' ? '<th>Condition</th>' : ''}${type === 'in' ? '<th>Lot no.</th>' : ''}<th class="n">${type === 'adj' ? 'Qty (+/−)' : 'Qty'}</th>${sr ? `<th class="n">${rateKind(type) === 'buy' ? 'Buy rate ₹' : 'Sale rate ₹'}</th><th class="n">Amount</th>` : ''}<th><span class="sr">Actions</span></th></tr>`;
+  $('eHead').innerHTML = `<tr><th>SKU code</th><th>Item</th>${ord ? '' : `<th>${fm === 'input' ? 'Facility' : type === 'adj' || type === 'conv' ? 'Facility' : 'From facility'}</th>`}${type === 'tr' ? '<th>To facility</th>' : ''}${type === 'conv' ? '<th>New SKU code</th><th>New item</th>' : ''}${type === 'sret' ? '<th>Condition</th>' : ''}${type === 'in' ? '<th>Lot no.</th>' : ''}<th class="n">${type === 'adj' ? 'Qty (+/−)' : 'Qty'}</th>${sr ? `<th class="n">${rateKind(type) === 'value' ? 'Value per piece ₹' : rateKind(type) === 'buy' ? 'Buy rate ₹' : 'Sale rate ₹'}</th><th class="n">Amount</th>` : ''}<th><span class="sr">Actions</span></th></tr>`;
   $('eLines').innerHTML = E.lines.map((l, i) => {
     const p = D.products[l.pid], k = l.pid + '|' + l.size; let fac = '';
     if (!ord) {
@@ -105,10 +105,15 @@ function drawLines0() {
   sumLines();
 }
 function sumLines() { const q = E.lines.reduce((a, l) => a + (parseInt(l.qty, 10) || 0), 0), amt = E.lines.reduce((a, l) => a + Math.abs(parseInt(l.qty, 10) || 0) * (+l.rate || 0), 0);
-  $('eSum').textContent = `${E.lines.filter(l => l.pid).length} SKU line(s) · ${num(q)} pcs` + (showRate(E.type) ? ` · ${inr(amt)}` : ''); }
+  $('eSum').textContent = `${E.lines.filter(l => l.pid).length} SKU line(s) · ${num(q)} pcs` + (showRate(E.type) ? ` · ${inr(amt)}` : '');
+  const tx = $('eTax'); if (tx) { const on = E.type === 'tr' && seeMoney, L = on ? E.lines.filter(l => l.pid).map(l => ({ ...l, loc: l.loc || $('eFac').value, to: l.to || $('eTo').value })).filter(l => l.loc && l.to) : []; /* GST on a transfer: only for users who may see prices */
+    tx.hidden = !L.length; tx.innerHTML = L.length ? trTaxHtml(L) + (L.some(l => String(l.rate ?? '').trim() === '') ? '<br><span>No cost known for a line: type a value, or leave it empty.</span>' : '') : ''; if (L.length && typeof i18nApply === 'function') i18nApply(tx); } }
+// Transfer: taxable value, tax and total under the lines (form, view). Labels are separate pieces of text so they translate.
+function trTaxHtml(lines) { const t = trTax(lines), g = [...t.g].join('% / ') + '%'; if (!t.sup) return '<span>Same state: no GST on this transfer</span>'; if (!t.tx) return '<span>Transfer to another state or GSTIN: enter the value to see the GST</span>';
+  return `<span>Taxable value</span> <b>${inr(t.tx)}</b>` + (t.i ? ` · <span>IGST</span> ${g} <b>${inr(t.i)}</b>` : '') + (t.c ? ` · <span>CGST</span> <b>${inr(t.c)}</b> · <span>SGST</span> <b>${inr(t.c)}</b>` : '') + ` · <span>Total</span> <b>${inr(t.total)}</b>`; }
 function defaults(l, o) {
   l.code = o.code; l.pid = o.pid; l.size = o.s; const type = E.type;
-  if (rateKind(type) === 'buy') l.rate = buyOf(o.pid, o.s) || r2(V.last[o.k]) || l.rate || ''; /* the plain buy price first: V.last has freight (Other charges) mixed in, with long decimals */ else if (rateKind(type) === 'sale') l.rate = saleOf(o.pid, o.s) || l.rate || '';
+  if (rateKind(type) === 'buy') l.rate = buyOf(o.pid, o.s) || r2(V.last[o.k]) || l.rate || ''; /* the plain buy price first: V.last has freight (Other charges) mixed in, with long decimals */ else if (rateKind(type) === 'sale') l.rate = saleOf(o.pid, o.s) || l.rate || ''; else if (rateKind(type) === 'value') l.rate = seeMoney ? r2(unitCost(o.pid, o.s)) || l.rate || '' : ''; /* transfer: the item's cost (the stock valuation in use), the user may type another value */
   if (['stock'].includes(facMode(type))) { const av = stockFacs(o.k, type); const hf = $('eFac').value; l.loc = hf && av.some(a => a[0] === hf) && !l.loc ? '' : av.length === 1 ? av[0][0] : (av.some(a => a[0] === l.loc) ? l.loc : ''); }
 }
 function setSku(i, val) { const l = E.lines[i], o = V.skuBy[String(val).trim().toLowerCase()]; l.code = val; if (!o) { l.pid = ''; l.size = ''; l.ser = []; return; } if (o.pid !== l.pid || o.s !== l.size) { if (l.pid) l.rate = ''; /* the rate of the SKU that was here before is not the new SKU's rate */ l.ser = []; if (E.type === 'conv') { l.tcode = ''; l.tpid = ''; l.tsize = ''; } } defaults(l, o); }
@@ -243,6 +248,7 @@ async function saveEntry(src) {
     if (type === 'tr') o.to = (l.to || src.to).trim(); if (type === 'dmg') o.to = DMG; if (type === 'conv') { o.tpid = l.tpid; o.tsize = l.tsize; }
     if (type === 'in' && l.lot) o.lot = String(l.lot).trim().slice(0, 30); if (type === 'sret') { o.cond = l.cond; if (o.loc === DMG) { const rf = l.loc && l.loc !== DMG ? l.loc : src.fac || l.rf || ''; if (rf) o.rf = String(rf).trim(); } } // rf: the facility a damaged return came back to (for facility-wise reports)
     if (rateKind(type) === 'sale' || ord) o.rate = +l.rate || 0;
+    if (rateKind(type) === 'value' && seeMoney && String(l.rate ?? '').trim() !== '') o.rate = +l.rate || 0; // transfer value: optional, before tax. Without the "see prices" right nothing is sent: the server keeps what the line had
     return o; });
   if (TYPE[type] && TYPE[type].party && !String(src.party || '').trim()) return `Choose the ${['in', 'pret', 'po'].includes(type) ? 'vendor / supplier' : 'customer'} from the list.` + (!admin && $('eParty').options.length < 2 ? ' The list is empty: ask the admin to add one.' : '');
   if (!ord) { // facility must come from the admin's list (no typing, no silent default)
@@ -331,23 +337,23 @@ $('eForm').onsubmit = async e => {
 /* ---------- view, cancel, approve, delete, print ---------- */
 let vRef = null, apBusy = false;
 function lineTable(t, kind) {
-  const isIn = t.type === 'in' || t.type === 'pret' || kind === 'po', rates = t.type === 'in' || t.type === 'pret' ? lineRates(t) : null, sr = !TYPE[kind || t.type].rate ? false : isIn ? seeMoney : true /* transfer, damage, adjustment, SKU change have no rate */, st = kind ? V.orderState[t.id] || {} : null, left = kind ? { ...(st.done || {}) } : null; /* done qty is shared out line by line, so the same SKU on two lines is not counted twice */
+  const isIn = t.type === 'in' || t.type === 'pret' || kind === 'po', rates = t.type === 'in' || t.type === 'pret' ? lineRates(t) : null, sr = !TYPE[kind || t.type].rate ? false : isIn ? seeMoney : t.type === 'tr' ? seeMoney && (t.lines || []).some(l => +l.rate > 0) : true /* damage, adjustment, SKU change have no rate; a transfer value is cost */, st = kind ? V.orderState[t.id] || {} : null, left = kind ? { ...(st.done || {}) } : null; /* done qty is shared out line by line, so the same SKU on two lines is not counted twice */
   return `<table><thead><tr><th>Item</th><th>SKU</th><th>Size</th>${kind ? '<th class="n">Ordered</th><th class="n">Done</th><th class="n">Pending</th>' : `<th>Facility</th>${t.type === 'tr' || t.type === 'dmg' ? '<th>To</th>' : ''}${t.type === 'conv' ? '<th>New SKU</th>' : ''}${t.type === 'in' ? '<th>Lot</th>' : ''}<th class="n">Qty</th>`}${sr ? '<th class="n">Rate</th><th class="n">Amount</th>' : ''}</tr></thead><tbody>${(t.lines || []).map((l, i) => {
     const p = D.products[l.pid] || { name: '(deleted)', code: '?' }, r = rates ? rates[i] : +l.rate || 0, k = l.pid + '|' + l.size, dn = kind ? Math.min(+l.qty || 0, Math.max(0, left[k] || 0)) : 0; if (kind) left[k] = (left[k] || 0) - dn;
-    return `<tr><td><div class="it">${thumb(p, 's')}${esc(p.name)}</div></td><td><span class="chip ch-sku">${esc(skuCode(p, l.size))}</span></td><td>${esc(l.size)}</td>${kind ? `<td class="n">${num(l.qty)}</td><td class="n">${num(dn)}</td><td class="n">${num(Math.max(0, (+l.qty || 0) - dn))}</td>` : `<td>${esc(l.loc)}${l.cond === 'Damaged' ? ' <span class="note">(damaged)</span>' : ''}</td>${t.type === 'conv' ? `<td><span class="chip ch-sku">${esc(D.products[l.tpid] ? skuCode(D.products[l.tpid], l.tsize) : '(deleted)')}</span></td>` : ''}${t.type === 'tr' || t.type === 'dmg' ? `<td>${esc(l.to)}</td>` : ''}${t.type === 'in' ? `<td>${esc(l.lot || '')}</td>` : ''}<td class="n">${num(l.qty)}</td>`}${sr ? `<td class="n">${inr(r)}</td><td class="n">${inr(r * Math.abs(l.qty))}</td>` : ''}</tr>`; }).join('')}</tbody></table>`;
+    return `<tr><td><div class="it">${thumb(p, 's')}${esc(p.name)}</div></td><td><span class="chip ch-sku">${esc(skuCode(p, l.size))}</span></td><td>${esc(l.size)}</td>${kind ? `<td class="n">${num(l.qty)}</td><td class="n">${num(dn)}</td><td class="n">${num(Math.max(0, (+l.qty || 0) - dn))}</td>` : `<td>${esc(l.loc)}${l.cond === 'Damaged' ? ' <span class="note">(damaged)</span>' : ''}</td>${t.type === 'conv' ? `<td><span class="chip ch-sku">${esc(D.products[l.tpid] ? skuCode(D.products[l.tpid], l.tsize) : '(deleted)')}</span></td>` : ''}${t.type === 'tr' || t.type === 'dmg' ? `<td>${esc(l.to)}</td>` : ''}${t.type === 'in' ? `<td>${esc(l.lot || '')}</td>` : ''}<td class="n">${num(l.qty)}</td>`}${sr ? t.type === 'tr' && !(r > 0) ? '<td class="n">—</td><td class="n">—</td>' /* a transfer line saved without a value */ : `<td class="n">${inr(r)}</td><td class="n">${inr(r * Math.abs(l.qty))}</td>` : ''}</tr>`; }).join('')}</tbody></table>`;
 }
 const stBadge = t => t.status === 'pending' ? '<span class="st st-low">Pending approval</span>' : t.status === 'cancelled' ? '<span class="st st-out">Cancelled</span>' : t.status === 'closed' ? '<span class="st st-ok">Closed</span>' : t.status === 'open' ? '<span class="st st-low">Open</span>' : '<span class="st st-ok">Posted</span>';
 function openView(id, kind) {
   const t = kind ? D[kind][id] : D.txns[id]; if (!t) return; vRef = { id, kind }; const cfg = TYPE[kind || t.type];
   const qty = (t.lines || []).reduce((a, l) => a + (t.type === 'adj' ? +l.qty || 0 : Math.abs(+l.qty || 0)), 0) /* adjustment: net of minus and plus lines */, skus = new Set((t.lines || []).map(l => l.pid + '|' + l.size)).size;
   const rates = t.type === 'in' || t.type === 'pret' ? lineRates(t) : (t.lines || []).map(l => +l.rate || 0), value = (t.lines || []).reduce((a, l, i) => a + (rates[i] || 0) * Math.abs(+l.qty || 0), 0);
-  const sv = seeMoney && (t.type === 'in' || t.type === 'pret' || kind === 'po' || !!cfg.rate); // R220: rates and values are for money staff only; no "Value ₹0.00" on types without a rate
+  const sv = seeMoney && (t.type === 'in' || t.type === 'pret' || kind === 'po' || (!!cfg.rate && (t.type !== 'tr' || rates.some(r => r > 0)))); // R220: rates and values are for money staff only; no "Value ₹0.00" on types without a rate (or on a transfer saved without a value)
   $('vBody').innerHTML = `<h2>${esc(cfg.n)} ${esc(t.no)} ${stBadge(t)}</h2>
     <div class="g4"><div><small class="small">Date</small><b>${esc(fD(t.date))}</b> <span class="note">${esc(fT(t.at))}</span></div>${cfg.party ? `<div><small class="small">${esc(cfg.party)}</small><b>${esc(t.party || '—')}</b></div>` : ''}${cfg.ref ? `<div><small class="small">${esc(cfg.ref)}</small><b>${esc(t.ref || '—')}</b></div>` : ''}<div><small class="small">Entered by</small><b>${esc(whoTxt(t))}</b></div>
     ${t.reason ? `<div><small class="small">Reason</small><b>${esc(t.reason)}</b></div>` : ''}${t.due ? `<div><small class="small">Due</small><b>${esc(fD(t.due))}</b></div>` : ''}${t.po && D.po[t.po] ? `<div><small class="small">Against PO</small><b>${esc(D.po[t.po].no)}</b></div>` : ''}${t.so && D.so[t.so] ? `<div><small class="small">Against SO</small><b>${esc(D.so[t.so].no)}</b></div>` : ''}</div>
     ${t.note ? `<p class="note">Note: ${esc(t.note)}</p>` : ''}${t.cancelReason ? `<p class="neg">Cancelled: ${esc(t.cancelReason)}</p>` : ''}${t.editedAt ? `<p class="note">Last edited ${esc(fDT(t.editedAt))} by ${esc(nameOf(t.editedBy))}</p>` : ''}
     <div class="scroll bordered" tabindex="0">${lineTable(t, kind)}</div>${(t.lines || []).some(l => (l.ser || []).length) ? `<details class="pcdet"><summary>🏷 Piece IDs in this challan (${num((t.lines || []).reduce((a, l) => a + (l.ser || []).length, 0))})</summary>${(t.lines || []).filter(l => (l.ser || []).length).map(l => `<p><b>${esc(skuCode(D.products[l.pid], l.size))}</b>: ${l.ser.map(n => `<button class="lnk mono" data-pcv="${n}">${esc(pcCode(n))}</button>`).join(' ')}</p>`).join('')}</details>` : ''}
-    <p><b>${skus} SKU${skus === 1 ? '' : 's'} · ${num(qty)} ${qty === 1 ? 'pc' : 'pcs'}</b>${sv ? ` · Value <b class="val">${inr(value)}</b>` : ''}</p><div id="vAtt"></div>`;
+    <p><b>${skus} SKU${skus === 1 ? '' : 's'} · ${num(qty)} ${qty === 1 ? 'pc' : 'pcs'}</b>${sv ? ` · Value <b class="val">${inr(value)}</b>` : ''}</p>${sv && t.type === 'tr' ? `<p class="note">${trTaxHtml(t.lines)}</p>` : ''}<div id="vAtt"></div>`;
   if (t.att) getDoc('att', id).then(a => { if (a && safeImg(a.img) && vRef && vRef.id === id) $('vAtt').innerHTML = `<p class="small">Bill / challan photo</p><img src="${a.img}" alt="Bill photo" class="attv">`; }).catch(() => {});
   const A = [];
   if (kind) {
@@ -407,11 +413,12 @@ $('vActs').addEventListener('click', async e => {
 
 function printDoc(t, kind) {
   const cfg = TYPE[kind || t.type], rates = t.type === 'in' || t.type === 'pret' ? lineRates(t) : (t.lines || []).map(l => +l.rate || 0);
-  const sv = seeMoney && (t.type === 'in' || t.type === 'pret' || kind === 'po' || !!cfg.rate); // R220
+  const sv = seeMoney && (t.type === 'in' || t.type === 'pret' || kind === 'po' || (!!cfg.rate && (t.type !== 'tr' || rates.some(r => r > 0)))); // R220
+  const tt = sv && t.type === 'tr' ? trTax(t.lines) : null, f2 = n => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), tail = !tt ? [] : !tt.sup ? ['Same state: no GST on this transfer'] : !tt.tx ? [] : [`Taxable value: ${f2(tt.tx)}` + (tt.i ? `    IGST ${[...tt.g].join('% / ')}%: ${f2(tt.i)}` : '') + (tt.c ? `    CGST: ${f2(tt.c)}    SGST: ${f2(tt.c)}` : '') + `    Total: ${f2(tt.total)}`, 'Value is before GST.']; // transfer to another state (or GSTIN): the tax lines
   const rows = (t.lines || []).map((l, i) => { const p = D.products[l.pid] || { name: '?', code: '?' }; return [i + 1, skuCode(p, l.size), p.name, l.size].concat(kind ? [] : [l.loc + (l.to ? ' > ' + l.to : '')], [l.qty], sv ? [r2(rates[i]), r2(rates[i] * Math.abs(l.qty))] : []); });
   const q = (t.lines || []).reduce((a, l) => a + (t.type === 'adj' ? +l.qty || 0 : Math.abs(l.qty)), 0) /* adjustment: net total */, v = (t.lines || []).reduce((a, l, i) => a + rates[i] * Math.abs(l.qty), 0);
   doPdf({ title: `${cfg.n} ${t.no}`, h: ['#', 'SKU code', 'Item', 'Size'].concat(kind ? [] : ['Facility'], ['Qty'], sv ? ['Rate', 'Amount'] : []), rows, foot: ['', '', 'Total', ''].concat(kind ? [] : [''], [q], sv ? ['', r2(v)] : []) },
-    [`${SET().company || ''}`, `Date: ${fD(t.date)} ${fT(t.at)}${t.status && t.status !== 'ok' ? '   Status: ' + t.status.toUpperCase() : ''}`, `${cfg.party ? cfg.party + ': ' + (t.party || '—') + '    ' : ''}${cfg.ref ? cfg.ref + ': ' + (t.ref || '—') : ''}${t.reason ? '    Reason: ' + t.reason : ''}`].concat(t.note ? ['Note: ' + t.note] : []), { portrait: true, sign: true });
+    [`${SET().company || ''}`, `Date: ${fD(t.date)} ${fT(t.at)}${t.status && t.status !== 'ok' ? '   Status: ' + t.status.toUpperCase() : ''}`, `${cfg.party ? cfg.party + ': ' + (t.party || '—') + '    ' : ''}${cfg.ref ? cfg.ref + ': ' + (t.ref || '—') : ''}${t.reason ? '    Reason: ' + t.reason : ''}`].concat(t.note ? ['Note: ' + t.note] : []), { portrait: true, sign: true, ...(tail.length ? { tail } : {}) });
 }
 function pickList(o) {
   const st = V.orderState[o.id], rows = [], seen = new Set();
