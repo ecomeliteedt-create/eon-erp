@@ -13,6 +13,8 @@
    Posting: Dr Sales Return, Dr output GST = Cr Debtors. The credit is taken from the invoice's receivable bill (bill-wise).
    Cancel of a credit note puts the rolls back to 'sold' and reverses the ledger. Cancel of an invoice puts its challans back to
    'unbilled' and reverses the ledger; both refuse when money has been adjusted against them.
+   Broker commission: a sales return (kind return) from the release on takes back its share of the invoice's commission and TDS
+   (yj_credit_note_broker; posted Dr Creditors+broker, Dr TDS payable = Cr Brokerage; the broker bill is reduced). Old notes are not changed.
    IRN and e-way bill are manual number fields with a status: no external call is made. */
 import { err, V, all, first, batch, ins, upd, insMany, audit, checkLock, need, calc, withNo, move, unmove, post, unpost, bill, alloc, unalloc, cancelBill, tdsFor, tdsEntry, untds, company, party, creditCheck, billPending, newId, allIn, mustGet, LED } from '../core.js';
 
@@ -21,6 +23,8 @@ const WRITE = ['owner', 'accountant', 'sales'];
 const ACCT = ['owner', 'accountant'];
 const SCREEN_INV = 'Sales Invoices', SCREEN_CN = 'Sale Returns / Credit Note';
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
+// an e-way Bill number is the 12-digit number from the portal (same check as the e-way save)
+const ewayNo = b => { const v = V.str(b, 'eway_no', { max: 20, label: 'E-way Bill no' }); if (v && !/^[0-9]{12}$/.test(v)) throw err(400, 'E-way Bill no must be 12 digits'); return v; };
 
 /* ---------- shared reads ---------- */
 // challans with their items (rolls). Only unbilled, not cancelled challans unless all: true
@@ -88,6 +92,9 @@ async function prepareInvoice(c, b) {
   if (missing.length) throw err(409, 'Some challan is already billed or cancelled: reload the list');
   const custs = new Set(chs.map(x => x.customer_id));
   if (custs.size !== 1) throw err(400, 'All challans of one invoice must be for the same customer');
+  // YJS-017: an invoice can not be dated before any challan it covers (same day is fine)
+  const early = chs.find(ch => date < ch.date);
+  if (early) throw err(400, 'Invoice date can not be before challan ' + early.challan_no + ' (' + calc.dmy(early.date) + ')');
   const cu = await party(c.db, chs[0].customer_id);
   if (!cu) throw err(404, 'Customer not found');
   const co = await company(c.db), chById = new Map(chs.map(x => [x.id, x]));
@@ -97,16 +104,27 @@ async function prepareInvoice(c, b) {
     const key = String(x && x.key || '');
     if (!keys.has(key)) throw err(400, 'An item line was not found: reload the challans');
     const o = {};
-    if (x.rate != null && x.rate !== '') o.rate = V.int(x, 'rate', { min: 0, max: 100000000, label: 'Rate' });
+    if (x.rate != null && x.rate !== '') {
+      o.rate = V.int(x, 'rate', { min: 0, max: 100000000, label: 'Rate' });
+      // a zero rate would bill the rolls at no value (a challan refuses a zero rate too)
+      if (o.rate === 0) { const g = groups.find(gr => gr.key === key); throw err(400, 'Rate must be more than zero for ' + (g ? g.description + ' (' + g.challan_no + ')' : 'this item line')); }
+    }
     if (x.discount != null && x.discount !== '') o.discount = V.int(x, 'discount', { min: 0, max: 1000000000, label: 'Discount' });
     overrides.set(key, o);
   }
   const credit_days = V.int(b, 'credit_days', { def: cu.credit_days != null ? cu.credit_days : s.default_credit_days, max: 3650, label: 'Credit days' });
-  const interest_bp = V.int(b, 'interest_bp', { def: cu.interest_bp || 0, max: 10000, label: 'Interest' });
+  // interest is only for a customer whose master says interest applies (the bill and the invoice show none otherwise)
+  const interest_bp = V.int(b, 'interest_bp', { def: cu.interest_on ? cu.interest_bp || 0 : 0, max: 10000, label: 'Interest' });
   const broker_id = V.id(b, 'broker_id'), brokerRow = broker_id ? await party(c.db, broker_id) : null;
   if (broker_id && !brokerRow) throw err(400, 'Broker not found');
+  if (broker_id && !brokerRow.is_broker) throw err(400, brokerRow.name + ' is not marked as a broker (mark it in Party Master first)');
+  if (broker_id && !brokerRow.active) throw err(400, brokerRow.name + ' is switched off in Party Master');
   const brokerage_bp = V.int(b, 'brokerage_bp', { def: brokerRow ? brokerRow.brokerage_bp || 0 : 0, max: 10000, label: 'Brokerage %' });
+  // a brokerage % typed with no broker would be dropped without a word
+  if (!broker_id && brokerage_bp > 0) throw err(400, 'Choose the broker for the brokerage %');
   const bank_id = V.id(b, 'bank_id'), transport_id = V.id(b, 'transport_id');
+  if (transport_id) { const tr = await party(c.db, transport_id); if (!tr || !tr.is_transport) throw err(400, 'Transport is not valid (mark it in Party Master first)'); if (!tr.active) throw err(400, tr.name + ' is switched off in Party Master'); }
+  if (bank_id) { const bk = await first(c.db, 'SELECT id, active FROM yj_banks WHERE id=?', bank_id); if (!bk) throw err(400, 'Bank not found'); if (!bk.active) throw err(400, 'This bank account is switched off'); }
   const toState = stateOf(cu, co ? co.state_code : '24');
   const p = priceLines(groups, overrides, co, toState);
   if (p.taxable <= 0) throw err(400, 'Invoice amount must be more than zero');
@@ -118,7 +136,7 @@ async function prepareInvoice(c, b) {
     due_date: calc.dueDate(date, credit_days), brokerage_bp, brokerage, tds,
     lr_no: V.str(b, 'lr_no', { max: 40, label: 'LR no' }), vehicle: V.str(b, 'vehicle', { max: 40, label: 'Vehicle' }),
     terms: V.str(b, 'terms', { max: 2000, label: 'Terms' }), remarks: V.str(b, 'remarks', { max: 500, label: 'Remarks' }),
-    eway_no: V.str(b, 'eway_no', { max: 20, label: 'E-way Bill no' }),
+    eway_no: ewayNo(b),
     credit: cr,
     warnings: cr.ok ? [] : cr.reasons
   };
@@ -179,6 +197,7 @@ function shapeInv(r, c) {
 async function listInvoices(c) {
   need(c, ...READ);
   const fy = calc.fyRange(c.today), from = V.date(c.q, 'from', { def: fy[0] }), to = V.date(c.q, 'to', { def: fy[1] });
+  if (from > to) throw err(400, 'From date is after the To date');
   const rows = await all(c.db, INV_SELECT + ' WHERE i.date BETWEEN ? AND ? ORDER BY i.date DESC, i.invoice_no DESC', from, to);
   const ms = c.today.slice(0, 8) + '01';
   const m = await first(c.db, "SELECT COALESCE(SUM(taxable),0) AS tx, COUNT(*) AS n, COALESCE(SUM(mtr),0) AS mtr FROM yj_invoices WHERE status='posted' AND date>=? AND date<=?", ms, c.today);
@@ -255,6 +274,14 @@ async function createInvoice(c) {
   return { id, invoice_no: res.no, total: p.total, warnings: pr.warnings };
 }
 
+// an IRN belongs to one invoice or credit note: the same number can not be typed on a second one
+async function irnOwner(db, irn, exceptId) {
+  const inv = await first(db, 'SELECT invoice_no FROM yj_invoices WHERE irn=? AND id<>?', irn, exceptId);
+  if (inv) return 'invoice ' + inv.invoice_no;
+  const cn = await first(db, 'SELECT cn_no FROM yj_credit_notes WHERE irn=? AND id<>?', irn, exceptId);
+  return cn ? 'credit note ' + cn.cn_no : null;
+}
+
 // POST invoices/:id/irn : IRN and acknowledgement typed in by the user (no call to the portal)
 async function setIrn(c) {
   need(c, ...WRITE);
@@ -262,6 +289,8 @@ async function setIrn(c) {
   if (inv.status !== 'posted') throw err(409, 'Invoice is cancelled');
   const irn = V.str(c.body, 'irn', { req: true, max: 100, label: 'IRN' });
   if (!/^[A-Za-z0-9-]{8,100}$/.test(irn)) throw err(400, 'IRN is not valid: use the number from the e-invoice portal');
+  const other = await irnOwner(c.db, irn, inv.id);
+  if (other) throw err(409, 'This IRN is already on ' + other);
   const ack_no = V.str(c.body, 'ack_no', { max: 40, label: 'Ack no' }), ack_date = V.date(c.body, 'ack_date', {});
   await batch(c.db, [upd(c, 'yj_invoices', inv.id, { irn, ack_no: ack_no || null, ack_date: ack_date || null, irn_status: 'done' }),
     audit(c, { action: 'edit', screen: SCREEN_INV, tbl: 'yj_invoices', row_id: inv.id, doc_no: inv.invoice_no, old: { irn_status: inv.irn_status }, new: { irn, irn_status: 'done' } })]);
@@ -275,6 +304,7 @@ async function setEway(c) {
   const eway_no = V.str(c.body, 'eway_no', { req: true, max: 20, label: 'E-way Bill no' });
   if (!/^[0-9]{12}$/.test(eway_no)) throw err(400, 'E-way Bill no must be 12 digits');
   const eway_date = V.date(c.body, 'eway_date', {}), eway_valid = V.date(c.body, 'eway_valid', {});
+  if (eway_date && eway_valid && eway_valid < eway_date) throw err(400, 'E-way Bill valid till is before the e-way date');
   await batch(c.db, [upd(c, 'yj_invoices', inv.id, { eway_no, eway_date: eway_date || null, eway_valid: eway_valid || null, eway_status: 'done' }),
     audit(c, { action: 'edit', screen: SCREEN_INV, tbl: 'yj_invoices', row_id: inv.id, doc_no: inv.invoice_no, old: { eway_no: inv.eway_no }, new: { eway_no } })]);
   return { ok: 1 };
@@ -311,17 +341,40 @@ async function returnable(c) {
     LEFT JOIN yj_sale_challans cc ON cc.id=ii.challan_id
     WHERE ii.invoice_id=? AND NOT EXISTS (SELECT 1 FROM yj_credit_note_lines l JOIN yj_credit_notes n ON n.id=l.cn_id WHERE l.roll_id=ii.roll_id AND n.cancelled=0)
     ORDER BY cc.challan_no, r.roll_no`, inv.id);
-  return { rows: rows.filter(r => r.roll_status === 'sold'), invoice_no: inv.invoice_no };
+  // the roll cost (cost of the invoice line) is not for a sales user
+  return { rows: rows.filter(r => r.roll_status === 'sold').map(r => (noCost(c) ? { ...r, cost: undefined } : r)), invoice_no: inv.invoice_no };
+}
+// the rack a returned roll goes to: the one given, else its old rack, but only while it stays in the same godown
+const rackFor = (x, roll) => { const g = V.id(x, 'godown_id') || roll.godown_id || null; return V.id(x, 'rack_id') || (g === (roll.godown_id || null) ? roll.rack_id : null) || null; };
+// brokerReversal: the broker commission a sales return takes back (owner decision, from the release on).
+// Only kind 'return' on an invoice that has a broker and commission. Share = returned taxable / invoice taxable x commission,
+// taken cumulatively over the returns made from the release on (so a full return gives back exactly all of it), capped at what is left.
+// The TDS on that commission is taken back in the same proportion. Old credit notes (no row in yj_credit_note_broker) are never changed.
+async function brokerReversal(c, inv, taxable, kind) {
+  if (kind !== 'return' || !inv.broker_id || !(inv.brokerage > 0) || !(inv.taxable > 0)) return null;
+  const B = inv.brokerage, T = inv.taxable;
+  const prior = await first(c.db, `SELECT COALESCE(SUM(r.taxable),0) AS t, COALESCE(SUM(r.brokerage_rev),0) AS b, COALESCE(SUM(r.tds_rev),0) AS d
+    FROM yj_credit_note_broker r JOIN yj_credit_notes n ON n.id=r.cn_id WHERE r.invoice_id=? AND n.cancelled=0`, inv.id);
+  const te = await first(c.db, "SELECT section, pan, rate_bp, amount FROM yj_tds_entries WHERE src_type='invoice' AND src_id=? AND direction='payable' ORDER BY rowid LIMIT 1", inv.id);
+  const TD = te ? te.amount : 0;
+  const rev = Math.min(Math.max(0, calc.mulDiv(B, prior.t + taxable, T) - prior.b), B - prior.b);
+  const tds_rev = TD ? Math.min(Math.max(0, calc.mulDiv(TD, prior.b + rev, B) - prior.d), TD - prior.d) : 0;
+  const net = rev - tds_rev;
+  const bl = net > 0 ? await first(c.db, "SELECT id FROM yj_bills WHERE doc_type='brokerage' AND doc_id=? AND side='P' AND cancelled=0", inv.id) : null;
+  const pending = bl ? await billPending(c.db, bl.id) : 0;
+  return { broker_id: inv.broker_id, rev, tds_rev, net, bill_id: bl ? bl.id : null, applied: Math.max(0, Math.min(net, pending)),
+    tds: te && tds_rev > 0 ? { section: te.section, pan: te.pan, rate_bp: te.rate_bp } : null };
 }
 // prepareCredit: shared by preview and save. kind return = whole rolls back; rate_diff / quality = amount only, no stock.
 async function prepareCredit(c, b) {
   const inv = await mustGet(c.db, 'yj_invoices', V.id(b, 'invoice_id', { req: true, label: 'Invoice' }), 'Invoice');
   if (inv.status !== 'posted') throw err(409, 'Invoice is cancelled: no credit note can be made on it');
   const date = V.date(b, 'date', { req: true, label: 'Date' });
+  if (date < inv.date) throw err(400, 'Credit note date is before the invoice date (' + calc.dmy(inv.date) + ')');
   const kind = V.one(b, 'kind', ['return', 'rate_diff', 'quality'], { def: 'return', label: 'Kind' });
   const reason = V.str(b, 'reason', { req: !c.preview, max: 200, label: 'Reason' }); // the totals show before the reason is chosen
   const remarks = V.str(b, 'remarks', { max: 500, label: 'Remarks' });
-  const lines = V.arr(b, 'lines', { req: true, max: 200, label: 'Rolls' });
+  const lines = V.arr(b, 'lines', { req: true, max: 200, label: kind === 'return' ? 'Rolls' : 'Amount' });
   const co = await company(c.db), cu = await party(c.db, inv.customer_id);
   const toState = inv.pos_state_code || stateOf(cu, co ? co.state_code : '24'), fromState = (co && co.state_code) || '24';
   const invLines = await all(c.db, 'SELECT * FROM yj_invoice_lines WHERE invoice_id=? ORDER BY rowid', inv.id);
@@ -342,12 +395,22 @@ async function prepareCredit(c, b) {
       const grade = V.one(x, 'grade', ['fresh', 'second', 'damage', 'cut'], { def: 'fresh', label: 'Grade' });
       out.push({ roll_id: rid, roll, it, invoice_line_id: it.line_id, challan_id: it.challan_id, challan_item_id: it.challan_item_id, hsn: it.hsn,
         mtr: it.mtr, rate: it.rate, amount: it.amount, gst_bp: it.gst_bp, grade,
-        godown_id: V.id(x, 'godown_id') || roll.godown_id || null, rack_id: V.id(x, 'rack_id') || roll.rack_id || null });
+        godown_id: V.id(x, 'godown_id') || roll.godown_id || null, rack_id: rackFor(x, roll) });
     });
+    // where the roll goes back: the godown and rack must exist, and the rack must be in that godown
+    for (const l of out) {
+      if (l.godown_id && !(await first(c.db, 'SELECT id FROM yj_godowns WHERE id=?', l.godown_id))) throw err(400, 'Godown not found for roll ' + l.roll.roll_no);
+      if (l.rack_id) {
+        const rk = await first(c.db, 'SELECT godown_id FROM yj_racks WHERE id=?', l.rack_id);
+        if (!rk) throw err(400, 'Rack not found for roll ' + l.roll.roll_no);
+        if (l.godown_id && rk.godown_id !== l.godown_id) throw err(400, 'Rack is not in the godown chosen for roll ' + l.roll.roll_no);
+      }
+    }
   } else {
     for (const x of lines) {
       const amount = V.int(x, 'amount', { req: true, min: 1, label: 'Amount' });
       const lid = V.id(x, 'invoice_line_id');
+      if (lid && !invLines.some(l => l.id === lid)) throw err(400, 'That invoice line is not on this invoice');
       const il = (lid && invLines.find(l => l.id === lid)) || invLines[0];
       if (!il) throw err(400, 'The invoice has no lines');
       out.push({ roll_id: null, roll: null, it: null, invoice_line_id: il.id, challan_id: null, challan_item_id: null, hsn: il.hsn || '', mtr: 0, rate: 0, amount, gst_bp: il.gst_bp, grade: null, godown_id: null, rack_id: null });
@@ -358,15 +421,20 @@ async function prepareCredit(c, b) {
   let taxable = 0, cgst = 0, sgst = 0, igst = 0;
   for (const l of out) { const sp = calc.gstSplit({ taxable: l.amount, gstBp: l.gst_bp, fromState, toState }); l.cgst = sp.cgst; l.sgst = sp.sgst; l.igst = sp.igst; taxable += l.amount; cgst += sp.cgst; sgst += sp.sgst; igst += sp.igst; }
   const tax = cgst + sgst + igst, ro = calc.roundOff(taxable + tax), total = ro.rounded;
+  // all credit notes on this invoice together can not pass the invoice total (Rs 1 allowed for round-off between the lines)
+  const prior = await first(c.db, 'SELECT COALESCE(SUM(total),0) AS t FROM yj_credit_notes WHERE invoice_id=? AND cancelled=0', inv.id);
+  if (prior.t + total > inv.total + 100) throw err(400, 'Credit notes on this invoice would be more than the invoice total: Rs ' + calc.fmtRs(Math.max(0, inv.total - prior.t)) + ' is left to credit');
   const bal = await first(c.db, "SELECT b.id AS id FROM yj_bills b WHERE b.doc_type='invoice' AND b.doc_id=? AND b.cancelled=0", inv.id);
   const pending = bal ? await billPending(c.db, bal.id) : 0;
+  const brk = await brokerReversal(c, inv, taxable, kind);
   return { inv, cu, co, date, kind, reason, remarks, lines: out, roll_count: out.filter(l => l.roll_id).length, mtr: soldMtr,
-    taxable, cgst, sgst, igst, tax, round_off: ro.diff, total, bal_id: bal ? bal.id : null, pending, applied: bal ? Math.min(total, pending) : 0 };
+    taxable, cgst, sgst, igst, tax, round_off: ro.diff, total, bal_id: bal ? bal.id : null, pending, applied: bal ? Math.min(total, pending) : 0, brk };
 }
 function creditView(p) {
   return { lines: p.lines.map(l => ({ roll_no: l.roll ? l.roll.roll_no : '', mtr: l.mtr, rate: l.rate, amount: l.amount, gst_bp: l.gst_bp, grade: l.grade })),
     roll_count: p.roll_count, mtr: p.mtr, taxable: p.taxable, cgst: p.cgst, sgst: p.sgst, igst: p.igst, round_off: p.round_off, total: p.total,
-    on_account: p.total - p.applied, applied: p.applied };
+    on_account: p.total - p.applied, applied: p.applied,
+    broker_commission_rev: p.brk ? p.brk.rev : 0, broker_tds_rev: p.brk ? p.brk.tds_rev : 0 };
 }
 // POST credit-notes/preview
 async function previewCn(c) { need(c, ...WRITE); c.preview = true; const p = await prepareCredit(c, c.body); return creditView(p); }
@@ -375,6 +443,7 @@ async function previewCn(c) { need(c, ...WRITE); c.preview = true; const p = awa
 async function listCn(c) {
   need(c, ...READ);
   const fy = calc.fyRange(c.today), from = V.date(c.q, 'from', { def: fy[0] }), to = V.date(c.q, 'to', { def: fy[1] });
+  if (from > to) throw err(400, 'From date is after the To date');
   const rows = await all(c.db, `SELECT n.*, cu.name AS customer_name, i.invoice_no AS invoice_no, i.date AS invoice_date
     FROM yj_credit_notes n LEFT JOIN yj_parties cu ON cu.id=n.customer_id LEFT JOIN yj_invoices i ON i.id=n.invoice_id
     WHERE n.date BETWEEN ? AND ? ORDER BY n.date DESC, n.cn_no DESC`, from, to);
@@ -398,14 +467,46 @@ async function viewCn(c) {
   return { credit_note: cn, lines, customer, company: co };
 }
 
+// Sales order metres: a return takes the returned metres off the order line and order they were delivered on (sign -1);
+// cancelling the return delivers them again (sign +1). Challan items without an order line are skipped.
+async function orderMtrStatements(c, challanItemIds, sign) {
+  if (!challanItemIds.length) return [];
+  const items = await allIn(c.db, `SELECT i.id, i.order_line_id, i.mtr, ch.order_id AS order_id FROM yj_sale_challan_items i
+    JOIN yj_sale_challans ch ON ch.id=i.challan_id WHERE i.id IN (??)`, challanItemIds);
+  const per = items.filter(i => i.order_id);
+  if (!per.length) return [];
+  const lineIds = [...new Set(per.map(i => i.order_line_id).filter(Boolean))];
+  const lines = lineIds.length ? await allIn(c.db, 'SELECT id, order_id, delivered_mtr FROM yj_sales_order_lines WHERE id IN (??)', lineIds) : [];
+  const lineBy = new Map(lines.map(l => [l.id, l]));
+  const lineDelta = new Map(), orderDelta = new Map();
+  for (const i of per) {
+    // the order line was changed after the challan (only possible while nothing is delivered): the metres can not be placed
+    if (!lineBy.has(i.order_line_id)) throw err(409, 'The sales order was changed after this challan: its line is no longer there. Make a new challan on the order instead');
+    const l = lineBy.get(i.order_line_id);
+    lineDelta.set(l.id, (lineDelta.get(l.id) || 0) + sign * i.mtr);
+    orderDelta.set(i.order_id, (orderDelta.get(i.order_id) || 0) + sign * i.mtr);
+  }
+  const orders = await allIn(c.db, 'SELECT id, qty_mtr, delivered_mtr, status FROM yj_sales_orders WHERE id IN (??)', [...orderDelta.keys()]);
+  const stm = [];
+  for (const l of lines) if (lineDelta.get(l.id)) stm.push(upd(c, 'yj_sales_order_lines', l.id, { delivered_mtr: l.delivered_mtr + lineDelta.get(l.id) }));
+  for (const o of orders) {
+    const tot = o.delivered_mtr + orderDelta.get(o.id);
+    if (tot > o.qty_mtr) throw err(409, 'The order quantity is less than the metres this would deliver again: change the order first');
+    const status = o.status === 'cancelled' ? 'cancelled' : tot <= 0 ? 'open' : tot >= o.qty_mtr ? 'closed' : 'part';
+    stm.push(upd(c, 'yj_sales_orders', o.id, { delivered_mtr: tot, status }));
+  }
+  return stm;
+}
+
 // POST credit-notes : save. Rolls go back to finish stock with the grade given; posting and the bill credit in one batch.
 async function createCn(c) {
   need(c, ...WRITE);
   const p = await prepareCredit(c, c.body);
   await checkLock(c, p.date);
   const s = await c.settings(), id = newId('cn');
+  const ordFx = p.kind === 'return' ? await orderMtrStatements(c, p.lines.filter(l => l.challan_item_id).map(l => l.challan_item_id), -1) : [];
   const res = await withNo(c, 'credit_note', p.date, async no => {
-    const stm = [];
+    const stm = [...ordFx];
     stm.push(ins(c, 'yj_credit_notes', { id, cn_no: no, date: p.date, customer_id: p.inv.customer_id, invoice_id: p.inv.id, kind: p.kind, reason: p.reason, remarks: p.remarks || null,
       roll_count: p.roll_count, mtr: p.mtr, taxable: p.taxable, cgst: p.cgst, sgst: p.sgst, igst: p.igst, round_off: p.round_off, total: p.total,
       irn_status: s.einvoice_on ? 'pending' : 'na', cancelled: 0 }));
@@ -414,7 +515,8 @@ async function createCn(c) {
         rate: l.rate, amount: l.amount, gst_bp: l.gst_bp, grade: l.grade, godown_id: l.godown_id, rack_id: l.rack_id }));
       if (p.kind === 'return') {
         stm.push(ins(c, 'yj_credit_note_prev', { id: newId('cnp'), cn_id: id, roll_id: l.roll_id, grade: l.roll.grade, godown_id: l.roll.godown_id, rack_id: l.roll.rack_id, finish_date: l.roll.finish_date }));
-        stm.push(upd(c, 'yj_rolls', l.roll_id, { status: 'free', grade: l.grade, godown_id: l.godown_id, rack_id: l.rack_id, sale_challan_id: null, finish_date: p.date }, "status='sold'"));
+        // back in finish stock with no booking: the old customer's (or order's) booking must not hide it from others
+        stm.push(upd(c, 'yj_rolls', l.roll_id, { status: 'free', grade: l.grade, godown_id: l.godown_id, rack_id: l.rack_id, sale_challan_id: null, booked_order_id: null, booked_party_id: null, finish_date: p.date }, "status='sold'"));
         stm.push(move(c, { date: p.date, item_type: 'roll', item_id: l.roll_id, from: 'sold', to: 'finish', mtr: l.mtr, quality_id: l.roll.quality_id, party_id: p.inv.customer_id,
           ref_type: 'credit_note', ref_id: id, doc_type: 'credit_note', doc_id: id, doc_no: no }));
         stm.push(upd(c, 'yj_sale_challan_items', l.challan_item_id, { returned_mtr: l.mtr }));
@@ -426,6 +528,18 @@ async function createCn(c) {
       { ledger: LED.ROUND_OFF, dr: ro > 0 ? ro : 0, cr: ro < 0 ? -ro : 0 },
       { ledger: LED.DEBTORS, party: p.inv.customer_id, cr: p.total }] }));
     if (p.bal_id && p.applied > 0) stm.push(alloc(c, { bill_id: p.bal_id, date: p.date, kind: 'credit_note', amount: p.applied, src_type: 'credit_note', src_id: id, src_no: no }));
+    // broker commission taken back: broker ledger, TDS payable, broker bill, TDS entry (all with src credit_note, so cancel removes them)
+    if (p.brk) {
+      const b = p.brk;
+      stm.push(ins(c, 'yj_credit_note_broker', { id: newId('cnb'), cn_id: id, invoice_id: p.inv.id, broker_id: b.broker_id, taxable: p.taxable, brokerage_rev: b.rev, tds_rev: b.tds_rev }));
+      if (b.rev > 0) {
+        stm.push(post(c, { date: p.date, vtype: 'Brokerage', vno: no, src_type: 'credit_note', src_id: id, narration: 'Brokerage taken back on credit note ' + no, lines: [
+          { ledger: LED.CREDITORS, party: b.broker_id, dr: b.net }, { ledger: LED.TDS_PAYABLE, dr: b.tds_rev }, { ledger: LED.BROKERAGE, cr: b.rev }] }));
+        if (b.applied > 0) stm.push(alloc(c, { bill_id: b.bill_id, date: p.date, kind: 'credit_note', amount: b.applied, src_type: 'credit_note', src_id: id, src_no: no }));
+        if (b.tds) stm.push(tdsEntry(c, { date: p.date, direction: 'payable', section: b.tds.section, party_id: b.broker_id, pan: b.tds.pan, base: -b.rev, rate_bp: b.tds.rate_bp,
+          amount: -b.tds_rev, src_type: 'credit_note', src_id: id, doc_no: no }));
+      }
+    }
     stm.push(audit(c, { action: 'add', screen: SCREEN_CN, tbl: 'yj_credit_notes', row_id: id, doc_no: no, new: { total: p.total, kind: p.kind, invoice: p.inv.invoice_no } }));
     return stm;
   });
@@ -439,6 +553,8 @@ async function setCnIrn(c) {
   if (cn.cancelled) throw err(409, 'Credit note is cancelled');
   const irn = V.str(c.body, 'irn', { req: true, max: 100, label: 'IRN' });
   if (!/^[A-Za-z0-9-]{8,100}$/.test(irn)) throw err(400, 'IRN is not valid: use the number from the e-invoice portal');
+  const other = await irnOwner(c.db, irn, cn.id);
+  if (other) throw err(409, 'This IRN is already on ' + other);
   const ack_no = V.str(c.body, 'ack_no', { max: 40, label: 'Ack no' }), ack_date = V.date(c.body, 'ack_date', {});
   await batch(c.db, [upd(c, 'yj_credit_notes', cn.id, { irn, ack_no: ack_no || null, ack_date: ack_date || null, irn_status: 'done' }),
     audit(c, { action: 'edit', screen: SCREEN_CN, tbl: 'yj_credit_notes', row_id: cn.id, doc_no: cn.cn_no, old: { irn_status: cn.irn_status }, new: { irn, irn_status: 'done' } })]);
@@ -459,7 +575,8 @@ async function cancelCn(c) {
   const backBy = new Map(back.map(x => [x.roll_id, x]));
   const stm = [
     upd(c, 'yj_credit_notes', cn.id, { cancelled: 1 }),
-    unpost(c, 'credit_note', cn.id), unalloc(c, 'credit_note', cn.id), unmove(c, 'credit_note', cn.id)
+    unpost(c, 'credit_note', cn.id), unalloc(c, 'credit_note', cn.id), unmove(c, 'credit_note', cn.id), untds(c, 'credit_note', cn.id),
+    ...(await orderMtrStatements(c, back.filter(b => b.challan_item_id).map(b => b.challan_item_id), 1))
   ];
   const prevBy = new Map((await all(c.db, 'SELECT * FROM yj_credit_note_prev WHERE cn_id=?', cn.id)).map(x => [x.roll_id, x]));
   for (const l of lines) {

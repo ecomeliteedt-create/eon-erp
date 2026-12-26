@@ -270,6 +270,8 @@
     const cust = txt(d, '[name=customer_id]');
     if (cust !== d._cust) { // customer changed: its unbilled challans and its defaults
       d._cust = cust; d._ovr = {}; d._chkKey = null;
+      // the defaults filled in for the old customer (or its broker) go; typed values stay
+      const auto = d._auto || {}; for (const n of Object.keys(auto)) { const el = d.querySelector('[name=' + n + ']'); if (el && el.value === auto[n]) el.value = ''; } d._auto = {};
       const ct = d.querySelector('[data-chlist]'), gs = d.querySelector('[data-gstin]');
       if (!cust) { ct.innerHTML = '<span class="note">Pick a customer first.</span>'; d._chs = []; gs.value = ''; renderGrid(d); totals(d, null); return; }
       const p = YJ.party(cust) || {};
@@ -280,7 +282,8 @@
       const want = pre.challan_ids || [];
       ct.innerHTML = d._chs.length ? d._chs.map((c, i) => `<label class="chk"><span><input type="checkbox" data-chk value="${esc(c.id)}" ${want.length ? (want.includes(c.id) ? 'checked' : '') : (i === 0 ? 'checked' : '')}> ${esc(c.challan_no)} · ${dmy(c.date)} · ${mt(c.mtr)} mtr</span></label>`).join('')
         : '<span class="note">No unbilled challan for this customer. Make a Sale Challan first.</span>';
-      if (p.broker_id) YJ.pickValue(d, 'broker_id', p.broker_id);
+      const chBroker = (d._chs.find(x => x.broker_id) || {}).broker_id || p.broker_id; // the challan's broker first, else the customer's
+      if (chBroker) YJ.pickValue(d, 'broker_id', chBroker);
       pre = { challan_ids: null };
     }
     const key = checkedIds(d).join(',');
@@ -304,9 +307,11 @@
     if (!ids.length) throw new Error('Tick at least one challan');
     const body = { challan_ids: ids, date: txt(d, '[name=date]'), broker_id: txt(d, '[name=broker_id]') || null, bank_id: txt(d, '[name=bank_id]') || null,
       terms: txt(d, '[name=terms]'), lr_no: txt(d, '[name=lr_no]'), vehicle: txt(d, '[name=vehicle]') };
-    const cd = txt(d, '[name=credit_days]'); if (cd !== '') body.credit_days = parseInt(cd, 10);
-    const ip = num(txt(d, '[name=interest_pct]'), 'Interest %', 'bp'); if (ip !== null) body.interest_bp = ip;
-    const bp = num(txt(d, '[name=brokerage_pct]'), 'Brokerage %', 'bp'); if (bp !== null) body.brokerage_bp = bp;
+    // a box still showing a default the screen filled in is not sent: the server works the default out again (customer / broker may have changed)
+    const auto = d._auto || {}, isAuto = n => auto[n] !== undefined && txt(d, '[name=' + n + ']') === auto[n];
+    const cd = txt(d, '[name=credit_days]'); if (cd !== '' && !isAuto('credit_days')) { if (!/^\d+$/.test(cd)) throw new Error('Credit days must be a whole number'); body.credit_days = parseInt(cd, 10); }
+    const ip = isAuto('interest_pct') ? null : num(txt(d, '[name=interest_pct]'), 'Interest %', 'bp'); if (ip !== null) body.interest_bp = ip;
+    const bp = isAuto('brokerage_pct') ? null : num(txt(d, '[name=brokerage_pct]'), 'Brokerage %', 'bp'); if (bp !== null) body.brokerage_bp = bp;
     body.groups = [...d.querySelectorAll('[data-line]')].map(tr => {
       const g = { key: tr.dataset.line }, rate = num(tr.querySelector('[data-f=rate]').value, 'Rate', 'paise'), disc = num(tr.querySelector('[data-f=disc]').value, 'Discount', 'paise');
       if (rate != null) g.rate = rate;   // blank = keep the challan rate
@@ -327,7 +332,9 @@
     if (seq !== d._seq) return;
     YJ.dlgError(d, '');
     // blank fields take the customer's defaults the server used
-    const set = (n, v) => { const el = d.querySelector('[name=' + n + ']'); if (el && el.value === '' && v != null) el.value = v; };
+    // a blank box takes the default; a box still showing the last default follows the new one (customer or broker changed)
+    const auto = d._auto || (d._auto = {});
+    const set = (n, v) => { const el = d.querySelector('[name=' + n + ']'); if (!el) return; const val = v == null ? '' : String(v); if (el.value === '' || el.value === auto[n]) { el.value = val; auto[n] = val; } };
     set('credit_days', p.credit_days); set('interest_pct', p.interest_bp != null ? YJ.inVal(p.interest_bp) : null);
     set('brokerage_pct', p.brokerage_bp ? YJ.inVal(p.brokerage_bp) : null);
     d.querySelector('[data-due]').value = p.due_date ? dmy(p.due_date) : '';
@@ -505,6 +512,7 @@
       </div>
       <p class="yjerr" data-err></p>
       <div class="foot"><div class="l yjtotals"><span>Rolls <b data-o="rolls">0</b></span> <span>Mtr <b data-o="mtr">0.00</b></span> <span>Taxable Rs <b data-o="tax">0.00</b></span> <span>GST Rs <b data-o="gst">0.00</b></span> <span>Total Rs <b data-o="tot">0.00</b></span></div>
+        <p class="note" data-o="brk" style="margin:4px 12px 0" hidden></p></div>
         <button type="button" data-close>Cancel</button><button type="button" class="b-grn" data-act="save">Save Credit Note</button></div>
     </form>`, { cls: 'big', onInput: d2 => { clearTimeout(d2._t); d2._t = setTimeout(() => credPreview(d2), 180); }, actions: { save: (b, dd) => YJ.busy(b, () => saveCredit(dd, pre)) } });
     d._invoiceId = pre.invoice_id;
@@ -548,9 +556,10 @@
   }
   function credTotals(d, p) {
     const o = k => d.querySelector(`[data-o="${k}"]`);
-    if (!p) { o('rolls').textContent = '0'; o('mtr').textContent = '0.00'; o('tax').textContent = '0.00'; o('gst').textContent = '0.00'; o('tot').textContent = '0.00'; o('gstline').textContent = '—'; o('gstsplit').textContent = ''; return; }
+    if (!p) { const bk0 = d.querySelector('[data-o="brk"]'); if (bk0) bk0.hidden = true; o('rolls').textContent = '0'; o('mtr').textContent = '0.00'; o('tax').textContent = '0.00'; o('gst').textContent = '0.00'; o('tot').textContent = '0.00'; o('gstline').textContent = '—'; o('gstsplit').textContent = ''; return; }
     o('rolls').textContent = p.roll_count; o('mtr').textContent = mt(p.mtr); o('tax').textContent = rs(p.taxable); o('gst').textContent = rs(p.tax || (p.cgst + p.sgst + p.igst)); o('tot').textContent = rs(p.total);
     o('gstline').textContent = 'Rs ' + rs(p.cgst + p.sgst + p.igst);
+    const bk = d.querySelector('[data-o="brk"]'); if (bk) { bk.hidden = !p.broker_commission_rev; bk.textContent = p.broker_commission_rev ? 'Broker commission taken back: Rs ' + rs(p.broker_commission_rev) + ' (TDS Rs ' + rs(p.broker_tds_rev || 0) + ' reversed too)' : ''; }
     o('gstsplit').textContent = p.igst ? `IGST Rs ${rs(p.igst)}` : `CGST Rs ${rs(p.cgst)} + SGST Rs ${rs(p.sgst)}`;
   }
   async function saveCredit(d, pre) {

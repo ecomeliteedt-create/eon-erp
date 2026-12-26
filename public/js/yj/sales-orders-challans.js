@@ -16,9 +16,10 @@
   const dateField = (name, val, req) => `<input type="date" name="${name}" value="${esc(val || '')}"${req ? ' required' : ''}>`;
   const act = (name, id, label, cls) => `<button class="${cls || ''}" data-act="${name}" data-id="${esc(id)}">${esc(label)}</button>`;
   const pillFor = r => YJ.status(r.status === 'cancelled' ? 'Cancelled' : ORDER_LABEL[r.status] || r.status);
-  const colourOpts = (cur) => [{ id: '', label: '—' }].concat((YJ.boot.colours || []).filter(x => x.active).map(x => ({ id: x.id, label: x.name })));
-  const designOpts = (cur) => [{ id: '', label: '—' }].concat((YJ.boot.designs || []).filter(x => x.active).map(x => ({ id: x.id, label: x.design_no + (x.name ? ' ' + x.name : '') })));
-  const qualityOpts = () => (YJ.boot.qualities || []).filter(x => x.active).map(x => ({ id: x.id, label: x.name }));
+  // a switched-off colour / design / quality stays in the list while an order line still uses it (else an edit drops it)
+  const colourOpts = (cur) => [{ id: '', label: '—' }].concat((YJ.boot.colours || []).filter(x => x.active || x.id === cur).map(x => ({ id: x.id, label: x.name })));
+  const designOpts = (cur) => [{ id: '', label: '—' }].concat((YJ.boot.designs || []).filter(x => x.active || x.id === cur).map(x => ({ id: x.id, label: x.design_no + (x.name ? ' ' + x.name : '') })));
+  const qualityOpts = (cur) => (YJ.boot.qualities || []).filter(x => x.active || x.id === cur).map(x => ({ id: x.id, label: x.name }));
   const paperRows = (rows, cols) => rows.map(r => `<tr>${cols.map(c => `<td class="${c.r ? 'r' : ''}">${esc(c.v(r))}</td>`).join('')}</tr>`).join('');
 
   /* ======================= SALES ORDERS ======================= */
@@ -76,7 +77,7 @@
         <div class="yjleft fgrid">
           <label>Order No <input value="${esc(isEdit ? o.order_no : 'Auto on save')}" readonly class="auto"></label>
           <label>Date ${dateField('date', isEdit ? o.date : YJ.today(), true)}</label>
-          <label class="w2">Customer <span data-n="cust">${YJ.partyPicker('customer_id', 'customer', cust, { placeholder: 'Search customer', required: true })}</span></label>
+          <label class="w2">Customer <span data-n="cust">${isEdit ? `<input readonly class="auto" value="${esc(o.customer_name || '')}" title="The customer of an order can not be changed">` : YJ.partyPicker('customer_id', 'customer', cust, { placeholder: 'Search customer', required: true })}</span></label>
           <label class="w2">Broker <span>${YJ.partyPicker('broker_id', 'broker', isEdit ? o.broker_id : '', { placeholder: 'Search broker' })}</span></label>
           <label>Delivery Date ${dateField('delivery_date', isEdit ? o.delivery_date : '', false)}</label>
           <label>धारा days (from master) <input data-n="credit" value="${esc(isEdit ? o.credit_days : '')}" readonly class="auto"></label>
@@ -100,8 +101,8 @@
       addline(b, dd) { readLines(dd); lines.push({ quality_id: '', colour_id: '', design_id: '', qty: 0, rate: 0, delivered: 0 }); paint(dd); },
       async save(b, dd) {
         const f = YJ.formData(dd);
-        const body = { date: f.date, customer_id: f.customer_id, broker_id: f.broker_id || null, delivery_date: f.delivery_date || null, remarks: f.remarks || '' };
-        if (!locked) { readLines(dd); body.lines = lines.filter(l => l.quality_id || l.qty || l.rate).map(l => ({ quality_id: l.quality_id, colour_id: l.colour_id || null, design_id: l.design_id || null, qty_mtr: l.qty, rate: l.rate })); }
+        const body = { date: f.date, customer_id: f.customer_id, broker_id: f.broker_id || null, delivery_date: f.delivery_date || null, remarks: f.remarks || '', ...(isEdit ? { updated_at: o.updated_at } : {}) };
+        if (!locked) { readLines(dd); if (lines.some(l => Number.isNaN(l.qty) || Number.isNaN(l.rate))) throw new Error('Qty and rate must be numbers, 0 or more'); body.lines = lines.filter(l => l.quality_id || l.qty || l.rate).map(l => ({ quality_id: l.quality_id, colour_id: l.colour_id || null, design_id: l.design_id || null, qty_mtr: l.qty, rate: l.rate })); }
         if (!isEdit && !body.customer_id) throw new Error('Choose a customer');
         await YJ.busy(b, async () => {
           const r = isEdit ? await YJ.put('sales-orders/' + o.id, body) : await YJ.post('sales-orders', body);
@@ -120,7 +121,7 @@
     function paint(dd) {
       const lockedRow = locked;
       YJ.$('[data-n="lines"]', dd).innerHTML = lines.map((l, i) => `<tr>
-        <td>${lockedRow ? esc(qName(l.quality_id)) : fieldSel('q', qualityOpts(), l.quality_id, 'Pick quality')}</td>
+        <td>${lockedRow ? esc(qName(l.quality_id)) : fieldSel('q', qualityOpts(l.quality_id), l.quality_id, 'Pick quality')}</td>
         <td>${lockedRow ? esc(YJ.colourName(l.colour_id)) : fieldSel('c', colourOpts(l.colour_id), l.colour_id)}</td>
         <td>${lockedRow ? esc(YJ.designName(l.design_id)) : fieldSel('d', designOpts(l.design_id), l.design_id)}</td>
         <td class="n"><input name="m" value="${l.qty ? YJ.inVal(l.qty) : ''}" data-t="mtr" style="width:100px;text-align:right" ${lockedRow ? 'readonly' : ''}></td>
@@ -135,7 +136,7 @@
       const f = YJ.formData(dd); cust = f.customer_id || cust;
       if (!locked) readLines(dd);
       const cu = cust ? YJ.party(cust) : null;
-      if (cu) { YJ.$('[data-n="credit"]', dd).value = cu.credit_days || 0; YJ.$('[data-n="interest"]', dd).value = YJ.inVal(cu.interest_bp || 0); }
+      if (cu) { YJ.$('[data-n="credit"]', dd).value = cu.credit_days || 0; YJ.$('[data-n="interest"]', dd).value = YJ.inVal(cu.interest_on ? cu.interest_bp || 0 : 0); }
       const q = lines.reduce((s, l) => s + (l.qty || 0), 0), a = lines.reduce((s, l) => s + calc1(l), 0);
       YJ.$('[data-o="qty"]', dd).textContent = C.plain2(q);
       if (YJ.$('[data-o="amt"]', dd)) YJ.$('[data-o="amt"]', dd).textContent = C.plain2(a);
@@ -143,7 +144,8 @@
     }
     ready = true; paint(d);
     // rate warnings come from the server on save; the customer picker sets the terms
-    d.addEventListener('change', e => { if (e.target.name === 'customer_id') { cust = e.target.value; recalc(d); } });
+    // the customer's default broker is shown (the save applies it when the broker box is blank)
+    d.addEventListener('change', e => { if (e.target.name === 'customer_id') { cust = e.target.value; const cu0 = YJ.party(cust); if (!isEdit && cu0 && cu0.broker_id) YJ.pickValue(d, 'broker_id', cu0.broker_id); recalc(d); } });
   }
 
   // order view: lines, booked rolls (unbook), challans, actions
@@ -235,6 +237,12 @@
       const v = e.target.value.trim().toLowerCase(); const hit = pool.find(r => r.roll_no.toLowerCase() === v || String(r.barcode || '').toLowerCase() === v);
       if (hit && !sel.has(hit.id)) { sel.add(hit.id); e.target.value = ''; }
       paint(); } });
+    // Enter on a roll number that is not in the list: say so (it was ignored without a word)
+    d.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.n === 'scan') {
+      e.preventDefault(); const typed = e.target.value.trim(); if (!typed) return;
+      const hit = pool.find(r => r.roll_no.toLowerCase() === typed.toLowerCase() || String(r.barcode || '').toLowerCase() === typed.toLowerCase());
+      YJ.dlgError(d, hit ? '' : 'Roll "' + typed + '" is not on this list: it is not free for this customer, or it is not of this order.');
+    } });
     paint();
   }
 
@@ -344,19 +352,35 @@
       const q = { customer_id: customer || '' }; if (sampleId) q.sample_id = sampleId;
       pool = (await YJ.get('sale-challans/rolls', q)).rows; paint(d);
     }
+    let orderBroker = '', autoBroker = '';
     async function loadOrderLines() {
-      orderLines = orderId ? (await YJ.get('sales-orders/' + orderId)).lines : [];
+      const ov = orderId ? await YJ.get('sales-orders/' + orderId) : null;
+      orderLines = ov ? ov.lines : []; orderBroker = ov && ov.order.broker_id || '';
+    }
+    // the save uses the order's broker, else the customer's default broker (a switched-off one is not used):
+    // the box shows that broker when the user has not typed one, so what is saved is what is on screen
+    function fillBroker() {
+      if (isEdit) return;
+      const h = YJ.$('input[type=hidden][name=broker_id]', d);
+      if (!h || (h.value && h.value !== autoBroker)) return;
+      const want = orderBroker || (customer && (YJ.party(customer) || {}).broker_id) || '', bp = want ? YJ.party(want) : null;
+      autoBroker = bp && bp.active ? want : '';
+      YJ.pickValue(d, 'broker_id', autoBroker);
     }
     setPickers();
     await loadOrders(); await loadOrderLines(); await loadPool();
-    ready = true;
+    ready = true; fillBroker();
 
     d.addEventListener('change', async e => {
       if (e.target.name === 'customer_id') {
         const next = e.target.value;
         if (items.length && !await YJ.confirm('Changing the customer clears the rolls picked so far. Continue?', { ok: 'Clear rolls' })) { YJ.pickValue(d, 'customer_id', prevCustomer); return; }
-        customer = next; prevCustomer = next; items = []; orderId = ''; orderLines = []; await loadOrders(); await loadPool(); paint(d); }
-      if (e.target.name === 'order_id') { orderId = e.target.value; await loadOrderLines(); paint(d); }
+        customer = next; prevCustomer = next; items = []; orderId = ''; orderLines = []; orderBroker = ''; await loadOrders(); await loadPool(); fillBroker(); paint(d); }
+      if (e.target.name === 'order_id') { orderId = e.target.value; await loadOrderLines(); fillBroker();
+        // rolls already picked take the order line's rate (or lose it when the order has no line for them)
+        items = items.map(i => { const line = orderId ? orderLines.find(l => l.quality_id === i.quality_id && (!l.colour_id || l.colour_id === i.colour_id) && (!l.design_id || l.design_id === i.design_id)) : null;
+          return { ...i, order_line_id: line ? line.id : null, rate: line ? line.rate : i.rate, not_in_order: !!orderId && !line }; });
+        paint(d); }
     });
     d.addEventListener('input', e => {
       const t = e.target;
@@ -379,13 +403,14 @@
       items.push({ roll_id: r.id, roll_no: r.roll_no, quality_id: r.quality_id, colour_id: r.colour_id, design_id: r.design_id, mtr: r.mtr, rate: line ? line.rate : (r.rate_hint || 0), cost: r.cost_rate, order_line_id: line ? line.id : null, not_in_order: !!orderId && !line });
       YJ.dlgError(d, ''); paint(d);
     }
-    function readRates(dd) { YJ.$$('tbody[data-n="items"] tr', dd).forEach((tr, i) => { const inp = tr.querySelector('[name=rate]'); if (inp && items[i]) items[i].rate = paiseIn(inp.value); }); }
+    // a blank rate box keeps the rate the roll already has (a godown user does not see rates)
+    function readRates(dd) { if (orderId) return; /* an order sets the rates: no rate boxes to read */ YJ.$$('tbody[data-n="items"] tr', dd).forEach((tr, i) => { const inp = tr.querySelector('[name=rate]'); if (inp && items[i] && String(inp.value).trim() !== '') items[i].rate = paiseIn(inp.value); }); }
     function paint(dd) {
       if (!YJ.$('[data-n="items"]', dd)) return;
       // picker list: free rolls and rolls booked to this customer, filtered by the search box
       const q = (YJ.$('[data-n="psearch"]', dd).value || '').trim().toLowerCase(), taken = new Set(items.map(i => i.roll_id));
       const pr = pool.filter(r => !taken.has(r.id) && (!q || [r.roll_no, r.barcode, r.quality_name, r.colour_name, r.design_no].join(' ').toLowerCase().includes(q)));
-      YJ.$('[data-n="pcount"]', dd).textContent = pr.length + ' rolls available';
+      YJ.$('[data-n="pcount"]', dd).textContent = pr.length + ' rolls available' + (pr.length > 300 ? ' · 300 shown: type roll no or quality to find the rest' : '');
       YJ.$('[data-n="picker"]', dd).innerHTML = pr.length ? `<table><thead><tr><th>Roll No</th><th>Quality / Colour / Design</th><th class="n">Mtr</th><th class="n">Age</th><th>Status</th><th></th></tr></thead><tbody>${pr.slice(0, 300).map(r => `<tr><td>${esc(r.roll_no)}</td><td>${esc(qcd(r.quality_name, r.colour_name, r.design_no))}</td><td class="n">${mtrTxt(r.mtr)}</td><td class="n">${r.age}</td><td>${YJ.status(r.status === 'booked' ? 'Booked' : r.status === 'sample' ? 'Sample' : 'Free')}</td><td><button data-add="${esc(r.id)}">Add</button></td></tr>`).join('')}</tbody></table>`
         : `<p class="c note" style="padding:14px">${customer || sampleId ? 'No roll free for this customer. Free rolls and rolls booked to this customer show here.' : 'Pick the customer first.'}</p>`;
       YJ.$('[data-n="items"]', dd).innerHTML = items.length ? items.map((i, n) => `<tr class="${i.not_in_order ? 'rt-red' : ''}"><td>${esc(i.roll_no)}</td><td>${esc(qcd(YJ.qualityName(i.quality_id), YJ.colourName(i.colour_id), YJ.designName(i.design_id)))}${i.not_in_order ? ' <span class="note" style="color:var(--red)">not on this order</span>' : ''}</td>
@@ -407,9 +432,10 @@
       const f = YJ.formData(dd);
       if (!f.customer_id) throw new Error('Choose a customer');
       if (!items.length) throw new Error('Pick at least one roll');
-      if (!orderId) { const bad = items.find(i => !i.rate); if (bad) throw new Error('Rate is needed for roll ' + bad.roll_no); }
-      const body = { date: f.date, customer_id: f.customer_id, order_id: f.order_id || null, ship_to: f.ship_to || '', transport_id: f.transport_id || null, lr_no: f.lr_no || '', vehicle: f.vehicle || '', broker_id: f.broker_id || null, eway_no: f.eway_no || '', remarks: f.remarks || '',
-        items: items.map(i => ({ roll_id: i.roll_id, rate: orderId ? 0 : i.rate })), sample_id: sampleId || null };
+      if (items.some(i => Number.isNaN(i.rate))) throw new Error('Rate must be a number, 0 or more');
+      if (!orderId) { const bad = items.find(i => i.rate !== undefined && !i.rate); if (bad) throw new Error('Rate is needed for roll ' + bad.roll_no); }
+      const body = { ...(isEdit ? { updated_at: h.updated_at } : {}), date: f.date, customer_id: f.customer_id, order_id: f.order_id || null, ship_to: f.ship_to || '', transport_id: f.transport_id || null, lr_no: f.lr_no || '', vehicle: f.vehicle || '', broker_id: f.broker_id || null, eway_no: f.eway_no || '', remarks: f.remarks || '',
+        items: items.map(i => ({ roll_id: i.roll_id, ...(orderId ? { rate: 0 } : i.rate !== undefined ? { rate: i.rate } : {}) })), sample_id: sampleId || null };
       await YJ.busy(b, async () => {
         const r = isEdit ? await YJ.put('sale-challans/' + h.id, body) : await YJ.post('sale-challans', body);
         YJ.closeDialog();
