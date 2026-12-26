@@ -21,6 +21,8 @@ const WRITE = ['owner', 'accountant', 'sales'];
 const ACCT = ['owner', 'accountant'];
 const SCREEN_INV = 'Sales Invoices', SCREEN_CN = 'Sale Returns / Credit Note';
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
+// an e-way Bill number is the 12-digit number from the portal (same check as the e-way save)
+const ewayNo = b => { const v = V.str(b, 'eway_no', { max: 20, label: 'E-way Bill no' }); if (v && !/^[0-9]{12}$/.test(v)) throw err(400, 'E-way Bill no must be 12 digits'); return v; };
 
 /* ---------- shared reads ---------- */
 // challans with their items (rolls). Only unbilled, not cancelled challans unless all: true
@@ -121,7 +123,7 @@ async function prepareInvoice(c, b) {
     due_date: calc.dueDate(date, credit_days), brokerage_bp, brokerage, tds,
     lr_no: V.str(b, 'lr_no', { max: 40, label: 'LR no' }), vehicle: V.str(b, 'vehicle', { max: 40, label: 'Vehicle' }),
     terms: V.str(b, 'terms', { max: 2000, label: 'Terms' }), remarks: V.str(b, 'remarks', { max: 500, label: 'Remarks' }),
-    eway_no: V.str(b, 'eway_no', { max: 20, label: 'E-way Bill no' }),
+    eway_no: ewayNo(b),
     credit: cr,
     warnings: cr.ok ? [] : cr.reasons
   };

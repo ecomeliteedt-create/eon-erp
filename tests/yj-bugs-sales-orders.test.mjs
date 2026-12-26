@@ -111,4 +111,13 @@ await test('YJS-013 moving or unlinking a challan returns its metres to the old 
   eq(yj.q1('SELECT delivered_mtr FROM yj_sales_orders WHERE id=?', oB.body.id).delivered_mtr, 0, 'order B gives the metres back when the challan has no order');
 });
 
+// ---- YJS-016: a challan e-way Bill number is 12 digits ----
+await test('YJS-016 a challan refuses an e-way Bill number that is not 12 digits', async () => {
+  const [r] = await rolls(1);
+  const bad = await api('POST', 'sale-challans', { customer_id: S.custX, date: TODAY, eway_no: 'ABC-not-a-number', items: [{ roll_id: r.id, rate: 8400 }] }, 'acc');
+  eq(bad.status, 400, 'text e-way number must be refused: ' + JSON.stringify(bad.body));
+  const good = await api('POST', 'sale-challans', { customer_id: S.custX, date: TODAY, eway_no: '123456789012', items: [{ roll_id: r.id, rate: 8400 }] }, 'acc');
+  eq(good.status, 200, JSON.stringify(good.body));
+});
+
 done();

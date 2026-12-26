@@ -153,6 +153,7 @@ async function saveChallan(c, mode, old, b) {
   const brokerIn = V.id(b, 'broker_id');
   const shipTo = V.str(b, 'ship_to', { max: 200, label: 'Ship-to' }), lr = V.str(b, 'lr_no', { max: 40, label: 'LR No' }), vehicle = V.str(b, 'vehicle', { max: 40 });
   const eway = V.str(b, 'eway_no', { max: 40, label: 'E-way Bill No' }), remarks = V.str(b, 'remarks', { max: 300 });
+  if (eway && !/^[0-9]{12}$/.test(eway)) throw err(400, 'E-way Bill No must be 12 digits');
   const raw = V.arr(b, 'items', { req: true, max: 300, label: 'Rolls' });
   await checkLock(c, date); if (old) await checkLock(c, old.date);
 
