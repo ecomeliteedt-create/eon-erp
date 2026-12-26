@@ -106,6 +106,8 @@ export function gstSplit({ taxable, gstBp, fromState, toState }) {
   if (inter) { const igst = pctOf(taxable, gstBp); return { cgst: 0, sgst: 0, igst, tax: igst, inter: true }; }
   const half = mulDiv(taxable, gstBp, 20000); return { cgst: half, sgst: half, igst: 0, tax: half * 2, inter: false };
 }
+// GST on a taxable amount for a popup preview: the same figure the server saves (intra-state: CGST and SGST rounded each, summed)
+export function gstTotal(taxable, gstBp, inter = false) { return inter ? pctOf(taxable, gstBp) : 2 * mulDiv(taxable, gstBp, 20000); }
 // to the rupee, half away from zero (same for plus and minus amounts)
 export function roundOff(amount) { const a = Math.abs(amount), r0 = Math.floor((a + 50) / 100) * 100, r = amount < 0 ? -r0 : r0; return { rounded: r, diff: r - amount }; }
 

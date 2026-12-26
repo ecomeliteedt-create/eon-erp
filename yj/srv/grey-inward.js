@@ -340,10 +340,18 @@ async function billRemove(c) {
   if (adj) throw err(409, 'Bill ' + pb.bill_no + ' has a payment or note adjusted against it (' + (adj.src_no || 'entry') + '): remove that first.');
   const dn = await first(c.db, 'SELECT dn_no FROM yj_debit_notes WHERE bill_id = ? AND cancelled = 0 LIMIT 1', pb.id);
   if (dn) throw err(409, 'Debit note ' + dn.dn_no + ' is made on bill ' + pb.bill_no + ': cancel the debit note first.');
+  // the bill may have set a rate other than the inward rate: take the inward rate back (and the grey value of the mill challans that carry it)
+  const wbl = await first(c.db, 'SELECT inward_rate FROM yj_weaver_bill_lots WHERE bill_id = ? AND lot_id = ?', pb.id, lot.id);
+  const back = wbl && wbl.inward_rate != null && wbl.inward_rate !== lot.rate ? wbl.inward_rate : null;
+  const rateStmts = back == null ? [] : [
+    stmt(c.db, 'UPDATE yj_mill_challan_items SET rate = ?, updated_by = ?, updated_at = ? WHERE lot_id = ? AND tp_id IS NOT NULL', back, c.u.id, c.now, lot.id),
+    stmt(c.db, `UPDATE yj_mill_challans SET grey_value = (SELECT COALESCE(SUM((i.mtr * i.rate + 50) / 100), 0) FROM yj_mill_challan_items i WHERE i.challan_id = yj_mill_challans.id), updated_by = ?, updated_at = ?
+      WHERE id IN (SELECT DISTINCT challan_id FROM yj_mill_challan_items WHERE lot_id = ?)`, c.u.id, c.now, lot.id)];
   await batch(c.db, [
     upd(c, 'yj_purchase_bills', pb.id, { cancelled: 1 }, 'cancelled = 0'),
     unpost(c, 'purchase_bill', pb.id), cancelBill(c, 'weaver_bill', pb.id), untds(c, 'purchase_bill', pb.id),
-    upd(c, 'yj_grey_lots', lot.id, { bill_status: 'pending', bill_id: null }),
+    upd(c, 'yj_grey_lots', lot.id, { bill_status: 'pending', bill_id: null, ...(back == null ? {} : { rate: back }) }),
+    rateStmts,
     audit(c, { action: 'cancel', screen: SCREEN, tbl: 'yj_purchase_bills', row_id: pb.id, doc_no: pb.bill_no, old: { lot_no: lot.lot_no, taxable: pb.taxable, total: pb.total, tds: pb.tds, net_payable: pb.net_payable }, note: 'Bill removed from ' + lot.lot_no + ': ' + reason })
   ]);
   return { id: lot.id, lot_no: lot.lot_no, bill_status: 'pending' };

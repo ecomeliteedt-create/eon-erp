@@ -104,9 +104,9 @@
             <label>Bill Status <select name="bill_status" data-calc="bill"${dis}><option value="received" ${billStatus === 'received' ? 'selected' : ''}>Bill Received</option><option value="pending" ${billStatus === 'pending' ? 'selected' : ''}>Bill Pending</option></select></label>
             <label>Invoice No <input name="bill_no" value="${esc(bill.bill_no || L.bill_no || L.note_bill_no || '')}" data-calc="inv"${ro}></label>
             <label>Invoice Date <input type="date" name="bill_date" value="${esc(bill.bill_date || L.bill_date || L.note_bill_date || L.date || o.date)}" data-calc="invdate"${ro}></label>
-            <label>HSN <input value="${esc(o.hsn || '')}" readonly class="auto"></label>
+            <label>HSN <input value="${esc(o.hsn || '')}" readonly class="auto" data-hsn></label>
             <label>Purchase Type <select name="purchase_type"><option>Grey Purchase</option></select></label>
-            <label>GST % <input value="${esc(o.gstText || '')}" readonly class="auto"></label>
+            <label>GST % <input value="${esc(o.gstText || '')}" readonly class="auto" data-gstp></label>
             <label>Payment Terms: धारा days <input name="credit_days" data-t="int" value="${esc(String(L.payment_terms || L.note_credit_days || o.credit_days || 0))}" data-calc="dhara"${ro}></label>
             <label>Round Off (Rs) <input name="round_off" data-t="money" inputmode="decimal" value="${esc(bill.round_off != null ? YJ.inVal(bill.round_off) : (L.note_round_off ? YJ.inVal(L.note_round_off) : ''))}" data-calc="round"${ro}></label>
             <label class="chk"><span><input type="checkbox" name="auto_post" ${posted ? 'checked disabled' : 'checked'}> Auto-post purchase entry</span></label>
@@ -142,9 +142,13 @@
     const o = k => $(`[data-o="${k}"]`, d); if (!o('tp')) return;
     o('tp').textContent = rows.filter(tr => ($('[name=tp_no]', tr).value || '').trim()).length;
     o('mtr').textContent = YJ.mtr(tot);
+    // the HSN and GST % boxes follow the quality the user picks (they were fixed at the value the popup opened with)
+    const qSel = $('[name=quality_id]', d), qNow = qSel ? qSel.value : '';
+    const qPick = qualityOf(qNow);
+    if (qPick && qNow !== d.dataset.q0) { d.dataset.q0 = qNow; const h = $('[data-hsn]', d), g = $('[data-gstp]', d); if (h) h.value = qPick.hsn || ''; if (g) g.value = YJ.pct(qPick.gst_bp); }
     const rateEl = $('[name=rate]', d); if (!rateEl) return;
     const rate = C.toPaise(rateEl.value) || 0, q = qualityOf($('[name=quality_id]', d).value);
-    const gstBp = q ? q.gst_bp : 500, taxable = C.amt(tot, rate), gst = C.pctOf(taxable, gstBp);
+    const gstBp = q ? q.gst_bp : 500, taxable = C.amt(tot, rate), gst = C.gstTotal(taxable, gstBp);
     const rf = $('[name=round_off]', d), round = rf ? (C.toPaise(rf.value) || 0) : 0;
     const billRecv = ($('[name=bill_status]', d) || {}).value === 'received';
     const invd = $('[name=bill_date]', d).value, days = parseInt($('[name=credit_days]', d).value || '0', 10) || 0;
@@ -183,6 +187,7 @@
         })
       }
     });
+    if (dlg && !dlg.dataset.q0) { const qs = dlg.querySelector('[name=quality_id]'); dlg.dataset.q0 = qs ? qs.value : ''; }
     recalc(dlg);
     return dlg;
   }

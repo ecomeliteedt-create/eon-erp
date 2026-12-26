@@ -118,7 +118,7 @@ async function view(c) {
   const q = raw.quality_id ? await first(c.db, 'SELECT hsn, unit, width FROM yj_qualities WHERE id=?', raw.quality_id) : null;
   const who = await first(c.db, 'SELECT by_name, note FROM yj_audit WHERE tbl=? AND row_id=? AND action=? ORDER BY at DESC LIMIT 1', 'yj_mill_challans', raw.id, 'cancel');
   const locked = !!(raw.cancelled || t.receipts || t.bills || raw.bill_id || raw.status !== 'open');
-  return { challan: stripMoney(c, { ...row, hsn: (q && q.hsn) || '', unit: (q && q.unit) || 'MTR', width: (q && q.width) || '', cancel_note: who ? who.note : '', cancelled_by: who ? who.by_name : '' }, MONEY),
+  return { eway_limit: (await c.settings()).eway_limit, challan: stripMoney(c, { ...row, hsn: (q && q.hsn) || '', unit: (q && q.unit) || 'MTR', width: (q && q.width) || '', cancel_note: who ? who.note : '', cancelled_by: who ? who.by_name : '' }, MONEY),
     items: stripMoney(c, items, ['rate']), receipts, mill: m || null,
     cost: money && !raw.cancelled ? await millCost(c.db, raw.id) : null,
     process_est: money ? calc.amt(row.sent_mtr, raw.rate) : undefined,

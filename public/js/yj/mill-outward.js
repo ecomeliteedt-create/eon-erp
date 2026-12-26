@@ -204,7 +204,7 @@
       $('[data-tplist]', d).hidden = re; $('[data-relist]', d).hidden = !re;
       $('[data-listtitle]', d).textContent = re ? 'Re-process: rolls back from checking or finish stock' : 'TP Selection List (grey stock)';
       $('[data-lotfilter]', d).closest('label').hidden = re;
-      const pick = $$('[data-tpchk]', d).filter(x => x.checked && !x.closest('tr').hidden && (x.closest('tbody').hasAttribute('data-relist') === re));
+      const pick = $$('[data-tpchk]', d).filter(x => x.checked && (x.closest('tbody').hasAttribute('data-relist') === re)); // the lot filter only hides rows: ticks stay
       const mtrSum = pick.reduce((s, x) => s + Number(x.dataset.mtr), 0);
       const valSum = pick.reduce((s, x) => s + C.amt(Number(x.dataset.mtr), Number(x.dataset.rate)), 0);
       const rateV = YJ.formData(d).rate;
@@ -224,7 +224,7 @@
     YJ.dialog(html, { cls: 'big', onInput: recalc, actions: {
       save: async (b, d) => YJ.busy(b, async () => {
         const fd = YJ.formData(d), type = $('[data-mtype]', d).value;
-        const ids = $$('[data-tpchk]', d).filter(x => x.checked && !x.closest('tr').hidden && (x.closest('tbody').hasAttribute('data-relist') === (type === 'reprocess'))).map(x => x.value);
+        const ids = $$('[data-tpchk]', d).filter(x => x.checked && (x.closest('tbody').hasAttribute('data-relist') === (type === 'reprocess'))).map(x => x.value);
         const body = { date: fd.date, mill_id: fd.mill_id, process_id: fd.process_id, type, vehicle: fd.vehicle, driver: fd.driver, eway_no: fd.eway_no, expected_date: fd.expected_date,
           colour_instr: fd.colour_instr, instructions: fd.instructions };
         if (money) { if (fd.allowed_shortage_bp != null) body.allowed_shortage_bp = fd.allowed_shortage_bp; if (fd.rate != null) body.rate = fd.rate; }
@@ -243,7 +243,8 @@
   async function printChallan(id) {
     const v = await YJ.get('mill-challans/' + encodeURIComponent(id)), c = v.challan, m = v.mill || {};
     const rows = v.items.map((i, n) => `<tr><td>${n + 1}</td><td>${esc(i.tp_no ? 'TP ' + i.tp_no : i.roll_no || '')}</td><td>${esc(i.lot_no || i.rfd_lot_no || '')}</td><td>${esc(i.weaver_name || '')}</td><td class="r">${mt(i.mtr)}</td></tr>`).join('');
-    const eway = c.eway_no ? '' : (c.grey_value > 5000000 ? '<p class="mo-warn" style="color:#b00">E-way Bill No is missing: grey value above Rs 50,000.</p>' : '');
+    const lim = v.eway_limit || 5000000;
+    const eway = c.eway_no ? '' : (c.grey_value > lim ? `<p class="mo-warn" style="color:#b00">E-way Bill No is missing: grey value above Rs ${rs(lim)}.</p>` : '');
     const paper = `<div class="paper">
       ${YJ.paperHead('Mill Outward Challan')}
       <div class="pp-meta"><div><div class="pp-lbl">To (mill)</div><div class="pp-party">${esc(m.name || '')}</div><div>${esc([m.address, m.city, m.pin].filter(Boolean).join(', '))}</div><div>${m.gstin ? 'GSTIN: ' + esc(m.gstin) : ''}${m.state ? ' · ' + esc(m.state) : ''}</div></div>

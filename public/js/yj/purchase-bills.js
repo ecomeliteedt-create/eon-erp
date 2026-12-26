@@ -151,18 +151,34 @@
           <td class="n">${YJ.mtr(l.total_mtr)}<div class="note">@ ${YJ.rate(l.rate)}</div></td>
           <td class="n"><input class="pb-mtr" name="mtr" data-t="mtr" value="${YJ.inVal(l.total_mtr)}" aria-label="Bill Mtr ${esc(l.lot_no)}"></td></tr>`).join('');
       const rate = root.querySelector('[name=rate]'); if (rate) rate.value = YJ.inVal(first.rate);
+      const gstIn = root.querySelector('[name=gst_bp]'); if (gstIn && first.gst_bp != null) gstIn.value = YJ.pct(first.gst_bp).replace('%', '').trim();
       recalc(root, list);
     }, 0);
     return d;
   }
 
+  // TDS (194Q) of the bill being typed comes from the server (the same answer the save uses); net payable = bill - TDS
+  async function footTds(d, c) {
+    const on = !!(d.querySelector('[name=tds_on]') || {}).checked, o = k => d.querySelector(`[data-pbo="${k}"]`);
+    const seq = d._tdsSeq = (d._tdsSeq || 0) + 1;
+    let tds = 0, note = '';
+    if (on && c.w && c.taxable > 0) {
+      const iso = (d.querySelector('[name=bill_date]') || {}).value || YJ.today();
+      const t = await YJ.get('weaver-bills/tds-check', { weaver_id: c.w, date: iso, taxable: c.taxable, exclude: d.dataset.billId || '' });
+      tds = t.applies ? t.amount : 0; note = t.applies ? `${t.section} ${YJ.pct(t.bp)} · TDS Rs ${money(tds)}` : 'TDS does not apply (below the threshold)';
+    }
+    if (seq !== d._tdsSeq) return;
+    if (o('tds')) o('tds').textContent = money(tds);
+    if (o('net')) o('net').textContent = money(c.bill - tds);
+    if (o('tdsnote')) o('tdsnote').textContent = note;
+  }
   // lots of one weaver, picked rows and the bill figures (preview; the server computes the saved figures)
   function calcBill(d) {
     const w = (d.querySelector('[data-pbw]') || {}).value;
     const rows = $$('[data-pblots] tr', d).filter(r => r.dataset.w === w && $('[name=pick]', r).checked);
     const billH = rows.reduce((s, r) => s + (C.toMtr($('[name=mtr]', r).value) || 0), 0), inwH = rows.reduce((s, r) => s + (+r.dataset.inw || 0), 0);
     const rateP = C.toPaise(($('[name=rate]', d) || {}).value || '') || 0, taxable = C.amt(billH, rateP), bp = C.toBp(($('[name=gst_bp]', d) || {}).value || '5') || 0;
-    const gst = C.pctOf(taxable, bp), ro = C.toPaise(($('[name=round_off]', d) || {}).value || '') || 0;
+    const gst = C.gstTotal(taxable, bp), ro = C.toPaise(($('[name=round_off]', d) || {}).value || '') || 0;
     return { w, rows, billH, inwH, rateP, taxable, gst, ro, bill: taxable + gst + ro, mtrDiff: rows.length && billH !== inwH };
   }
   function recalc(d, list) {
@@ -180,6 +196,7 @@
     if (o('mtr')) o('mtr').textContent = YJ.mtr(c.billH);
     if (o('tax')) o('tax').textContent = money(c.taxable); if (o('gst')) o('gst').textContent = money(c.gst);
     if (o('ro')) o('ro').textContent = money(c.ro); if (o('bill')) o('bill').textContent = money(c.bill);
+    footTds(d, c);
     const warn = d.querySelector('[data-pbwarn]'), lines = [];
     if (c.mtrDiff) lines.push(`<p class="note" style="margin:0;${RED}">Bill के meter ${YJ.mtr(c.billH)} और inward के meter ${YJ.mtr(c.inwH)} अलग हैं। Save पर पूछेगा।</p>`);
     if (lot && c.rateP && c.rateP !== lot.rate) lines.push(`<p class="note" style="margin:0">Bill का rate inward के rate (${YJ.rate(lot.rate)}) से अलग है: ${esc(lot.lot_no)} की cost इस rate से सुधरेगी।</p>`);
@@ -374,10 +391,9 @@
     let mtr = 0, amount = 0;
     if (WEAVER_KINDS.includes(k) && picks.length) {
       picks.forEach(r => { const m = short ? (C.toMtr($('[name=short]', r).value) || 0) : +r.dataset.mtr; mtr += m; amount += C.amt(m, rate); });
-      if (k === 'rate_diff') { amount = 0; }
     } else { mtr = C.toMtr(d.querySelector('[name=mtr]').value) || 0; amount = C.toPaise(d.querySelector('[name=amount]').value) || 0; }
     if (k === 'rate_diff' && !picks.length) amount = C.amt(mtr, rate);
-    const gst = C.pctOf(amount, gstBp), tot = amount + gst;
+    const gst = C.gstTotal(amount, gstBp), tot = amount + gst;
     const o = d.querySelector('[data-dntot]');
     if (o) o.innerHTML = `<span>Mtr <b>${YJ.mtr(mtr)}</b></span> <span>Amount Rs <b>${money(amount)}</b></span> <span>GST Rs <b>${money(gst)}</b></span> <span>Total Rs <b>${money(tot)}</b></span>`;
   }
@@ -385,7 +401,7 @@
     const v = YJ.formData(d), k = v.kind, weaver = WEAVER_KINDS.includes(k);
     const picks = $$('[data-dntps] tr[data-tp]', d).filter(r => $('[name=pick]', r).checked);
     const body = { date: v.date, kind: k, party_id: v.party_id, remarks: v.remarks || '', eway_no: v.eway_no || '', gst_bp: v.gst_bp };
-    if (weaver) { body.lot_id = v.lot_id; body.rate = v.rate || 0; body.lines = picks.map(r => ({ tp_id: r.dataset.tp, mtr: k === 'short' ? C.toMtr($('[name=short]', r).value) : undefined })); if (k === 'rate_diff') { body.mtr = C.toMtr(v.mtr) || 0; } }
+    if (weaver) { body.lot_id = v.lot_id; body.rate = v.rate || 0; body.lines = picks.map(r => ({ tp_id: r.dataset.tp, mtr: k === 'short' ? C.toMtr($('[name=short]', r).value) : undefined })); if (k === 'rate_diff') { body.mtr = v.mtr || 0; } }
     else { body.amount = v.amount; body.mtr = v.mtr; const ref = (v.ref || ''), i = ref.indexOf(':'); if (i > 0) { body.ref_type = ref.slice(0, i); body.ref_id = ref.slice(i + 1); } }
     if (k === 'mill_shortage' || k === 'job_shortage') { const sel = d.querySelector('[data-dnref]'); const billOpt = sel && sel.selectedOptions[0]; if (billOpt && billOpt.dataset.bill) body.bill_id = billOpt.dataset.bill; }
     try {
