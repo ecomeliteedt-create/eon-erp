@@ -77,7 +77,7 @@ for (const width of [1890, 1440, 1100]) {
   const l2 = await box(p, '#yjPerLbl');
   check('phone: the period dates share the Search row', l2 && l2.r <= s.x && Math.abs(l2.cy - s.cy) <= 4 && l2.x >= 0, { l2, s });
   check('phone: menu bar fits the screen', m.x >= 0 && m.r <= 390 && (await p.evaluate(() => document.documentElement.scrollWidth)) <= 390, m);
-  check('phone: bottom bar has Yamuna Ji, Chat, More', JSON.stringify(await p.$$eval('#bnav a', a => a.filter(x => x.getClientRects().length).map(x => x.id))) === '["bnYj","bnChat","bnMore"]', await p.$$eval('#bnav a', a => a.filter(x => x.getClientRects().length).map(x => x.id || x.dataset.t)));
+  check('phone: bottom bar has Yamuna Ji, Chat, Tasks, More', JSON.stringify(await p.$$eval('#bnav a', a => a.filter(x => x.getClientRects().length).map(x => x.id))) === '["bnYj","bnChat","bnTasks","bnMore"]', await p.$$eval('#bnav a', a => a.filter(x => x.getClientRects().length).map(x => x.id || x.dataset.t)));
   await p.click('#bnMore'); check('phone: More has Search', (await p.textContent('#mnGrid')).includes('Search'));
   check('phone: no page errors', !b.errors.length, b.errors); await b.close(); }
 console.log(bad ? bad + ' FAILED' : 'ALL PASS'); process.exit(bad ? 1 : 0);

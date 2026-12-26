@@ -383,7 +383,9 @@ if (typeof MN_IC === 'object') MN_IC.chat = '💬';
   if (m) m.addEventListener('click', () => setTimeout(() => { const b = document.querySelector('#mnGrid [data-mt="chat"]'), n = tcUnread(); if (b && n && !b.querySelector('.tcn')) b.insertAdjacentHTML('beforeend', `<b class="tcn">${n > 99 ? '99+' : n}</b>`); }, 0)); }
 HOOKS.push(() => {
   // phone: Chat sits in the bottom bar when there is room (a user with few screens); otherwise it is in More, and More carries the unread count
-  const a = $('bnChat'); if (a) { const others = [...document.querySelectorAll('#bnav a[data-t]')].filter(x => x !== a && !x.classList.contains('hide')).length; a.classList.toggle('hide', !tabOK('chat') || others > 4); }
+  const a = $('bnChat'); if (a) { const others = [...document.querySelectorAll('#bnav a[data-t]')].filter(x => x !== a && x.id !== 'bnTasks' && !x.classList.contains('hide')).length; a.classList.toggle('hide', !tabOK('chat') || others > 4); }
+  // phone: Tasks sits after Chat when the bar has room (same rule as Chat; Tasks is not counted against Chat, EDP or Yamuna Ji)
+  const t = $('bnTasks'); if (t) { const others = [...document.querySelectorAll('#bnav a[data-t]')].filter(x => x !== t && !x.classList.contains('hide')).length; t.classList.toggle('hide', !tabOK('tasks') || others > 4); }
   const on = tcOn();
   if (on && !TC.on) { TC.on = true; TC.fails = 0; tcPoll(); }
   else if (!on && TC.on) { TC.on = false; clearTimeout(TC.t); TC.v = 0; TC.chats = {}; TC.M = {}; TC.open = ''; TC.first = true; }

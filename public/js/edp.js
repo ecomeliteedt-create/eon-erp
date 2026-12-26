@@ -297,4 +297,4 @@ $('edpBody').addEventListener('click', async e => {
 addEventListener('pagehide', () => { if (EDP.W && EDP.W.dirty) edpDraftSave(EDP.W); });
 /* phone: the EDP link sits in the bottom bar only for a user with few other screens there (an EDP-only user); everyone else uses More */
 if (typeof MN_IC === 'object') MN_IC.edp = '📝';
-HOOKS.push(() => { [['bnEdp', 'edp'], ['bnYj', 'yamuna']].forEach(([id, t]) => { const a = $(id); if (!a) return; const others = [...document.querySelectorAll('#bnav a[data-t]')].filter(x => !['bnEdp', 'bnYj', 'bnChat'].includes(x.id) && !x.classList.contains('hide')).length; a.classList.toggle('hide', !tabOK(t) || others > 2); }); });
+HOOKS.push(() => { [['bnEdp', 'edp'], ['bnYj', 'yamuna']].forEach(([id, t]) => { const a = $(id); if (!a) return; const others = [...document.querySelectorAll('#bnav a[data-t]')].filter(x => !['bnEdp', 'bnYj', 'bnChat', 'bnTasks'].includes(x.id) && !x.classList.contains('hide')).length; a.classList.toggle('hide', !tabOK(t) || others > 2); }); });
