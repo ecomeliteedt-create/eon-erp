@@ -60,7 +60,7 @@ const TYPE = {
   out: { n: 'Dispatch', pre: () => SET().outPre || 'DISP-', party: 'Customer / party', ref: 'Order reference no.', rate: 'sale', fac: 'stock', btn: 'b-org' },
   sret: { n: 'Sales return', pre: () => 'RET-', party: 'Customer', ref: 'Order / return no.', rate: 'sale', fac: 'input', cond: true, btn: 'b-ind', reason: ['Size issue', 'Damaged / defect', 'Not as shown', 'Quality issue', 'RTO (not delivered)', 'Customer changed mind', 'Other'] },
   pret: { n: 'Purchase return', pre: () => 'PR-', party: 'Vendor', ref: 'Debit note no.', rate: 'buy', fac: 'stock', btn: 'b-ind', reason: ['Defective', 'Wrong item', 'Excess quantity', 'Quality issue', 'Other'] },
-  tr: { n: 'Transfer', pre: () => 'TR-', fac: 'stock', to: true, btn: 'b-ind' },
+  tr: { n: 'Transfer', pre: () => 'TR-', fac: 'stock', to: true, rate: 'value' /* value per piece (cost by default), before tax: for GST on a transfer to another state */, btn: 'b-ind' },
   dmg: { n: 'Damage', pre: () => 'DMG-', fac: 'stock', btn: 'b-ind', reason: ['Stain / dirty', 'Torn / stitching', 'Colour fade', 'QC fail', 'Other'] },
   conv: { n: 'SKU change', pre: () => 'SC-', fac: 'stock', conv: true, btn: 'b-ind', reason: ['New style number (new photos)', 'Wrong SKU / label', 'Size change', 'Other'] },
   adj: { n: 'Adjustment', pre: () => 'ADJ-', fac: 'any', signed: true, btn: 'b-ind', reason: ['Physical count', 'Found extra', 'Lost / missing', 'Sample used', 'Other'] },
@@ -155,6 +155,10 @@ const lineRates = t => { const tp = D.txnprice[t.id] || {}, rates = tp.rates || 
 const gstOf = (p, rate, incl) => { const S = SET(); if (S.gstSlab !== false) { const lim = +S.gstLim || 2500, tx = incl ? (+rate || 0) / 1.05 : +rate || 0; return tx <= lim ? 5 : 18; } return +((p && p.gst != null && p.gst !== '') ? p.gst : S.gst ?? 5) || 0; };
 const valMethod = () => SET().val || 'last';
 const saleCost = (t, i, l) => { const c = V.cogs && V.cogs[t.id + '|' + i]; return c != null ? c : unitCost(l.pid, l.size); };
+/* A transfer between facilities: 'i' = different states (a supply, IGST), 'c' = same state under another GSTIN (CGST+SGST), '' = same state and same GSTIN (no GST). */
+const trSupply = (a, b) => { const S = SET(), st = n => String(facInfo(n).state || S.state || '').trim().toLowerCase(), gn = n => String(facInfo(n).gstin || S.gstin || '').trim().toUpperCase(), sa = st(a), sb = st(b), ga = gn(a), gb = gn(b); return sa && sb && sa !== sb ? 'i' : ga && gb && ga !== gb ? 'c' : ''; };
+/* Tax on transfer lines [{ pid, qty, rate, loc, to }]. The value on a transfer line is always before tax, whatever the sales "rates include GST" setting says. */
+const trTax = lines => { const o = { tx: 0, c: 0, i: 0, sup: 0, noVal: 0, g: new Set() }; (lines || []).forEach(l => { const k = trSupply(l.loc, l.to); if (!k) return; o.sup++; if (!(+l.rate > 0)) { o.noVal++; return; } const g = gstOf(D.products[l.pid], +l.rate, false), tx = Math.abs(+l.qty || 0) * +l.rate; o.g.add(g); o.tx += tx; if (k === 'i') o.i += tx * g / 100; else o.c += tx * g / 200; }); o.total = o.tx + 2 * o.c + o.i; return o; };
 const unitCost = (pid, s) => { const k = pid + '|' + s, m = valMethod(); if (m === 'fifo' && V.fifoUnit[k] != null) return V.fifoUnit[k]; /* a layer at 0 is a real cost: no fallback to the catalog */ const v = m === 'wavg' ? V.wavg[k] : m === 'fifo' ? undefined : V.last[k]; return v || buyOf(pid, s); };
 
 function derive() {

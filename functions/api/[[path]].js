@@ -288,7 +288,7 @@ const hideMoney = (col, data, u) => {
   const o = JSON.parse(data);
   if (col === 'po' || col === 'tags') { if (Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l[col === 'po' ? 'rate' : 'r']; }); }
   else if (col === 'products') { delete o.sale; delete o.mrp; }
-  else if (col === 'txns') { if (o.type === 'out' && Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l.rate; }); }
+  else if (col === 'txns') { if ((o.type === 'out' || o.type === 'tr' /* a transfer value is the item's cost */) && Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l.rate; }); }
   else if (col === 'so') { if (Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l.rate; }); }
   else delete o[col === 'returns' ? 'amt' : 'rate'];
   return JSON.stringify(o);
@@ -609,6 +609,7 @@ function priceBad(col, d, was) {
   } else if (Array.isArray(d.lines)) { // challans and orders: the rate on each line
     const wl = Array.isArray(w.lines) ? w.lines : [];
     if (d.lines.some((l, i) => l && !(wl[i] && wl[i].rate === l.rate) && rateBad(l.rate))) return 'A rate must be a number, 0 or more';
+    if (col === 'txns' && d.type === 'tr' && d.lines.some((l, i) => l && !(wl[i] && wl[i].rate === l.rate) && l.rate > 1e7)) return 'The transfer value is too large. Check the number.'; // value per piece: optional, 0 to 1 crore
   }
   return null;
 }
@@ -833,6 +834,9 @@ async function write(u, env, request) {
         // R170: the rate is never taken from what this device sent (any positive number was accepted): the rate the line had, or the product's sale price
         { const p = O('products|' + l.pid), sp = p && p.sale; l.rate = had != null ? had : +(sp && typeof sp === 'object' ? sp[l.size] : sp) || 0; } });
     }
+    // Transfer value (cost by default): a user without "see prices" never sets it. A line keeps the value it had (same item and size, in order); a new line gets none.
+    if (o.col === 'txns' && d.type === 'tr' && Array.isArray(d.lines)) { const q = {}; if (w && w.type === 'tr') (w.lines || []).forEach(l => { if (l) (q[l.pid + '|' + l.size] = q[l.pid + '|' + l.size] || []).push(l.rate); });
+      d.lines.forEach(l => { if (!l || typeof l !== 'object') return; const a = q[l.pid + '|' + l.size], had = a && a.length ? a.shift() : undefined; if (had != null) l.rate = had; else delete l.rate; }); }
   }
   // Someone else saved this record after this device read it: refuse, so their change is not lost.
   for (const o of ops) {
