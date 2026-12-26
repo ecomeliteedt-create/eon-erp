@@ -470,11 +470,22 @@ async function rmView(c) {
     moves: stripMoney(c, list, ['rate', 'amount']) };
 }
 
+// one raw material name, one row (capital and small letters count as the same); HSN as in the masters: 4, 6 or 8 digits
+async function rmUnique(db, name, exceptId) {
+  const r = await first(db, 'SELECT id FROM yj_rm_items WHERE lower(name) = lower(?)', name);
+  if (r && r.id !== exceptId) throw err(409, 'Item "' + name + '" is already there');
+}
+function rmHsn(b) {
+  const h = V.str(b, 'hsn', { max: 8, label: 'HSN' });
+  if (h && !/^\d{4}(\d{2})?(\d{2})?$/.test(h)) throw err(400, 'HSN must be 4, 6 or 8 digits');
+  return h;
+}
 async function rmNew(c) {
   need(c, 'owner', 'accountant');
   const b = c.body, name = V.str(b, 'name', { req: true, max: 80, label: 'Item name' }), unit = V.str(b, 'unit', { max: 12, label: 'Unit' }) || 'KG';
-  const hsn = V.str(b, 'hsn', { max: 12, label: 'HSN' }), gst_bp = V.int(b, 'gst_bp', { max: 3000, label: 'GST' }), min_qty = V.int(b, 'min_qty', { max: 1e10, label: 'Minimum quantity' });
+  const hsn = rmHsn(b), gst_bp = V.int(b, 'gst_bp', { max: 3000, label: 'GST' }), min_qty = V.int(b, 'min_qty', { max: 1e10, label: 'Minimum quantity' });
   const opening = V.int(b, 'opening_qty', { max: 1e10, label: 'Opening quantity' }), date = V.date(b, 'date', { def: c.today });
+  await rmUnique(c.db, name, null);
   await checkLock(c, date);
   const id = newId('rm'), st = [ins(c, 'yj_rm_items', { id, name, unit, hsn: hsn || null, gst_bp, min_qty, active: 1 })];
   if (opening > 0) st.push(ins(c, 'yj_rm_moves', { id: newId('rmm'), date, item_id: id, type: 'in', qty: opening, rate: 0, amount: 0, remarks: 'Opening stock' }));
@@ -487,9 +498,9 @@ async function rmEdit(c) {
   need(c, 'owner', 'accountant');
   const item = await mustGet(c.db, 'yj_rm_items', c.p.id, 'Item');
   const b = c.body, set = {};
-  if (b.name != null) set.name = V.str(b, 'name', { req: true, max: 80, label: 'Item name' });
+  if (b.name != null) { set.name = V.str(b, 'name', { req: true, max: 80, label: 'Item name' }); await rmUnique(c.db, set.name, item.id); }
   if (b.unit != null) set.unit = V.str(b, 'unit', { req: true, max: 12, label: 'Unit' });
-  if (b.hsn != null) set.hsn = V.str(b, 'hsn', { max: 12, label: 'HSN' }) || null;
+  if (b.hsn != null) set.hsn = rmHsn(b) || null;
   if (b.gst_bp != null) set.gst_bp = V.int(b, 'gst_bp', { max: 3000, label: 'GST' });
   if (b.min_qty != null) set.min_qty = V.int(b, 'min_qty', { max: 1e10, label: 'Minimum quantity' });
   if (b.active != null) set.active = V.bool(b, 'active');

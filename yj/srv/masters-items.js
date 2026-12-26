@@ -12,7 +12,7 @@ export const GRADES = [{ id: 'fresh', name: 'Fresh' }, { id: 'second', name: 'Se
 const GST_MAX = 2800; // 28%
 const TERM_DOCS = ['invoice', 'sale_challan', 'mill_challan', 'job_challan'];
 
-const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
+const clean = s => String(s || '').replace(/[\x00-\x1F\x7F]+/g, ' ').replace(/\s+/g, ' ').trim();   // control characters (a stray bell, tab or newline) are spaces
 const hsnOk = h => /^\d{4}(\d{2})?(\d{2})?$/.test(h);
 function hsnIn(b, o = {}) { const h = V.str(b, 'hsn', { max: 8, label: 'HSN', req: o.req }); if (h && !hsnOk(h)) throw err(400, 'HSN must be 4, 6 or 8 digits'); return h; }
 const gstIn = (b, def) => V.int(b, 'gst_bp', { max: GST_MAX, def, label: 'GST %' });
@@ -177,6 +177,7 @@ async function bankAdd(c) {
   const row = await bankIn(c, null), id = newId('bk'), ledger_id = newId('led');
   const lname = await freeLedgerName(c.db, bankLedgerName(row.bank_name, row.ac_no));
   const op = openingIn(c.body);
+  if (op.opening_dr || op.opening_cr) await checkOpeningLock(c);   // a new opening moves the balance of a locked period too
   await batch(c.db, [
     ins(c, 'yj_ledgers', { id: ledger_id, name: lname, group_id: 'G_BANK', kind: 'bank', opening_dr: op.opening_dr, opening_cr: op.opening_cr, system: 0, active: 1 }),
     row.on_invoice ? stmt(c.db, 'UPDATE yj_banks SET on_invoice=0 WHERE on_invoice=1') : null, // one bank is printed on the invoice
@@ -275,6 +276,8 @@ async function groupDel(c) {
 
 /* ---------- ledgers ---------- */
 // Opening balance: one side only (Dr or Cr), whole paise.
+// the opening of a ledger / bank is a figure of the first day of the books: it is locked with the period
+async function checkOpeningLock(c) { const s = await c.settings(); if (s.lock_date && s.books_start && s.books_start <= s.lock_date) throw err(423, 'Period is locked up to ' + calc.dmy(s.lock_date) + '. The opening balance cannot be changed.'); }
 function openingIn(b) {
   const opening_dr = V.int(b, 'opening_dr', { max: 1e13, label: 'Opening Dr' }), opening_cr = V.int(b, 'opening_cr', { max: 1e13, label: 'Opening Cr' });
   if (opening_dr && opening_cr) throw err(400, 'Opening balance is either Dr or Cr, not both');
@@ -306,6 +309,7 @@ async function ledgerIn(c, old) {
 const L_COLS = ['name', 'group_id', 'opening_dr', 'opening_cr', 'gst_on', 'tds_on', 'kind'];
 async function ledgerAdd(c) {
   const row = await ledgerIn(c, null), id = newId('led');
+  if (row.opening_dr || row.opening_cr) await checkOpeningLock(c);
   await batch(c.db, [ins(c, 'yj_ledgers', { id, ...row, system: 0, active: 1 }), audit(c, { action: 'add', screen: 'Ledger & Groups', tbl: 'yj_ledgers', row_id: id, doc_no: row.name, new: row })]);
   return { id };
 }
