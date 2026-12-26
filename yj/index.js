@@ -73,7 +73,7 @@ const coreRoutes = [
   ['GET', 'files/:id', async c => {
     const f = await mustGet(c.db, 'yj_files', c.p.id, 'File');
     if (c.u.perm && !has(c.u.perm, fileScreens(f.ref_type))) throw err(403, 'Your role has no right to see this file');
-    const bin = Uint8Array.from(atob(f.data.replace(/\s/g, '')), ch => ch.charCodeAt(0));
+    let bin; try { bin = Uint8Array.from(atob(String(f.data || '').replace(/\s/g, '')), ch => ch.charCodeAt(0)); } catch (e) { return failJson(422, 'This file is damaged and cannot be shown'); }
     const safe = /^(image\/(png|jpeg|webp|gif)|application\/pdf)$/.test(f.mime || '') ? f.mime : 'application/octet-stream';
     return new Response(bin, { headers: { 'content-type': safe, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff', 'content-disposition': (safe === 'application/octet-stream' ? 'attachment' : 'inline') + '; filename="file"', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
   }]
