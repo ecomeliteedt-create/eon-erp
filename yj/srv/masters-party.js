@@ -265,11 +265,14 @@ async function partySave(c) {
   const r = cleanParty(c, b, old, ctx), id = old ? old.id : newId('pt'), st = [], row = { ...r, id };
   if (old && b.updated_at != null && Number(b.updated_at) !== old.updated_at) throw err(409, 'This party was changed by someone else. Open it again.');
   st.push(old ? upd(c, 'yj_parties', id, r) : ins(c, 'yj_parties', row));
+  // process rates are only kept for a Mill or a Jobber: when that role goes, the rates go too, and the edit log keeps them
+  const priorRates = old ? await ratesOf(c.db, id) : [], dropsRates = !!old && priorRates.length > 0 && !(row.is_mill || row.is_jobber);
   if (b.rates !== undefined) st.push(await rateStmts(c, id, b.rates || [], row));
   else if (old && !(row.is_mill || row.is_jobber)) st.push(stmt(c.db, 'DELETE FROM yj_party_rates WHERE party_id=?', id));
   let op = null;
   if (b.openings !== undefined) { op = await openingStmts(c, row, b.openings || [], !old); st.push(op.st); }
   const diff = {}, was = {}; if (old) for (const k of Object.keys(r)) if ((old[k] == null ? '' : old[k]) !== (r[k] == null ? '' : r[k])) { diff[k] = r[k]; was[k] = old[k]; }
+  if (dropsRates) was.process_rates = priorRates.map(x => ({ process_name: x.process_name, rate: x.rate, basis: x.basis }));
   st.push(audit(c, { action: old ? 'edit' : 'add', screen: 'Party Master', tbl: 'yj_parties', row_id: id, doc_no: r.name, old: old ? was : null, new: old ? diff : r,
     note: op && (op.added || op.changed || op.removed) ? `Opening bills: ${op.added} added, ${op.changed} changed, ${op.removed} removed` : null }));
   try { await batch(c.db, st); }
