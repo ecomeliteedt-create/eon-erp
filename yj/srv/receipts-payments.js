@@ -221,6 +221,7 @@ async function cancel(c, vt) {
   const reason = V.str(c.body, 'reason', { req: true, max: 200, label: 'Reason' });
   const ch = await first(c.db, 'SELECT * FROM yj_cheques WHERE voucher_id=?', v.id);
   if (ch && ch.status === 'cleared') throw err(409, 'The cheque is already cleared. Use Cheque Return instead');
+  if (ch && ch.deposit_date) await checkLock(c, ch.deposit_date);
   const st = reverse(c, v, ch);
   st.push(upd(c, 'yj_vouchers', v.id, { status: 'cancelled', on_account: 0 }));
   if (ch) st.push(upd(c, 'yj_cheques', ch.id, { status: 'returned', return_date: c.today, return_reason: 'Voucher cancelled: ' + reason }));
@@ -291,6 +292,9 @@ async function returnCheque(c) {
   if (!LIVE.includes(v.status)) throw err(409, 'This entry is ' + v.status);
   const b = c.body, date = V.date(b, 'return_date', { req: true, label: 'Return date' });
   await checkLock(c, date);
+  // the reversal takes the receipt's own postings back: its date and the deposit date must be open too
+  await checkLock(c, v.date);
+  if (ch.deposit_date) await checkLock(c, ch.deposit_date);
   const reason = V.str(b, 'reason', { req: true, max: 200, label: 'Reason' });
   const charges = V.int(b, 'bank_charges', { min: 0, label: 'Bank charges' });
   const st = reverse(c, v, ch);

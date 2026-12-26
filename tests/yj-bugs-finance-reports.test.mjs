@@ -75,4 +75,31 @@ await test('YJF payment edit: the debit note already used by this payment is off
   eq(d.left, 200000, 'left for this payment = its own use added back');
 });
 
+await test('YJF statement: interest already billed on an interest debit note is not added again to the payable total', async () => {
+  const inv = await yj.fx.invoice({ customer_id: S.custX, taxable: 3000000, date: '2026-05-01', credit_days: 30, interest_bp: 150 });
+  const note = await yj.api('POST', 'interest/notes', { party_id: S.custX, date: '2026-12-20', bill_ids: [inv.bill_id], remarks: 'probe stmt' }, 'acc');
+  eq(note.status, 200);
+  const st = await api('GET', `outstanding/statement?party_id=${S.custX}&asOn=2026-12-20`, undefined, 'owner');
+  eq(st.status, 200);
+  const billRow = st.body.bills.find(b => b.id === inv.bill_id);
+  eq(billRow ? billRow.interest : 0, 0, 'the billed invoice carries no interest still to bill');
+  eq(st.body.totals.interest, 0, 'statement interest total = not yet billed');
+  eq(st.body.totals.payable, st.body.totals.pending, 'payable = pending bills (the note is already in pending)');
+});
+
+await test('YJF cheque return: a bounced cheque whose receipt sits in a locked period is refused (the locked entry must not change)', async () => {
+  const inv = await yj.fx.invoice({ customer_id: S.custX, taxable: 1500000, date: '2026-09-01' });
+  const r = await yj.api('POST', 'receipts', { date: '2026-11-10', party_id: S.custX, mode: 'cheque', cheque_no: 'CHQ-PROBE-LK', cheque_date: '2026-11-10', bank_id: S.bank,
+    amount: inv.total, bills: [{ bill_id: inv.bill_id, adj: inv.total }] }, 'owner');
+  eq(r.status, 200);
+  const ck = q1('SELECT id FROM yj_cheques WHERE voucher_id=?', r.body.id);
+  await core.batch(yj.db, [core.setSetting(yj.c(), 'lock_date', '2026-11-30')]);
+  const before = q1("SELECT COUNT(*) AS n FROM yj_gl WHERE src_type='voucher' AND src_id=?", r.body.id).n;
+  const ret2 = await yj.api('POST', 'cheques/' + ck.id + '/return', { return_date: '2026-12-10', reason: 'Funds short', bank_charges: 0 }, 'owner');
+  eq(ret2.status, 423, 'returning a cheque of a locked receipt is refused');
+  eq(q1('SELECT status FROM yj_vouchers WHERE id=?', r.body.id).status, 'posted', 'receipt still posted');
+  eq(q1("SELECT COUNT(*) AS n FROM yj_gl WHERE src_type='voucher' AND src_id=?", r.body.id).n, before, 'ledger lines of the locked receipt unchanged');
+  await core.batch(yj.db, [core.setSetting(yj.c(), 'lock_date', '2000-01-01')]);
+});
+
 done();
