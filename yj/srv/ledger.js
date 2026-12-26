@@ -37,18 +37,19 @@ async function compute(c, q) {
   const db = c.db, from = q.from, to = q.to, isParty = !!q.party_id;
   if (!isParty && !q.ledger_id) throw err(400, 'Choose a party or a ledger');
   if (from > to) throw err(400, 'From date must not be after To date');
-  const acc = isParty ? await partyAccount(db, q.party_id) : await ledgerAccount(db, q.ledger_id);
-  const col = isParty ? 'party_id' : 'ledger_id', id = acc.id;
-
-  const ob = await first(db, `SELECT COALESCE(SUM(dr),0) AS dr, COALESCE(SUM(cr),0) AS cr FROM yj_gl WHERE ${col}=? AND date<?`, id, from);
-  const opening = (isParty ? 0 : acc.opening_fixed) + ob.dr - ob.cr;
-
+  // the account, its opening figures, its lines and (for a party) its bills are asked for together: one trip (was four to six, one
+  // after the other). The id asked for is the account's id (mustGet finds it by that id or answers "not found").
+  const col = isParty ? 'party_id' : 'ledger_id', id = isParty ? q.party_id : q.ledger_id;
+  const [acc, ob, lines, bl] = await Promise.all([isParty ? partyAccount(db, q.party_id) : ledgerAccount(db, q.ledger_id),
+    first(db, `SELECT COALESCE(SUM(dr),0) AS dr, COALESCE(SUM(cr),0) AS cr FROM yj_gl WHERE ${col}=? AND date<?`, id, from),
   // one line per ledger line of this account in the period; particulars = the other side(s) of the same entry
-  const lines = await all(db, `SELECT g.id, g.entry_id, g.date, g.vtype, g.vno, g.narration, g.dr, g.cr, g.src_type, g.src_id,
+    all(db, `SELECT g.id, g.entry_id, g.date, g.vtype, g.vno, g.narration, g.dr, g.cr, g.src_type, g.src_id,
       (SELECT GROUP_CONCAT(x.nm, ', ') FROM (SELECT COALESCE(op.name, ol.name) AS nm FROM yj_gl o
          LEFT JOIN yj_ledgers ol ON ol.id=o.ledger_id LEFT JOIN yj_parties op ON op.id=o.party_id
          WHERE o.entry_id=g.entry_id AND o.id<>g.id) x) AS particulars
-    FROM yj_gl g WHERE g.${col}=? AND g.date>=? AND g.date<=? ORDER BY g.date, g.rowid`, id, from, to);
+    FROM yj_gl g WHERE g.${col}=? AND g.date>=? AND g.date<=? ORDER BY g.date, g.rowid`, id, from, to),
+    isParty ? all(db, 'SELECT * FROM yj_bills WHERE party_id=? AND cancelled=0 AND doc_date<=? ORDER BY due_date, doc_date, doc_no', id, to) : null]);
+  const opening = (isParty ? 0 : acc.opening_fixed) + ob.dr - ob.cr;
   let run = opening, dr = 0, cr = 0, nDr = 0, nCr = 0;
   const rows = lines.map(r => {
     run += r.dr - r.cr; dr += r.dr; cr += r.cr; if (r.dr) nDr++; if (r.cr) nCr++;
@@ -61,7 +62,6 @@ async function compute(c, q) {
   // bill-wise view (parties only): every bill still open or dated in the period, with the adjustments made up to "to"
   let bills = [], billsPending = 0;
   if (isParty) {
-    const bl = await all(db, 'SELECT * FROM yj_bills WHERE party_id=? AND cancelled=0 AND doc_date<=? ORDER BY due_date, doc_date, doc_no', id, to);
     const al = bl.length ? await allIn(db, 'SELECT * FROM yj_allocs WHERE date<=? AND bill_id IN (??) ORDER BY date, created_at, rowid', bl.map(b => b.id), to) : [];
     const by = new Map(); for (const a of al) { if (!by.has(a.bill_id)) by.set(a.bill_id, []); by.get(a.bill_id).push(a); }
     for (const b of bl) {
@@ -86,9 +86,9 @@ async function show(c) {
   const q = c.q, party_id = V.id(q, 'party_id'), ledger_id = V.id(q, 'ledger_id');
   if (!party_id && !ledger_id) throw err(400, 'Choose a party or a ledger');
   const from = V.date(q, 'from', { req: true, label: 'From date' }), to = V.date(q, 'to', { req: true, label: 'To date' });
-  const r = await compute(c, { party_id, ledger_id, from, to });
-  // the number the next balance letter will get (shown on the letter; taken only when the letter is saved)
-  const fy = calc.fyOf(c.today), nx = await first(c.db, 'SELECT next FROM yj_ledger_letter_seq WHERE fy=?', fy);
+  // the number the next balance letter will get (shown on the letter; taken only when the letter is saved): asked together with the ledger
+  const fy = calc.fyOf(c.today);
+  const [r, nx] = await Promise.all([compute(c, { party_id, ledger_id, from, to }), first(c.db, 'SELECT next FROM yj_ledger_letter_seq WHERE fy=?', fy)]);
   return { ...r, letter_next: letterNo(fy, nx ? nx.next : 1) };
 }
 

@@ -49,15 +49,14 @@ async function refreshCost(c, challanIds) {
 const payOf = r => { const st = r.cancelled ? 'Cancelled' : r.pending <= 0 ? 'Paid' : r.paid > 0 ? 'Part Paid' : 'Unpaid'; return st; };
 
 async function billRows(c, where, args) {
-  const rows = await all(c.db, `SELECT b.*, p.name AS mill_name, p.msme AS msme, p.msme_agreement AS msme_agreement, p.phone AS phone,
+  const [rows, s] = await Promise.all([all(c.db, `SELECT b.*, p.name AS mill_name, p.msme AS msme, p.msme_agreement AS msme_agreement, p.phone AS phone,
       (SELECT GROUP_CONCAT(ch.challan_no, ', ') FROM yj_purchase_bill_links l JOIN yj_mill_challans ch ON ch.id=l.ref_id WHERE l.bill_id=b.id AND l.ref_type='mill_challan') AS challans,
       (SELECT COUNT(*) FROM yj_purchase_bill_links l WHERE l.bill_id=b.id AND l.ref_type='mill_challan') AS challan_count,
       (SELECT y.id FROM yj_bills y WHERE y.doc_type='mill_bill' AND y.doc_id=b.id LIMIT 1) AS open_bill_id,
       (SELECT COALESCE(SUM(a.amount),0) FROM yj_allocs a JOIN yj_bills y ON y.id=a.bill_id WHERE y.doc_type='mill_bill' AND y.doc_id=b.id AND a.kind<>'debit_note') AS paid,
       (SELECT COALESCE(SUM(a.amount),0) FROM yj_allocs a JOIN yj_bills y ON y.id=a.bill_id WHERE y.doc_type='mill_bill' AND y.doc_id=b.id) AS adjusted,
       (SELECT COALESCE(SUM(y.amount),0) FROM yj_bills y WHERE y.doc_type='mill_bill' AND y.doc_id=b.id) AS open_amount
-    FROM yj_purchase_bills b LEFT JOIN yj_parties p ON p.id=b.party_id WHERE b.type='mill' AND ${where} ORDER BY b.bill_date DESC, b.created_at DESC`, ...args);
-  const s = await c.settings();
+    FROM yj_purchase_bills b LEFT JOIN yj_parties p ON p.id=b.party_id WHERE b.type='mill' AND ${where} ORDER BY b.bill_date DESC, b.created_at DESC`, ...args), c.settings()]);
   return rows.map(r => { const pending = r.cancelled ? 0 : r.open_amount - r.adjusted, x = { ...r, gst: r.cgst + r.sgst + r.igst, pending };
     x.pay_status = payOf(x);
     x.msme_due = r.msme ? calc.addDays(r.bill_date, r.msme_agreement ? s.msme_days : s.msme_days_no_agreement) : null;
@@ -67,13 +66,15 @@ async function billRows(c, where, args) {
 async function listBills(c) {
   if (!canMoney(c.u)) throw err(403, 'Your role (' + c.u.role + ') cannot see bills');
   const from = V.date(c.q, 'from', { req: true }), to = V.date(c.q, 'to', { req: true });
-  const rows = await billRows(c, 'b.bill_date BETWEEN ? AND ?', [from, to]);
-  const live = rows.filter(r => !r.cancelled), m0 = c.today.slice(0, 8) + '01';
-  const month = await first(c.db, "SELECT COALESCE(SUM(total),0) AS t, COUNT(*) AS n FROM yj_purchase_bills WHERE type='mill' AND cancelled=0 AND bill_date BETWEEN ? AND ?", m0, c.today);
-  const unbilled = (await millSummary(c.db, {})).filter(r => !r.bill_id);
-  const dn = await first(c.db, "SELECT COALESCE(SUM(total),0) AS t, COUNT(*) AS n FROM yj_debit_notes WHERE kind='mill_shortage' AND cancelled=0 AND date BETWEEN ? AND ?", from, to);
-  const pay = await first(c.db, `SELECT COALESCE(SUM(y.amount - (SELECT COALESCE(SUM(a.amount),0) FROM yj_allocs a WHERE a.bill_id=y.id)),0) AS t,
-      COUNT(*) AS n FROM yj_bills y WHERE y.doc_type='mill_bill' AND y.cancelled=0 AND y.amount > (SELECT COALESCE(SUM(a.amount),0) FROM yj_allocs a WHERE a.bill_id=y.id)`);
+  const m0 = c.today.slice(0, 8) + '01';
+  // the bills, the month figure, the challans without a bill, the debit notes and what is still to pay: asked for together (one trip)
+  const [rows, month, sums, dn, pay] = await Promise.all([billRows(c, 'b.bill_date BETWEEN ? AND ?', [from, to]),
+    first(c.db, "SELECT COALESCE(SUM(total),0) AS t, COUNT(*) AS n FROM yj_purchase_bills WHERE type='mill' AND cancelled=0 AND bill_date BETWEEN ? AND ?", m0, c.today),
+    millSummary(c.db, {}),
+    first(c.db, "SELECT COALESCE(SUM(total),0) AS t, COUNT(*) AS n FROM yj_debit_notes WHERE kind='mill_shortage' AND cancelled=0 AND date BETWEEN ? AND ?", from, to),
+    first(c.db, `SELECT COALESCE(SUM(y.amount - (SELECT COALESCE(SUM(a.amount),0) FROM yj_allocs a WHERE a.bill_id=y.id)),0) AS t,
+      COUNT(*) AS n FROM yj_bills y WHERE y.doc_type='mill_bill' AND y.cancelled=0 AND y.amount > (SELECT COALESCE(SUM(a.amount),0) FROM yj_allocs a WHERE a.bill_id=y.id)`)]);
+  const live = rows.filter(r => !r.cancelled), unbilled = sums.filter(r => !r.bill_id);
   return { rows, unbilled: unbilled.map(r => ({ id: r.id, challan_no: r.challan_no, date: r.date, mill_id: r.mill_id, mill_name: r.mill_name, quality_name: r.quality_name, process_name: r.process_name, status: r.status,
       sent_mtr: r.sent_mtr, received_mtr: r.received_mtr, balance_mtr: r.balance_mtr, short_mtr: r.short_mtr, short_bp: r.short_bp, allowed_shortage_bp: r.allowed_shortage_bp, over: r.over, dn_amount: r.dn_amount, rate: r.rate, rate_basis: r.rate_basis, days: r.days,
       expected: calc.amt(r.rate_basis === 'finish' ? r.received_mtr : r.sent_mtr, r.rate) })),
@@ -305,22 +306,21 @@ async function cancelBillRoute(c) {
 const lockId = (type, rollId, jobReceiptId) => type === 'job' ? rollId + ':' + jobReceiptId : rollId;
 
 async function pendingLots(db) {
-  const mill = await all(db, `SELECT 'mill' AS type, r.id AS receipt_id, r.rfd_lot_no AS lot_no, r.date, r.godown_id, r.rack_id, ch.id AS challan_id, ch.challan_no, ch.mill_id AS party_id, p.name AS party_name,
+  const [mill, job] = await Promise.all([all(db, `SELECT 'mill' AS type, r.id AS receipt_id, r.rfd_lot_no AS lot_no, r.date, r.godown_id, r.rack_id, ch.id AS challan_id, ch.challan_no, ch.mill_id AS party_id, p.name AS party_name,
       COALESCE(MIN(ro.quality_id), ch.quality_id) AS quality_id, COUNT(*) AS rolls, SUM(ro.received_mtr) AS received_mtr
     FROM yj_rolls ro JOIN yj_rfd_receipts r ON r.id=ro.receipt_id JOIN yj_mill_challans ch ON ch.id=r.challan_id LEFT JOIN yj_parties p ON p.id=ch.mill_id
-    WHERE ro.status='checking' AND ro.grade IS NULL AND r.cancelled=0 GROUP BY r.id ORDER BY r.date, r.rfd_lot_no`);
-  const job = await all(db, `SELECT 'job' AS type, jr.id AS receipt_id, jr.receipt_no AS lot_no, jr.date, jr.godown_id, jr.rack_id, jc.id AS challan_id, jc.challan_no, jc.jobber_id AS party_id, p.name AS party_name,
+    WHERE ro.status='checking' AND ro.grade IS NULL AND r.cancelled=0 GROUP BY r.id ORDER BY r.date, r.rfd_lot_no`),
+    all(db, `SELECT 'job' AS type, jr.id AS receipt_id, jr.receipt_no AS lot_no, jr.date, jr.godown_id, jr.rack_id, jc.id AS challan_id, jc.challan_no, jc.jobber_id AS party_id, p.name AS party_name,
       MIN(ro.quality_id) AS quality_id, COUNT(*) AS rolls, SUM(ro.mtr) AS received_mtr
     FROM yj_job_receipt_items i JOIN yj_job_receipts jr ON jr.id=i.receipt_id JOIN yj_rolls ro ON ro.id=i.roll_id JOIN yj_job_challans jc ON jc.id=jr.challan_id LEFT JOIN yj_parties p ON p.id=jc.jobber_id
-    WHERE ro.status='checking' AND ro.grade IS NOT NULL AND jr.cancelled=0 AND jr.checked=0 GROUP BY jr.id ORDER BY jr.date, jr.receipt_no`);
+    WHERE ro.status='checking' AND ro.grade IS NOT NULL AND jr.cancelled=0 AND jr.checked=0 GROUP BY jr.id ORDER BY jr.date, jr.receipt_no`)]);
   return [...mill, ...job];
 }
 
 async function listChecking(c) {
   const from = V.date(c.q, 'from', { req: true }), to = V.date(c.q, 'to', { req: true });
-  const qn = Object.fromEntries((await all(c.db, 'SELECT id, name FROM yj_qualities')).map(q => [q.id, q.name]));
-  const pending = (await pendingLots(c.db)).map(p => ({ ...p, id: 'P:' + p.type + ':' + p.receipt_id, status: 'Pending', quality_name: qn[p.quality_id] || '', days: calc.daysBetween(p.date, c.today) }));
-  const done = await all(c.db, `SELECT k.id, k.check_no, k.date, k.type, k.receipt_id, k.job_receipt_id, k.checker, k.roll_count AS rolls, k.received_mtr, k.checked_mtr, k.cancelled, k.remarks,
+  // the quality names, the lots waiting and the checkings of the period are asked for together (one trip)
+  const [qs, lots, done] = await Promise.all([all(c.db, 'SELECT id, name FROM yj_qualities'), pendingLots(c.db), all(c.db, `SELECT k.id, k.check_no, k.date, k.type, k.receipt_id, k.job_receipt_id, k.checker, k.roll_count AS rolls, k.received_mtr, k.checked_mtr, k.cancelled, k.remarks,
       COALESCE(r.rfd_lot_no, jr.receipt_no) AS lot_no, COALESCE(ch.challan_no, jc.challan_no) AS challan_no, COALESCE(ch.mill_id, jc.jobber_id) AS party_id, COALESCE(pm.name, pj.name) AS party_name,
       (SELECT MIN(ro.quality_id) FROM yj_checking_lines l JOIN yj_rolls ro ON ro.id=l.roll_id WHERE l.checking_id=k.id) AS quality_id,
       (SELECT COALESCE(SUM(CASE WHEN l.grade='fresh' THEN l.checked_mtr ELSE 0 END),0) FROM yj_checking_lines l WHERE l.checking_id=k.id) AS fresh_mtr,
@@ -329,7 +329,9 @@ async function listChecking(c) {
       (SELECT COALESCE(SUM(CASE WHEN l.grade='cut' THEN l.checked_mtr ELSE 0 END),0) FROM yj_checking_lines l WHERE l.checking_id=k.id) AS cut_mtr
     FROM yj_checkings k LEFT JOIN yj_rfd_receipts r ON r.id=k.receipt_id LEFT JOIN yj_mill_challans ch ON ch.id=r.challan_id LEFT JOIN yj_parties pm ON pm.id=ch.mill_id
       LEFT JOIN yj_job_receipts jr ON jr.id=k.job_receipt_id LEFT JOIN yj_job_challans jc ON jc.id=jr.challan_id LEFT JOIN yj_parties pj ON pj.id=jc.jobber_id
-    WHERE k.date BETWEEN ? AND ? ORDER BY k.date DESC, k.check_no DESC`, from, to);
+    WHERE k.date BETWEEN ? AND ? ORDER BY k.date DESC, k.check_no DESC`, from, to)]);
+  const qn = Object.fromEntries(qs.map(q => [q.id, q.name]));
+  const pending = lots.map(p => ({ ...p, id: 'P:' + p.type + ':' + p.receipt_id, status: 'Pending', quality_name: qn[p.quality_id] || '', days: calc.daysBetween(p.date, c.today) }));
   const rows = done.map(k => ({ ...k, status: k.cancelled ? 'Cancelled' : 'Checked', quality_name: qn[k.quality_id] || '', diff_mtr: k.checked_mtr - k.received_mtr }));
   const live = rows.filter(r => !r.cancelled), chk = sum(live, r => r.checked_mtr), today = live.filter(r => r.date === c.today);
   const fresh = sum(live, r => r.fresh_mtr), bad = sum(live, r => r.second_mtr + r.damage_mtr);

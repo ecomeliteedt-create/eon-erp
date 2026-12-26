@@ -164,9 +164,9 @@ function sampleStatus(items) {
 }
 
 async function samplesList(c) {
-  const head = await all(c.db, `SELECT s.*, p.name AS customer_name, b.name AS broker_name FROM yj_samples s
-    LEFT JOIN yj_parties p ON p.id = s.customer_id LEFT JOIN yj_parties b ON b.id = s.broker_id WHERE s.cancelled = 0 ORDER BY s.date DESC, s.sample_no DESC`);
-  const items = await all(c.db, `SELECT si.sample_id, si.status, si.mtr, si.closed_date FROM yj_sample_items si JOIN yj_samples s ON s.id = si.sample_id WHERE s.cancelled = 0`);
+  const [head, items] = await Promise.all([all(c.db, `SELECT s.*, p.name AS customer_name, b.name AS broker_name FROM yj_samples s
+    LEFT JOIN yj_parties p ON p.id = s.customer_id LEFT JOIN yj_parties b ON b.id = s.broker_id WHERE s.cancelled = 0 ORDER BY s.date DESC, s.sample_no DESC`),
+    all(c.db, `SELECT si.sample_id, si.status, si.mtr, si.closed_date FROM yj_sample_items si JOIN yj_samples s ON s.id = si.sample_id WHERE s.cancelled = 0`)]);
   const by = new Map();
   for (const it of items) { const a = by.get(it.sample_id) || []; a.push(it); by.set(it.sample_id, a); }
   const rows = head.map(s => {
@@ -467,14 +467,14 @@ async function checkPost(c) {
 
 /* ---------- raw material ---------- */
 async function rmList(c) {
-  const items = await all(c.db, `SELECT i.*,
+  const m0 = monthStart(c.today);
+  const [items, mo] = await Promise.all([all(c.db, `SELECT i.*,
     COALESCE((SELECT SUM(m.qty) FROM yj_rm_moves m WHERE m.item_id = i.id), 0) AS balance,
     COALESCE((SELECT SUM(m.qty) FROM yj_rm_moves m WHERE m.item_id = i.id AND m.type = 'in'), 0) AS inward,
     COALESCE((SELECT -SUM(m.qty) FROM yj_rm_moves m WHERE m.item_id = i.id AND m.type = 'out'), 0) AS issued,
     (SELECT MAX(m.date) FROM yj_rm_moves m WHERE m.item_id = i.id) AS last_date
-    FROM yj_rm_items i ORDER BY i.name`);
-  const m0 = monthStart(c.today);
-  const mo = await all(c.db, 'SELECT type, COUNT(*) AS n FROM yj_rm_moves WHERE date >= ? GROUP BY type', m0);
+    FROM yj_rm_items i ORDER BY i.name`),
+    all(c.db, 'SELECT type, COUNT(*) AS n FROM yj_rm_moves WHERE date >= ? GROUP BY type', m0)]);
   const rows = items.map(i => ({ id: i.id, name: i.name, unit: i.unit, hsn: i.hsn || '', gst_bp: i.gst_bp, min_qty: i.min_qty, active: i.active,
     balance: i.balance, inward: i.inward, issued: i.issued, last_date: i.last_date || null, low: i.min_qty > 0 && i.balance < i.min_qty }));
   const cnt = t => (mo.find(x => x.type === t) || { n: 0 }).n;

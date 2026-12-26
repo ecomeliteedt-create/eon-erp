@@ -52,8 +52,9 @@ async function decorate(c, rows) {
     alert: r.status !== 'closed' && r.days >= s.jobwork_alert_days ? 1 : 0, over_limit: r.status !== 'closed' && r.days >= s.jobwork_limit_days ? 1 : 0 }));
 }
 async function challanList(c) {
-  const from = V.date(c.q, 'from'), to = V.date(c.q, 'to'), s = await c.settings();
-  const every = await decorate(c, await jobSummary(c.db, {})), open = every.filter(r => r.status !== 'closed');
+  const from = V.date(c.q, 'from'), to = V.date(c.q, 'to');
+  const [s, sums] = await Promise.all([c.settings(), jobSummary(c.db, {})]);
+  const every = await decorate(c, sums), open = every.filter(r => r.status !== 'closed');
   const rows = every.filter(r => r.status !== 'closed' || ((!from || r.date >= from) && (!to || r.date <= to)));
   const kpi = { open: open.length, at_jobber_mtr: sum(open, r => r.balance_mtr), expected_over: open.filter(r => r.expected_over).length, alert: open.filter(r => r.alert).length, alert_days: s.jobwork_alert_days, limit_days: s.jobwork_limit_days, eway_limit: s.eway_limit };
   return { rows: stripMoney(c, rows, MONEY_KEYS), kpi };
@@ -221,10 +222,9 @@ async function challanReopen(c) {
 }
 // rolls still lying with jobbers, with days
 async function pending(c) {
-  const s = await c.settings();
-  const rows = await all(c.db, `SELECT r.id, r.roll_no, r.quality_id, r.colour_id, r.design_id, i.mtr, i.rate, ch.id AS challan_id, ch.challan_no, ch.date, ch.expected_date, ch.jobber_id, p.name AS jobber_name, pr.name AS process_name
+  const [s, rows] = await Promise.all([c.settings(), all(c.db, `SELECT r.id, r.roll_no, r.quality_id, r.colour_id, r.design_id, i.mtr, i.rate, ch.id AS challan_id, ch.challan_no, ch.date, ch.expected_date, ch.jobber_id, p.name AS jobber_name, pr.name AS process_name
     FROM yj_job_challan_items i JOIN yj_job_challans ch ON ch.id=i.challan_id JOIN yj_rolls r ON r.id=i.roll_id LEFT JOIN yj_parties p ON p.id=ch.jobber_id LEFT JOIN yj_processes pr ON pr.id=ch.process_id
-    WHERE ch.cancelled=0 AND ch.status<>'closed' AND r.status='job' AND r.job_challan_id=ch.id ORDER BY ch.date, ch.challan_no, r.roll_no`);
+    WHERE ch.cancelled=0 AND ch.status<>'closed' AND r.status='job' AND r.job_challan_id=ch.id ORDER BY ch.date, ch.challan_no, r.roll_no`)]);
   const out = rows.map(r => { const days = calc.daysBetween(r.date, c.today); return { ...r, value: calc.amt(r.mtr, r.rate), days, alert: days >= s.jobwork_alert_days ? 1 : 0, over_limit: days >= s.jobwork_limit_days ? 1 : 0, expected_over: r.expected_date && r.expected_date < c.today ? 1 : 0 }; });
   return { rows: stripMoney(c, out, ['rate', 'value']), alert_days: s.jobwork_alert_days, limit_days: s.jobwork_limit_days };
 }
@@ -232,20 +232,24 @@ async function pending(c) {
 /* ====================== Job Receive ====================== */
 async function receiptList(c) {
   const from = V.date(c.q, 'from', { req: true }), to = V.date(c.q, 'to', { req: true });
-  const rows = await all(c.db, `SELECT r.*, ch.challan_no, ch.jobber_id, ch.status AS challan_status, ch.design_id AS out_design_id, ch.design_text, p.name AS jobber_name,
+  // the receipts, the challan figures, the last receipt of each challan and the re-check count are asked for together (one trip)
+  const [rows, sums, lastRows, rechk] = await Promise.all([all(c.db, `SELECT r.*, ch.challan_no, ch.jobber_id, ch.status AS challan_status, ch.design_id AS out_design_id, ch.design_text, p.name AS jobber_name,
       (SELECT COALESCE(SUM(x.sent_mtr),0) FROM yj_job_receipt_items x WHERE x.receipt_id=r.id) AS sent_mtr,
       (SELECT GROUP_CONCAT(DISTINCT d.design_no) FROM yj_job_receipt_items x JOIN yj_designs d ON d.id=x.design_id WHERE x.receipt_id=r.id) AS design_nos,
       (SELECT COUNT(*) FROM yj_job_receipt_items x JOIN yj_rolls rl ON rl.id=x.roll_id WHERE x.receipt_id=r.id AND x.recheck=1 AND rl.status='checking') AS recheck_pending
     FROM yj_job_receipts r JOIN yj_job_challans ch ON ch.id=r.challan_id LEFT JOIN yj_parties p ON p.id=ch.jobber_id
-    WHERE r.date BETWEEN ? AND ? ORDER BY r.date DESC, r.receipt_no DESC`, from, to);
-  const sm = new Map((await jobSummary(c.db, {})).map(s => [s.id, s]));
-  const lastOf = new Map((await all(c.db, 'SELECT challan_id, MAX(created_at) AS t FROM yj_job_receipts WHERE cancelled=0 GROUP BY challan_id')).map(x => [x.challan_id, x.t]));
+    WHERE r.date BETWEEN ? AND ? ORDER BY r.date DESC, r.receipt_no DESC`, from, to),
+    jobSummary(c.db, {}),
+    all(c.db, 'SELECT challan_id, MAX(created_at) AS t FROM yj_job_receipts WHERE cancelled=0 GROUP BY challan_id'),
+    first(c.db, "SELECT COUNT(*) AS n FROM yj_job_receipt_items x JOIN yj_job_receipts r ON r.id=x.receipt_id JOIN yj_rolls rl ON rl.id=x.roll_id WHERE r.cancelled=0 AND x.recheck=1 AND rl.status='checking' AND rl.job_challan_id=r.challan_id")]);
+  const sm = new Map(sums.map(s => [s.id, s]));
+  const lastOf = new Map(lastRows.map(x => [x.challan_id, x.t]));
   const out = rows.map(r => { const s = sm.get(r.challan_id) || {}; return { ...r, diff_mtr: r.sent_mtr - r.received_mtr, challan_sent_mtr: s.sent_mtr || 0, challan_received_mtr: s.received_mtr || 0, balance_mtr: s.balance_mtr || 0,
     short_mtr: s.short_mtr == null ? null : s.short_mtr, short_bp: s.short_bp == null ? null : s.short_bp, allowed_bp: s.allowed_shortage_bp || 0, over: s.over || 0, is_last: !r.cancelled && lastOf.get(r.challan_id) === r.created_at ? 1 : 0, billed: s.bill_id ? 1 : 0 }; });
   const every = Array.from(sm.values()), closed = every.filter(s => s.status === 'closed' && s.closed_date >= from && s.closed_date <= to), live = out.filter(r => !r.cancelled);
   const kpi = { received_mtr: sum(live, r => r.received_mtr), receipts: live.length, pending_mtr: sum(every.filter(s => s.status !== 'closed'), s => s.balance_mtr), pending_challans: every.filter(s => s.status !== 'closed').length,
     avg_short_bp: closed.length ? Math.round(sum(closed, s => s.short_bp) / closed.length) : null, closed: closed.length, over: closed.filter(s => s.over).length,
-    recheck_rolls: (await first(c.db, "SELECT COUNT(*) AS n FROM yj_job_receipt_items x JOIN yj_job_receipts r ON r.id=x.receipt_id JOIN yj_rolls rl ON rl.id=x.roll_id WHERE r.cancelled=0 AND x.recheck=1 AND rl.status='checking' AND rl.job_challan_id=r.challan_id")).n };
+    recheck_rolls: rechk.n };
   return { rows: out, kpi };
 }
 async function receiptGet(c) {
@@ -366,11 +370,15 @@ const payState = r => { const pend = (r.payable || 0) - (r.adjusted || 0); retur
 async function billList(c) {
   need(c, ...BILL_READ);
   const from = V.date(c.q, 'from', { req: true }), to = V.date(c.q, 'to', { req: true });
-  const rows = (await billRows(c.db, 'b.bill_date BETWEEN ? AND ?', from, to)).map(payState), live = rows.filter(r => !r.cancelled);
-  const unbilled = (await jobSummary(c.db, {})).filter(s => !s.bill_id);
-  const pay = await first(c.db, "SELECT COALESCE(SUM(b.amount - COALESCE((SELECT SUM(a.amount) FROM yj_allocs a WHERE a.bill_id=b.id),0)),0) AS p FROM yj_bills b WHERE b.doc_type='jobber_bill' AND b.cancelled=0");
-  const hints = unbilled.concat((await jobSummary(c.db, { status: 'closed' })).filter(s => s.bill_id)).filter(s => s.dn_amount > 0);
-  const dnDone = new Set((await all(c.db, "SELECT DISTINCT ref_id FROM yj_debit_notes WHERE ref_type='job_challan' AND cancelled=0")).map(x => x.ref_id));
+  // the bills, the challan figures, what is still to pay and the debit notes already made are asked for together (one trip)
+  const [bills, sumsAll, pay, sumsClosed, dnRows] = await Promise.all([billRows(c.db, 'b.bill_date BETWEEN ? AND ?', from, to), jobSummary(c.db, {}),
+    first(c.db, "SELECT COALESCE(SUM(b.amount - COALESCE((SELECT SUM(a.amount) FROM yj_allocs a WHERE a.bill_id=b.id),0)),0) AS p FROM yj_bills b WHERE b.doc_type='jobber_bill' AND b.cancelled=0"),
+    jobSummary(c.db, { status: 'closed' }),
+    all(c.db, "SELECT DISTINCT ref_id FROM yj_debit_notes WHERE ref_type='job_challan' AND cancelled=0")]);
+  const rows = bills.map(payState), live = rows.filter(r => !r.cancelled);
+  const unbilled = sumsAll.filter(s => !s.bill_id);
+  const hints = unbilled.concat(sumsClosed.filter(s => s.bill_id)).filter(s => s.dn_amount > 0);
+  const dnDone = new Set(dnRows.map(x => x.ref_id));
   return { rows, kpi: { total: sum(live, r => r.total), count: live.length, unbilled: unbilled.length, unbilled_mtr: sum(unbilled, s => s.sent_mtr), tds: sum(live, r => r.tds), dn: sum(live, r => r.dn_amount), payable: pay.p },
     suggestions: hints.filter(s => !dnDone.has(s.id)).map(s => ({ challan_id: s.id, challan_no: s.challan_no, jobber_id: s.jobber_id, jobber_name: s.jobber_name, short_mtr: s.short_mtr, short_bp: s.short_bp, allowed_bp: s.allowed_shortage_bp, excess_mtr: s.excess_mtr, amount: s.dn_amount })) };
 }

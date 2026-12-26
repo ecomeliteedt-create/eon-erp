@@ -101,12 +101,12 @@ async function listChallans(c) {
   const w = ['1=1'], a = [];
   if (from) { w.push('sc.date>=?'); a.push(from); } if (to) { w.push('sc.date<=?'); a.push(to); } if (cust) { w.push('sc.customer_id=?'); a.push(cust); }
   if (st === 'unbilled' || st === 'billed') { w.push('sc.status=? AND sc.cancelled=0'); a.push(st); }
-  const all_ = await all(c.db, `SELECT sc.*, p.name AS customer_name, b.name AS broker_name, t.name AS transport_name, o.order_no AS order_no
+  const [all_, live] = await Promise.all([all(c.db, `SELECT sc.*, p.name AS customer_name, b.name AS broker_name, t.name AS transport_name, o.order_no AS order_no
     FROM yj_sale_challans sc LEFT JOIN yj_parties p ON p.id=sc.customer_id LEFT JOIN yj_parties b ON b.id=sc.broker_id LEFT JOIN yj_parties t ON t.id=sc.transport_id
-    LEFT JOIN yj_sales_orders o ON o.id=sc.order_id WHERE ${w.join(' AND ')} ORDER BY sc.date DESC, sc.challan_no DESC LIMIT 3000`, ...a);
+    LEFT JOIN yj_sales_orders o ON o.id=sc.order_id WHERE ${w.join(' AND ')} ORDER BY sc.date DESC, sc.challan_no DESC LIMIT 3000`, ...a),
+    all(c.db, "SELECT date, status, mtr, amount, cancelled FROM yj_sale_challans WHERE cancelled=0")]);
   const rows = all_.map(r => ({ ...r, status_label: r.cancelled ? 'Cancelled' : r.status === 'billed' ? 'Billed' : 'Unbilled',
     old_unbilled: !r.cancelled && r.status === 'unbilled' && r.date <= calc.addDays(c.today, -s.unbilled_alert_days) ? 1 : 0 }));
-  const live = await all(c.db, "SELECT date, status, mtr, amount, cancelled FROM yj_sale_challans WHERE cancelled=0");
   const unb = live.filter(r => r.status === 'unbilled');
   const kpi = { today: live.filter(r => r.date === c.today).length, unbilled: unb.length, unbilled_mtr: unb.reduce((x, r) => x + r.mtr, 0), unbilled_amount: unb.reduce((x, r) => x + r.amount, 0),
     old_unbilled: unb.filter(r => r.date <= calc.addDays(c.today, -s.unbilled_alert_days)).length, alert_days: s.unbilled_alert_days };

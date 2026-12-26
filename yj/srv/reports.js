@@ -20,12 +20,10 @@ const bucket = d => (d <= 30 ? 'b0' : d <= 60 ? 'b1' : d <= 90 ? 'b2' : 'b3');
 
 // ---------- shared reads ----------
 async function lookups(db) {
-  const P = new Map((await all(db, 'SELECT id, name, gstin, pan, state_code, msme, udyam_no, msme_agreement FROM yj_parties')).map(p => [p.id, p]));
-  const Q = new Map((await all(db, 'SELECT id, name FROM yj_qualities')).map(q => [q.id, q.name]));
-  const C = new Map((await all(db, 'SELECT id, name FROM yj_colours')).map(q => [q.id, q.name]));
-  const L = new Map((await all(db, 'SELECT l.id, l.name, l.kind, l.opening_dr, l.opening_cr, g.name AS grp, g.nature AS nature FROM yj_ledgers l LEFT JOIN yj_ledger_groups g ON g.id=l.group_id')).map(l => [l.id, l]));
-  const R = new Map((await all(db, 'SELECT id, name FROM yj_racks')).map(q => [q.id, q.name]));
-  const P2 = new Map((await all(db, "SELECT id, name FROM yj_processes")).map(q => [q.id, q.name]));
+  // the six name lists are asked for together (one trip; was six, one after the other, before every report)
+  const [p, q, cl, l, r, pr] = await Promise.all([all(db, 'SELECT id, name, gstin, pan, state_code, msme, udyam_no, msme_agreement FROM yj_parties'), all(db, 'SELECT id, name FROM yj_qualities'), all(db, 'SELECT id, name FROM yj_colours'),
+    all(db, 'SELECT l.id, l.name, l.kind, l.opening_dr, l.opening_cr, g.name AS grp, g.nature AS nature FROM yj_ledgers l LEFT JOIN yj_ledger_groups g ON g.id=l.group_id'), all(db, 'SELECT id, name FROM yj_racks'), all(db, "SELECT id, name FROM yj_processes")]);
+  const P = new Map(p.map(x => [x.id, x])), Q = new Map(q.map(x => [x.id, x.name])), C = new Map(cl.map(x => [x.id, x.name])), L = new Map(l.map(x => [x.id, x])), R = new Map(r.map(x => [x.id, x.name])), P2 = new Map(pr.map(x => [x.id, x.name]));
   return { P, Q, C, L, R, PR: P2, pn: id => (id && P.get(id) ? P.get(id).name : ''), qn: id => Q.get(id) || '', cn: id => C.get(id) || '' };
 }
 // stock balance of one item type in one stage, as of a date: Map item_id -> mtr x100 (only > 0)

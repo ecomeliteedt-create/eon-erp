@@ -29,7 +29,7 @@ const COOKIE = 'erp_s';
 // Sessions: signed out after 1 hour without a request and after 12 hours at most; "Keep me signed in": 30 days.
 // (SESSION_IDLE_S / SESSION_MAX_S / SESSION_KEEP_S, in seconds, may change these for testing.)
 const limits = env => ({ idle: (+env.SESSION_IDLE_S || 3600) * 1000, max: (+env.SESSION_MAX_S || 43200) * 1000, keep: (+env.SESSION_KEEP_S || 2592000) * 1000 });
-import { yjRoute } from '../../yj/index.js'; // Yamuna Ji (YJ) company module
+import { yjRoute, yjPreRead } from '../../yj/index.js'; // Yamuna Ji (YJ) company module
 import { YJR } from '../../yj/perm.js'; // Yamuna Ji screen rights of a role
 const RENEW = 60000; // the cookie is given again at most once a minute (sliding sign-in)
 // Security headers on every answer (worker.js uses the same list for the app files).
@@ -75,13 +75,21 @@ async function opRow(env, id) {
 const userCache = new Map(); // users are read from the database on every request; this stays so the old "forget this user" calls do not fail (it was missing: sign-in, sign-out and saving a user gave a server error)
 const levelOf = o => o.role === 'admin' || o.role === 'super' ? 'admin' : o.role === 'viewer' ? 'view' : 'staff';
 const opNum = s => { let h = 7; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 2147483647; return h; }; // a number for the user who took a lock
+// One trip for the user and their role's rights (was two, one after the other, on every request of a non-Admin): the role record is
+// joined on the role name saved on the user. A user without a saved role name ('staff' by default) is read the old way.
+async function opAndRole(env, id) {
+  const r = await env.DB.prepare("SELECT o.data AS data, r.data AS rd FROM docs o LEFT JOIN docs r ON r.col='roles' AND r.deleted=0 AND r.id=json_extract(o.data,'$.role') WHERE o.col='ops' AND o.id=? AND o.deleted=0").bind(id).first();
+  if (!r) return { o: null };
+  const o = JSON.parse(r.data), joined = typeof o.role === 'string' && /^[\w-]{1,60}$/.test(o.role);
+  return { o, joined, rd: joined && r.rd ? JSON.parse(r.rd) : null };
+}
 async function userOf(env, opId) {
-  const o = await opRow(env, opId);
+  const got = await opAndRole(env, opId), o = got.o;
   let v = null;
   if (o && o.active !== false) {
     v = { id: 'op:' + opId, op: opId, name: o.name, role: o.role || 'staff', level: levelOf(o), pinTag: tagOf(o), outs: o.outs || null, R: null, X: {}, facs: Array.isArray(o.facs) && o.facs.length ? o.facs.map(String) : null };
     if (v.level === 'admin') v.super = o.role === 'super'; // only the explicit Super Admin role (a regular Admin is never promoted)
-    else { const rd = await roleRow(env, v.role); const r = rightsOf(o, rd); v.R = r.R; v.X = r.X; v.level = r.write ? 'staff' : 'view'; v.yj = yjOf(rd, v.role); }
+    else { const rd = got.joined ? got.rd : await roleRow(env, v.role); const r = rightsOf(o, rd); v.R = r.R; v.X = r.X; v.level = r.write ? 'staff' : 'view'; v.yj = yjOf(rd, v.role); }
     v.co = cosOf(o, v.R, v.level); // companies (see cosOf)
   }
   return v;
@@ -170,6 +178,16 @@ async function readSess(request, env) { // the cookie, if its signature is right
   const [body, sig] = m[1].split('.'); if (!body || !sig) return null;
   if (!same(sig, await hmac(env, body))) return null;
   try { const s = JSON.parse(unb64u(body)); return s && typeof s === 'object' ? s : null; } catch (e) { return null; }
+}
+// Who the cookie (or the local test header) names, without the database: only to start the Yamuna Ji read early. Never a sign-in check.
+async function yjPeek(request, env, url) {
+  try {
+    let op = '';
+    if (env.DEV_USER && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')) { const id = request.headers.get('x-dev-user') || env.DEV_USER; op = id === 'none' ? '' : id === 'admin' ? 'dev' : String(id); }
+    else { const s = await readSess(request, env); op = s && s.o != null ? String(s.o) : ''; }
+    if (!op) return null;
+    return { op, read: yjPreRead(env.YJ_DB, op, request.method === 'GET' || request.method === 'HEAD').catch(() => null) };
+  } catch (e) { return null; }
 }
 async function whoIs(request, env) {
   const url = new URL(request.url);
@@ -2462,6 +2480,7 @@ async function tasksRoute(u, env, request, url, parts) {
 const POST_ONLY = new Set(['login', 'logout', 'write', 'serial', 'invoice', 'lock', 'ai']), GET_ONLY = new Set(['me', 'sync', 'doc', 'att', 'brand', 'logo', 'logs']);
 export async function onRequest(context) {
   const { request, env } = context;
+  let yjPre = null;
   try {
     const url = new URL(request.url);
     let parts; try { parts = url.pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean).map(decodeURIComponent); } catch (e) { return fail(400, 'invalid_argument', 'Bad address'); }
@@ -2495,6 +2514,9 @@ export async function onRequest(context) {
       let bin; try { bin = Uint8Array.from(atob(br.logo.slice(mt[0].length)), c => c.charCodeAt(0)); } catch (e) { return fail(404, 'not_found', 'No logo'); } // R189: a damaged logo is "no logo", not a server error
       return new Response(bin, { headers: { 'content-type': 'image/' + mt[1], 'cache-control': url.searchParams.get('v') ? 'public, max-age=31536000, immutable' : 'public, max-age=300', 'x-content-type-options': 'nosniff', ...SEC, 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
     }
+    // Yamuna Ji: the person's Yamuna Ji row and the settings are asked from the Yamuna Ji database while the sign-in is checked in
+    // the main one (two trips together instead of one after the other). The answer is used only for the same signed-in person.
+    yjPre = parts[0] === 'yj' && env.YJ_DB ? yjPeek(request, env, url) : null;
     const u = await whoIs(request, env);
     if (!u) return fail(401, 'unauthenticated', 'Sign in with your name and PIN');
     const res = await route(u, url, parts);
@@ -2522,7 +2544,7 @@ export async function onRequest(context) {
     if (m === 'GET' && a === 'att') return await attPage(u, env, url);
     if (a === 'chat') return await chat(u, env, request, url, parts);
     if (a === 'tasks') return await tasksRoute(u, env, request, url, parts);
-    if (a === 'yj') return await yjRoute(u, env, request, url, parts, coOk(u, 'yamuna')); // Yamuna Ji company module (yj/): own database (YJ_DB), own router
+    if (a === 'yj') return await yjRoute(u, env, request, url, parts, coOk(u, 'yamuna'), yjPre ? await yjPre : null); // Yamuna Ji company module (yj/): own database (YJ_DB), own router
     if (m === 'POST' && a === 'write') return await write(u, env, request);
     if (m === 'POST' && a === 'ops' && b === 'pin') return await opsPin(u, env, request);
     if (m === 'POST' && a === 'invoice') return await invoiceNo(u, env, request);

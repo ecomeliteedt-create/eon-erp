@@ -199,14 +199,17 @@ async function listInvoices(c) {
   need(c, ...READ);
   const fy = calc.fyRange(c.today), from = V.date(c.q, 'from', { def: fy[0] }), to = V.date(c.q, 'to', { def: fy[1] });
   if (from > to) throw err(400, 'From date is after the To date');
-  const rows = await all(c.db, INV_SELECT + ' WHERE i.date BETWEEN ? AND ? ORDER BY i.date DESC, i.invoice_no DESC', from, to);
   const ms = c.today.slice(0, 8) + '01';
-  const m = await first(c.db, "SELECT COALESCE(SUM(taxable),0) AS tx, COUNT(*) AS n, COALESCE(SUM(mtr),0) AS mtr FROM yj_invoices WHERE status='posted' AND date>=? AND date<=?", ms, c.today);
-  const fyc = await first(c.db, "SELECT COUNT(*) AS n FROM yj_invoices WHERE status='posted' AND date BETWEEN ? AND ?", fy[0], fy[1]);
-  const ip = await first(c.db, "SELECT COUNT(*) AS n FROM yj_invoices WHERE status='posted' AND irn_status='pending'");
-  const ep = await first(c.db, "SELECT COUNT(*) AS n FROM yj_invoices WHERE status='posted' AND eway_status='pending'");
+  // the list and the figures of the cards are asked for together (one trip; was six, one after the other)
+  const [rows, m, fyc, ip, ep, st] = await Promise.all([
+    all(c.db, INV_SELECT + ' WHERE i.date BETWEEN ? AND ? ORDER BY i.date DESC, i.invoice_no DESC', from, to),
+    first(c.db, "SELECT COALESCE(SUM(taxable),0) AS tx, COUNT(*) AS n, COALESCE(SUM(mtr),0) AS mtr FROM yj_invoices WHERE status='posted' AND date>=? AND date<=?", ms, c.today),
+    first(c.db, "SELECT COUNT(*) AS n FROM yj_invoices WHERE status='posted' AND date BETWEEN ? AND ?", fy[0], fy[1]),
+    first(c.db, "SELECT COUNT(*) AS n FROM yj_invoices WHERE status='posted' AND irn_status='pending'"),
+    first(c.db, "SELECT COUNT(*) AS n FROM yj_invoices WHERE status='posted' AND eway_status='pending'"),
+    c.settings()]);
   const kpi = { month_taxable: m.tx, month_count: m.n, month_mtr: m.mtr, fy_count: fyc.n, irn_pending: ip.n, eway_pending: ep.n,
-    avg_rate: calc.rateOf(m.tx, m.mtr), eway_limit: (await c.settings()).eway_limit, fy_label: calc.fyOf(c.today) };
+    avg_rate: calc.rateOf(m.tx, m.mtr), eway_limit: st.eway_limit, fy_label: calc.fyOf(c.today) };
   return { rows: rows.map(r => shapeInv(r, c)), kpi, from, to };
 }
 
@@ -446,12 +449,12 @@ async function listCn(c) {
   need(c, ...READ);
   const fy = calc.fyRange(c.today), from = V.date(c.q, 'from', { def: fy[0] }), to = V.date(c.q, 'to', { def: fy[1] });
   if (from > to) throw err(400, 'From date is after the To date');
-  const rows = await all(c.db, `SELECT n.*, cu.name AS customer_name, i.invoice_no AS invoice_no, i.date AS invoice_date
-    FROM yj_credit_notes n LEFT JOIN yj_parties cu ON cu.id=n.customer_id LEFT JOIN yj_invoices i ON i.id=n.invoice_id
-    WHERE n.date BETWEEN ? AND ? ORDER BY n.date DESC, n.cn_no DESC`, from, to);
   const ms = c.today.slice(0, 8) + '01';
-  const m = await first(c.db, "SELECT COALESCE(SUM(total),0) AS total, COALESCE(SUM(mtr),0) AS mtr, COALESCE(SUM(CASE WHEN kind='rate_diff' THEN total ELSE 0 END),0) AS rd FROM yj_credit_notes WHERE cancelled=0 AND date>=? AND date<=?", ms, c.today);
-  const ip = await first(c.db, 'SELECT COUNT(*) AS n FROM yj_credit_notes WHERE cancelled=0 AND irn_status=\'pending\'');
+  const [rows, m, ip] = await Promise.all([all(c.db, `SELECT n.*, cu.name AS customer_name, i.invoice_no AS invoice_no, i.date AS invoice_date
+    FROM yj_credit_notes n LEFT JOIN yj_parties cu ON cu.id=n.customer_id LEFT JOIN yj_invoices i ON i.id=n.invoice_id
+    WHERE n.date BETWEEN ? AND ? ORDER BY n.date DESC, n.cn_no DESC`, from, to),
+    first(c.db, "SELECT COALESCE(SUM(total),0) AS total, COALESCE(SUM(mtr),0) AS mtr, COALESCE(SUM(CASE WHEN kind='rate_diff' THEN total ELSE 0 END),0) AS rd FROM yj_credit_notes WHERE cancelled=0 AND date>=? AND date<=?", ms, c.today),
+    first(c.db, 'SELECT COUNT(*) AS n FROM yj_credit_notes WHERE cancelled=0 AND irn_status=\'pending\'')]);
   const kpi = { month_total: m.total, month_mtr: m.mtr, month_rate_diff: m.rd, irn_pending: ip.n };
   return { rows, kpi, from, to };
 }

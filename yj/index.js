@@ -4,7 +4,7 @@
 import { AREAS } from './areas.js';
 import { YJR, RULES, refuse, has, fileScreens } from './perm.js';
 import { fastDb } from './fastdb.js';
-import { YjError, failJson, json, err, all, first, batch, ensureSeed, getSettings, peekNo, saveFile, mustGet, calc, ROLES, rolesOf, V, upd, audit } from './core.js';
+import { YjError, failJson, json, err, all, first, batch, ensureSeed, getSettings, settingsOf, peekNo, saveFile, mustGet, calc, ROLES, rolesOf, V, upd, audit } from './core.js';
 
 /* ---- what Search looks in. roles: the same people who may open that list (none = everyone in the company) ---- */
 const NOT_GODOWN = ['owner', 'accountant', 'sales', 'viewer'], BOOKS = ['owner', 'accountant', 'viewer'], LIVE = 't.cancelled=0';
@@ -94,8 +94,17 @@ function match(method, parts) {
 // The YJ role of the signed-in EON user: yj_users row, else EON admin = owner, EON viewer = viewer, any other = viewer (YJ6-001: never accountant by default, accountant can write money).
 // A role that has saved Yamuna Ji screen ticks (u.yj, Admin > Roles & rights) goes by those ticks instead (not Admins: they keep
 // everything). perm = what the ticks give; role is then only used by the screens to leave rates out ('godown') or show them.
-async function yjUser(db, u) {
-  const row = await first(db, 'SELECT role, active FROM yj_users WHERE op=?', u.op || '');
+/* yjPreRead(db, op, withSettings): the person's Yamuna Ji row (and, for a GET, the settings) in ONE trip. The EON API starts it while it
+   checks the sign-in in its own database, so the two trips run together. Nothing is decided here: yjRoute uses the answer only when
+   it is for the same signed-in person, and does every check as before. */
+export async function yjPreRead(db, op, withSettings) {
+  const list = [db.prepare('SELECT role, active FROM yj_users WHERE op=?').bind(op)];
+  if (withSettings) list.push(db.prepare('SELECT k, v FROM yj_settings'));
+  const out = await db.batch(list);
+  return { row: (out[0].results || [])[0] || null, settings: withSettings ? settingsOf(out[1].results || []) : null };
+}
+async function yjUser(db, u, pre) {
+  const row = pre ? pre.row : await first(db, 'SELECT role, active FROM yj_users WHERE op=?', u.op || '');
   if (row && !row.active && u.level !== 'admin') return null;
   if (u.level !== 'admin' && u.yj) { const perm = YJR.effective(u.yj); return { id: u.id, op: u.op, name: u.name, level: u.level, role: perm.money ? 'accountant' : 'godown', perm }; }
   const role = u.level === 'admin' ? 'owner' : row && ROLES.includes(row.role) ? row.role : 'viewer';
@@ -105,7 +114,7 @@ async function yjUser(db, u) {
 const stampOf = y => { const t = [y.op, y.role, y.level, y.perm ? JSON.stringify(y.perm) : ''].join('|'); let h = 7; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) % 2147483647; return h.toString(36); };
 
 /* u: the signed-in EON user ({ id, op, name, level, co }); inCompany: the EON company rule already worked out by the caller. */
-export async function yjRoute(u, env, request, url, parts, inCompany) {
+export async function yjRoute(u, env, request, url, parts, inCompany, early) {
   try {
     if (!inCompany) return failJson(403, 'Not in the Yamuna Ji company');
     const method = request.method === 'HEAD' ? 'GET' : request.method, sub = parts.slice(1);
@@ -115,7 +124,9 @@ export async function yjRoute(u, env, request, url, parts, inCompany) {
     if (!db) return failJson(503, 'Yamuna Ji database is not connected yet (binding YJ_DB)');
     try { await ensureSeed(db); } catch (e) { if (/no such table/i.test(String(e && e.message))) return failJson(503, 'Yamuna Ji database is not set up yet (run yj/schema.sql)'); throw e; }
     const fdb = fastDb(db);
-    const yu = await yjUser(fdb, u);
+    // the early read is taken only when it was made for this very person (and it worked); otherwise the row is read now, as before
+    const pre = early && early.op === (u.op || '') ? await early.read : null;
+    const yu = await yjUser(fdb, u, pre);
     if (!yu) return failJson(403, 'Your Yamuna Ji access is switched off');
     const o = hit.r.o;
     if (yu.perm) { const why = refuse(yu.perm, method, hit.r.p); if (why) return failJson(403, why); }
@@ -125,9 +136,9 @@ export async function yjRoute(u, env, request, url, parts, inCompany) {
     }
     let body = null;
     if (method !== 'GET') { try { body = await request.json(); } catch (e) { return failJson(400, 'Bad JSON'); } if (!body || typeof body !== 'object' || Array.isArray(body)) return failJson(400, 'Send a JSON object'); }
-    let st = null;
+    let st = pre && pre.settings ? Promise.resolve(pre.settings) : null;
     const c = { env, db: fdb, u: yu, request, url, q: Object.fromEntries(url.searchParams), p: hit.p, body, now: Date.now(), today: calc.todayIST(), area: hit.r.area,
-      settings: () => st || (st = getSettings(db)) };
+      settings: () => st || (st = getSettings(fdb)) };
     const out = await hit.r.h(c);
     const res = out instanceof Response ? out : json(out == null ? { ok: true } : out);
     res.headers.set('x-yj-stamp', stampOf(yu)); // who and what rights this answer was made for: the client drops saved screens when it changes

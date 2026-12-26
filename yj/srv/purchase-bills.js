@@ -32,19 +32,21 @@ async function pendingLots(c) {
 }
 // what the Attach Bill popup needs to know about one weaver (dhara, MSME, 194Q so far this year, bill numbers already used)
 async function weaverInfo(c, id, date, excludeBillId) {
-  const p = await party(c.db, id); if (!p) return null;
-  const t = await tdsFor(c, { party_id: id, section: await tdsSection(c), base: 0, date: date || c.today, exclude_src_id: excludeBillId || '' });
-  const nos = await all(c.db, "SELECT bill_no FROM yj_purchase_bills WHERE party_id=? AND type='grey' AND cancelled=0 AND id<>?", id, excludeBillId || '');
+  // the party, its TDS figures and its bill numbers are asked for together (was five reads, one after the other, for every weaver)
+  const [p, t, nos] = await Promise.all([party(c.db, id),
+    tdsSection(c).then(section => tdsFor(c, { party_id: id, section, base: 0, date: date || c.today, exclude_src_id: excludeBillId || '' })),
+    all(c.db, "SELECT bill_no FROM yj_purchase_bills WHERE party_id=? AND type='grey' AND cancelled=0 AND id<>?", id, excludeBillId || '')]);
+  if (!p) return null;
   const m = await msmeOf(c, p, null);
   return { id, name: p.name, phone: p.phone || '', credit_days: await creditDaysOf(c, p), msme: m.msme, msme_days: m.msme_days, tds_section: t.section, tds_kind: t.kind || 'other',
     tds_rule: t.rule ? { code: t.rule.code, rate_ind_bp: t.rule.rate_ind_bp, rate_other_bp: t.rule.rate_other_bp, threshold_single: t.rule.threshold_single, threshold_year: t.rule.threshold_year } : null,
     ytd: t.year_before || 0, bill_nos: nos.map(r => r.bill_no) };
 }
 async function listPending(c) {
-  const rows = await pendingLots(c), weavers = {};
-  if (canMoney(c.u)) for (const id of [...new Set(rows.map(r => r.weaver_id))]) weavers[id] = await weaverInfo(c, id, c.today);
+  const [rows, n] = await Promise.all([pendingLots(c), first(c.db, "SELECT COUNT(*) AS n FROM yj_purchase_bills WHERE type='grey' AND cancelled=0")]), weavers = {};
+  // every weaver's details are asked for together (one trip for all of them; was five trips for each weaver)
+  if (canMoney(c.u)) { const ids = [...new Set(rows.map(r => r.weaver_id))], got = await Promise.all(ids.map(id => weaverInfo(c, id, c.today))); ids.forEach((id, i) => { weavers[id] = got[i]; }); }
   const kpi = { lots: rows.length, mtr: rows.reduce((s, r) => s + r.total_mtr, 0), est: rows.reduce((s, r) => s + r.est, 0), over15: rows.filter(r => r.days > 15).length, over30: rows.filter(r => r.days > 30).length };
-  const n = await first(c.db, "SELECT COUNT(*) AS n FROM yj_purchase_bills WHERE type='grey' AND cancelled=0");
   return { rows: stripMoney(c, rows, MONEY_LOT), kpi: stripMoney(c, kpi, ['est']), weavers, entered: n.n };
 }
 // weaver bills already entered (period list)

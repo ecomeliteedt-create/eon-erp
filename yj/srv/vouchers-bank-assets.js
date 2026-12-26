@@ -196,18 +196,17 @@ async function cancelVoucher(c) {
 async function listVouchers(c) {
   const from = V.date(c.q, 'from', { req: true, label: 'From' }), to = V.date(c.q, 'to', { req: true, label: 'To' });
   if (from > to) throw err(400, 'The From date is after the To date');
-  const rows = await all(c.db, `SELECT v.*, (SELECT GROUP_CONCAT(l.name, ', ') FROM yj_voucher_lines vl JOIN yj_ledgers l ON l.id=vl.ledger_id WHERE vl.voucher_id=v.id AND vl.dr>0) AS dr_ledgers,
+  const today = c.today, mStart = today.slice(0, 8) + '01';
+  // the list, the month figures and the cash / bank balances are asked for together (was one after the other)
+  const balOf = async kind => { const ls = await all(c.db, `SELECT id FROM yj_ledgers WHERE kind='${kind}' AND active=1`); return (await Promise.all(ls.map(l => ledgerBalance(c.db, l.id)))).reduce((t, b) => t + b.bal, 0); };
+  const [rows, k, cashBal, bankBal] = await Promise.all([all(c.db, `SELECT v.*, (SELECT GROUP_CONCAT(l.name, ', ') FROM yj_voucher_lines vl JOIN yj_ledgers l ON l.id=vl.ledger_id WHERE vl.voucher_id=v.id AND vl.dr>0) AS dr_ledgers,
       (SELECT GROUP_CONCAT(l.name, ', ') FROM yj_voucher_lines vl JOIN yj_ledgers l ON l.id=vl.ledger_id WHERE vl.voucher_id=v.id AND vl.cr>0) AS cr_ledgers,
       (SELECT a.by_name FROM yj_audit a WHERE a.row_id=v.id AND a.action='add' LIMIT 1) AS user_name, p.name AS party_name
     FROM yj_vouchers v LEFT JOIN yj_parties p ON p.id=v.party_id
-    WHERE v.vtype IN ('journal','contra','expense','depreciation') AND v.date BETWEEN ? AND ? ORDER BY v.date DESC, v.voucher_no DESC`, from, to);
-  const today = c.today, mStart = today.slice(0, 8) + '01';
-  const k = await first(c.db, `SELECT COALESCE(SUM(CASE WHEN vtype='expense' AND date>=? AND date<=? AND status='posted' THEN amount END),0) AS exp_month,
-      COALESCE(SUM(CASE WHEN date=? AND status='posted' THEN 1 END),0) AS today_n FROM yj_vouchers WHERE vtype IN ('journal','contra','expense')`, mStart, today, today);
-  const cash = await all(c.db, "SELECT id FROM yj_ledgers WHERE kind='cash' AND active=1");
-  let cashBal = 0; for (const l of cash) cashBal += (await ledgerBalance(c.db, l.id)).bal;
-  const banks = await all(c.db, "SELECT id FROM yj_ledgers WHERE kind='bank' AND active=1");
-  let bankBal = 0; for (const l of banks) bankBal += (await ledgerBalance(c.db, l.id)).bal;
+    WHERE v.vtype IN ('journal','contra','expense','depreciation') AND v.date BETWEEN ? AND ? ORDER BY v.date DESC, v.voucher_no DESC`, from, to),
+    first(c.db, `SELECT COALESCE(SUM(CASE WHEN vtype='expense' AND date>=? AND date<=? AND status='posted' THEN amount END),0) AS exp_month,
+      COALESCE(SUM(CASE WHEN date=? AND status='posted' THEN 1 END),0) AS today_n FROM yj_vouchers WHERE vtype IN ('journal','contra','expense')`, mStart, today, today),
+    balOf('cash'), balOf('bank')]);
   const kpi = { expense_month: k.exp_month, vouchers_today: k.today_n, cash: cashBal, bank: bankBal };
   return { rows, kpi };
 }

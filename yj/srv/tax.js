@@ -45,8 +45,9 @@ const stateOf = p => (p && (p.state_code || calc.stateOfGstin(p.gstin))) || '';
 /* ---------- sales documents of a period: invoices, credit notes, interest debit notes ----------
    Each document: { kind, sign, no, date, party_id, party_name, gstin, hsn, taxable, cgst, sgst, igst, gst, total, irn, irn_status, ref, reason } */
 async function salesDocs(c, from, to) {
-  const db = c.db, s = await c.settings(), co = await company(db) || {}, pm = await partyMap(db);
-  const [invs, ilines, cns, clines, notes] = await Promise.all([
+  const db = c.db;
+  // the settings, the company, the parties and the documents are asked for together (one trip; the first three were one after the other)
+  const [s, co0, pm, invs, ilines, cns, clines, notes] = await Promise.all([c.settings(), company(db), partyMap(db),
     all(db, `SELECT i.id, i.invoice_no, i.date, i.customer_id, i.pos_state_code, i.taxable, i.cgst, i.sgst, i.igst, i.round_off, i.total, i.irn, i.irn_status, i.ack_date, i.eway_no, i.eway_valid
       FROM yj_invoices i WHERE i.status<>'cancelled' AND i.date>=? AND i.date<=? ORDER BY i.date, i.invoice_no`, from, to),
     all(db, `SELECT l.invoice_id, l.hsn, l.gst_bp, l.mtr, l.amount, l.cgst, l.sgst, l.igst FROM yj_invoice_lines l JOIN yj_invoices i ON i.id=l.invoice_id
@@ -56,6 +57,7 @@ async function salesDocs(c, from, to) {
     all(db, `SELECT l.cn_id, l.hsn, l.amount, l.gst_bp, l.mtr FROM yj_credit_note_lines l JOIN yj_credit_notes cn ON cn.id=l.cn_id WHERE cn.cancelled=0 AND cn.date>=? AND cn.date<=?`, from, to),
     all(db, `SELECT n.id, n.note_no, n.date, n.party_id, n.amount, n.gst, n.total, n.remarks FROM yj_interest_notes n WHERE n.status='posted' AND n.date>=? AND n.date<=? ORDER BY n.date, n.note_no`, from, to)
   ]);
+  const co = co0 || {};
   const hsnOf = new Map();
   for (const l of ilines) { if (!hsnOf.has(l.invoice_id)) hsnOf.set(l.invoice_id, new Set()); hsnOf.get(l.invoice_id).add(l.hsn || ''); }
   const docs = [], hsnLines = [];   // hsnLines: { hsn, gst_bp, mtr, taxable, cgst, sgst, igst, sign }
@@ -132,8 +134,7 @@ const RESULT_LABEL = { matched: 'Matched', mismatch: 'Amount mismatch', not_in_2
 
 /* ---------- ITC-04 and 180-day reversal ---------- */
 async function itc04Rows(c, from, to) {
-  const s = await c.settings(), pm = await partyMap(c.db);
-  const mill = await millSummary(c.db, { from, to }), job = await jobSummary(c.db, { from, to });
+  const [s, pm, mill, job] = await Promise.all([c.settings(), partyMap(c.db), millSummary(c.db, { from, to }), jobSummary(c.db, { from, to })]);
   const pick = (r, type, party, name) => {
     const closed = r.status === 'closed', days = r.days;
     const st = closed ? 'Returned' : days > s.jobwork_limit_days ? 'Past 1 year' : days >= s.jobwork_alert_days ? '300+ days' : 'In limit';
@@ -144,8 +145,7 @@ async function itc04Rows(c, from, to) {
   return mill.map(r => pick(r, 'Mill', r.mill_id, r.mill_name)).concat(job.map(r => pick(r, 'Jobber', r.jobber_id, r.jobber_name)));
 }
 async function reversalRows(c, asOn) {
-  const s = await c.settings(), pm = await partyMap(c.db);
-  const rows = await outstanding(c.db, { side: 'P', asOn });
+  const [s, pm, rows] = await Promise.all([c.settings(), partyMap(c.db), outstanding(c.db, { side: 'P', asOn })]);
   const ids = rows.map(r => r.doc_id).filter(Boolean);
   const pb = new Map(); if (ids.length) for (const x of await all(c.db, 'SELECT id, cgst, sgst, igst FROM yj_purchase_bills WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids))) pb.set(x.id, x);
   return rows.filter(r => r.pending > 0 && r.days >= s.itc_reversal_days && r.doc_id && (pb.has(r.doc_id) || r.doc_type === 'expense')).map(r => {
@@ -158,12 +158,11 @@ async function reversalRows(c, asOn) {
 /* ================= GST ================= */
 async function gstSummary(c) {
   const { from, to } = range(c);
-  const { docs, s } = await salesDocs(c, from, to), out = outTotals(docs);
-  const books = (await purchaseBooks(c.db, from, to)).concat(await expenseBooks(c.db, from, to));
+  // every part of the summary is asked for together (was one after the other: about ten trips)
+  const [{ docs, s }, pBooks, eBooks, cmp, rev] = await Promise.all([salesDocs(c, from, to), purchaseBooks(c.db, from, to), expenseBooks(c.db, from, to), twoBCompare(c.db, from, to), reversalRows(c, c.today)]);
+  const out = outTotals(docs), books = pBooks.concat(eBooks);
   const itc = { taxable: sumBy(books, r => r.taxable), cgst: sumBy(books, r => r.cgst), sgst: sumBy(books, r => r.sgst), igst: sumBy(books, r => r.igst) };
   itc.gst = itc.cgst + itc.sgst + itc.igst;
-  const cmp = await twoBCompare(c.db, from, to);
-  const rev = await reversalRows(c, c.today);
   return {
     from, to, out_gst: out.gst, out_taxable: out.taxable, itc_gst: itc.gst, net_payable: out.gst - itc.gst,
     irn_pending: docs.filter(d => irnMissing(d, s)).length, twob_mismatch: cmp.filter(r => r.result !== 'matched').length,
@@ -173,7 +172,7 @@ async function gstSummary(c) {
 }
 async function gstr1(c) {
   const { from, to } = range(c);
-  const { docs, hsnLines, s } = await salesDocs(c, from, to);
+  const [{ docs, hsnLines, s }, hd] = await Promise.all([salesDocs(c, from, to), all(c.db, 'SELECT hsn, description FROM yj_hsn')]);
   const rows = docs.map(d => ({ ...d, irn_missing: irnMissing(d, s) ? 1 : 0 }));
   const hsnMap = new Map();
   for (const l of hsnLines) {
@@ -181,7 +180,6 @@ async function gstr1(c) {
     h.mtr += l.sign * l.mtr; h.taxable += l.sign * l.taxable; h.cgst += l.sign * l.cgst; h.sgst += l.sign * l.sgst; h.igst += l.sign * l.igst; hsnMap.set(k, h);
   }
   const hsn = [...hsnMap.values()].map(h => ({ ...h, gst: h.cgst + h.sgst + h.igst })).sort((a, b) => (a.hsn > b.hsn ? 1 : a.hsn < b.hsn ? -1 : a.gst_bp - b.gst_bp));
-  const hd = await all(c.db, 'SELECT hsn, description FROM yj_hsn');
   const hdesc = Object.fromEntries(hd.map(x => [x.hsn, x.description]));
   hsn.forEach(h => { h.description = hdesc[h.hsn] || ''; });
   const co = { totals: outTotals(docs) };
@@ -225,17 +223,17 @@ async function gstr1Json(c) {
 }
 async function gstr3b(c) {
   const { from, to } = range(c);
-  const { docs } = await salesDocs(c, from, to), out = outTotals(docs);
-  const books = (await purchaseBooks(c.db, from, to)).concat(await expenseBooks(c.db, from, to));
+  const [{ docs }, pBooks, eBooks] = await Promise.all([salesDocs(c, from, to), purchaseBooks(c.db, from, to), expenseBooks(c.db, from, to)]);
+  const out = outTotals(docs), books = pBooks.concat(eBooks);
   const itc = { taxable: sumBy(books, r => r.taxable), cgst: sumBy(books, r => r.cgst), sgst: sumBy(books, r => r.sgst), igst: sumBy(books, r => r.igst) };
   itc.gst = itc.cgst + itc.sgst + itc.igst;
   return { from, to, out, itc, payable: { cgst: out.cgst - itc.cgst, sgst: out.sgst - itc.sgst, igst: out.igst - itc.igst, gst: out.gst - itc.gst } };
 }
 async function twoB(c) {
   const { from, to } = range(c);
-  const rows = await twoBCompare(c.db, from, to);
+  const [rows, imp] = await Promise.all([twoBCompare(c.db, from, to), first(c.db, 'SELECT COUNT(*) AS n FROM yj_gst_2b WHERE invoice_date>=? AND invoice_date<=?', from, to)]);
   const counts = {}; for (const k of Object.keys(RESULT_LABEL)) counts[k] = rows.filter(r => r.result === k).length;
-  return { from, to, rows: rows.map(r => ({ ...r, result_label: RESULT_LABEL[r.result] })), counts, imported: (await first(c.db, 'SELECT COUNT(*) AS n FROM yj_gst_2b WHERE invoice_date>=? AND invoice_date<=?', from, to)).n };
+  return { from, to, rows: rows.map(r => ({ ...r, result_label: RESULT_LABEL[r.result] })), counts, imported: imp.n };
 }
 async function twoBImport(c) {
   need(c, ...WRITE);
@@ -273,15 +271,16 @@ async function twoBMatch(c) {
 }
 async function einvoice(c) {
   const { from, to } = range(c);
-  const { docs, s } = await salesDocs(c, from, to);
+  // the sales documents and the three kinds of challans are asked for together
+  const [{ docs, s }, sc, mc, jc] = await Promise.all([salesDocs(c, from, to),
+    all(c.db, `SELECT sc.id, sc.challan_no, sc.date, sc.amount, sc.eway_no, p.name AS party_name FROM yj_sale_challans sc LEFT JOIN yj_parties p ON p.id=sc.customer_id
+    WHERE sc.cancelled=0 AND sc.date>=? AND sc.date<=? ORDER BY sc.date, sc.challan_no`, from, to),
+    all(c.db, `SELECT m.id, m.challan_no, m.date, m.grey_value, m.eway_no, p.name AS party_name FROM yj_mill_challans m LEFT JOIN yj_parties p ON p.id=m.mill_id
+    WHERE m.cancelled=0 AND m.date>=? AND m.date<=? ORDER BY m.date, m.challan_no`, from, to),
+    all(c.db, `SELECT j.id, j.challan_no, j.date, j.sent_value, j.eway_no, p.name AS party_name FROM yj_job_challans j LEFT JOIN yj_parties p ON p.id=j.jobber_id
+    WHERE j.cancelled=0 AND j.date>=? AND j.date<=? ORDER BY j.date, j.challan_no`, from, to)]);
   const rows = docs.map(d => ({ no: d.no, kind: d.kind, date: d.date, party_name: d.party_name, value: d.total, irn: d.irn, ack_date: d.ack_date, eway: d.eway, valid: d.valid,
     irn_missing: irnMissing(d, s) ? 1 : 0, eway_missing: d.kind === 'Invoice' && !d.eway && d.total > s.eway_limit ? 1 : 0, id: d.id }));
-  const sc = await all(c.db, `SELECT sc.id, sc.challan_no, sc.date, sc.amount, sc.eway_no, p.name AS party_name FROM yj_sale_challans sc LEFT JOIN yj_parties p ON p.id=sc.customer_id
-    WHERE sc.cancelled=0 AND sc.date>=? AND sc.date<=? ORDER BY sc.date, sc.challan_no`, from, to);
-  const mc = await all(c.db, `SELECT m.id, m.challan_no, m.date, m.grey_value, m.eway_no, p.name AS party_name FROM yj_mill_challans m LEFT JOIN yj_parties p ON p.id=m.mill_id
-    WHERE m.cancelled=0 AND m.date>=? AND m.date<=? ORDER BY m.date, m.challan_no`, from, to);
-  const jc = await all(c.db, `SELECT j.id, j.challan_no, j.date, j.sent_value, j.eway_no, p.name AS party_name FROM yj_job_challans j LEFT JOIN yj_parties p ON p.id=j.jobber_id
-    WHERE j.cancelled=0 AND j.date>=? AND j.date<=? ORDER BY j.date, j.challan_no`, from, to);
   const ch = (r, kind, value) => ({ no: r.challan_no, kind, date: r.date, party_name: r.party_name || '', value, irn: '', ack_date: '', eway: r.eway_no || '', valid: '', irn_missing: 0, eway_missing: !r.eway_no && value > s.eway_limit ? 1 : 0, id: r.id });
   return { from, to, eway_limit: s.eway_limit, rows: rows.concat(sc.map(r => ch(r, 'Sale Challan', r.amount)), mc.map(r => ch(r, 'Mill Challan', r.grey_value)), jc.map(r => ch(r, 'Job Challan', r.sent_value))) };
 }
@@ -298,24 +297,25 @@ async function reversal(c) {
 /* ================= TDS ================= */
 async function tdsSummary(c) {
   const fy = fyParam(c), [a, b] = fyBounds(fy), { from, to } = range(c);
-  const ded = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=?", from, to);
-  const dedFy = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='payable' AND fy=? AND date<=?", fy, to);
-  const paid = await first(c.db, 'SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_challans WHERE month>=? AND month<=? AND date<=?', a.slice(0, 7), b.slice(0, 7), to);
-  const rec = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='receivable' AND date>=? AND date<=?", from, to);
+  const [ded, dedFy, paid, rec] = await Promise.all([
+    first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=?", from, to),
+    first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='payable' AND fy=? AND date<=?", fy, to),
+    first(c.db, 'SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_challans WHERE month>=? AND month<=? AND date<=?', a.slice(0, 7), b.slice(0, 7), to),
+    first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='receivable' AND date>=? AND date<=?", from, to)]);
   return { fy, from, to, deducted: ded.v, payable: dedFy.v - paid.v, deposited: paid.v, receivable: rec.v };
 }
 async function tdsDeducted(c) {
   const { from, to } = range(c), section = c.q.section || '';
-  const pm = await partyMap(c.db);
-  const rows = await all(c.db, `SELECT e.id, e.date, e.section, e.party_id, e.pan, e.base, e.rate_bp, e.amount, e.doc_no, e.src_type, e.tds_challan_id
-    FROM yj_tds_entries e WHERE e.direction='payable' AND e.date>=? AND e.date<=? ${section ? 'AND e.section=?' : ''} ORDER BY e.date, e.doc_no`, from, to, ...(section ? [section] : []));
+  const [pm, rows, secs] = await Promise.all([partyMap(c.db), all(c.db, `SELECT e.id, e.date, e.section, e.party_id, e.pan, e.base, e.rate_bp, e.amount, e.doc_no, e.src_type, e.tds_challan_id
+    FROM yj_tds_entries e WHERE e.direction='payable' AND e.date>=? AND e.date<=? ${section ? 'AND e.section=?' : ''} ORDER BY e.date, e.doc_no`, from, to, ...(section ? [section] : [])),
+    all(c.db, "SELECT DISTINCT section FROM yj_tds_entries WHERE direction='payable' AND fy=?", calc.fyOf(from))]);
   return { from, to, rows: rows.map(r => { const p = pm.get(r.party_id) || {}; return { ...r, party_name: p.name || '', pan: r.pan || p.pan || calc.panOfGstin(p.gstin) || '' }; }),
-    sections: [...new Set((await all(c.db, "SELECT DISTINCT section FROM yj_tds_entries WHERE direction='payable' AND fy=?", calc.fyOf(from))).map(x => x.section))] };
+    sections: [...new Set(secs.map(x => x.section))] };
 }
 async function tdsPayable(c) {
   const fy = fyParam(c), months = fyMonths(fy), [a, b] = fyBounds(fy);
-  const ded = await all(c.db, `SELECT substr(date,1,7) AS month, section, SUM(amount) AS deducted FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=? GROUP BY month, section`, a, b);
-  const ch = await all(c.db, 'SELECT * FROM yj_tds_challans WHERE month>=? AND month<=? ORDER BY month, date, challan_no', months[0], months[11]);
+  const [ded, ch] = await Promise.all([all(c.db, `SELECT substr(date,1,7) AS month, section, SUM(amount) AS deducted FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=? GROUP BY month, section`, a, b),
+    all(c.db, 'SELECT * FROM yj_tds_challans WHERE month>=? AND month<=? ORDER BY month, date, challan_no', months[0], months[11])]);
   const k = (m, s) => m + '|' + s; const map = new Map();
   for (const d of ded) map.set(k(d.month, d.section), { month: d.month, section: d.section, deducted: d.deducted, paid: 0 });
   for (const x of ch) { const kk = k(x.month, x.section); if (!map.has(kk)) map.set(kk, { month: x.month, section: x.section, deducted: 0, paid: 0 }); map.get(kk).paid += x.amount; }
@@ -350,8 +350,9 @@ async function tdsChallan(c) {
 async function tdsQuarterly(c) {
   const fy = fyParam(c), q = String(c.q.quarter || 'Q1').toUpperCase();
   if (!['Q1', 'Q2', 'Q3', 'Q4'].includes(q)) throw err(400, 'Quarter is not valid (Q1 to Q4)');
-  const [a, b] = fyBounds(fy), pm = await partyMap(c.db);
-  const ents = (await all(c.db, "SELECT date, section, party_id, pan, base, amount, doc_no FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=?", a, b)).filter(e => calc.quarterOf(e.date) === q);
+  const [a, b] = fyBounds(fy);
+  const [pm, entAll] = await Promise.all([partyMap(c.db), all(c.db, "SELECT date, section, party_id, pan, base, amount, doc_no FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=?", a, b)]);
+  const ents = entAll.filter(e => calc.quarterOf(e.date) === q);
   const g = new Map();
   for (const e of ents) {
     const kk = e.party_id + '|' + e.section, p = pm.get(e.party_id) || {};
@@ -362,9 +363,10 @@ async function tdsQuarterly(c) {
   return { fy, quarter: q, rows, totals: { base: sumBy(rows, r => r.base), amount: sumBy(rows, r => r.amount) }, no_pan: rows.filter(r => !r.pan).length };
 }
 async function tdsReceivable(c) {
-  const fy = fyParam(c), [a, b] = fyBounds(fy), pm = await partyMap(c.db);
-  const books = await all(c.db, "SELECT party_id, SUM(base) AS base, SUM(amount) AS tds, COUNT(*) AS n FROM yj_tds_entries WHERE direction='receivable' AND fy=? GROUP BY party_id", fy);
-  const as = await all(c.db, 'SELECT party_id, deductor_name, deductor_tan, section, SUM(amount_paid) AS paid, SUM(tds) AS tds FROM yj_tds_26as WHERE fy=? GROUP BY party_id, deductor_name, deductor_tan', fy);
+  const fy = fyParam(c), [a, b] = fyBounds(fy);
+  const [pm, books, as] = await Promise.all([partyMap(c.db),
+    all(c.db, "SELECT party_id, SUM(base) AS base, SUM(amount) AS tds, COUNT(*) AS n FROM yj_tds_entries WHERE direction='receivable' AND fy=? GROUP BY party_id", fy),
+    all(c.db, 'SELECT party_id, deductor_name, deductor_tan, section, SUM(amount_paid) AS paid, SUM(tds) AS tds FROM yj_tds_26as WHERE fy=? GROUP BY party_id, deductor_name, deductor_tan', fy)]);
   const map = new Map();
   for (const x of books) map.set(x.party_id, { key: x.party_id, party_id: x.party_id, party_name: (pm.get(x.party_id) || {}).name || '', books_base: x.base, books_tds: x.tds, as_paid: 0, as_tds: 0 });
   for (const x of as) {
@@ -402,9 +404,10 @@ async function tds26as(c) {
 async function msme(c) {
   const asOn = V.date(c.q, 'asOn') || c.today;
   if (!calc.isDate(asOn)) throw err(400, 'Date is not valid');
-  const s = await c.settings(), pm = await partyMap(c.db);
+  // the settings, the parties and the open bills are asked for together; the open bills are read once (were read twice)
+  const [s, pm, all_] = await Promise.all([c.settings(), partyMap(c.db), outstanding(c.db, { side: 'P', asOn })]);
   const status = c.q.status || 'all', party = c.q.party || '';
-  const rows = (await outstanding(c.db, { side: 'P', asOn })).filter(r => r.msme === 1 && (!party || r.party_id === party)).map(r => {
+  const rows = all_.filter(r => r.msme === 1 && (!party || r.party_id === party)).map(r => {
     const p = pm.get(r.party_id) || {};
     const limit = r.msme_agreement ? s.msme_days : s.msme_days_no_agreement;
     const left = limit - r.days;
@@ -412,7 +415,6 @@ async function msme(c) {
     return { id: r.id, party_id: r.party_id, party_name: r.party_name || p.name || '', udyam_no: p.udyam_no || '', bill_no: r.doc_no, bill_date: r.doc_date, amount: r.amount, pending: r.pending,
       days: r.days, agreement: r.msme_agreement ? 1 : 0, limit, left, status: st, doc_type: r.doc_type, due_date: r.due_date };
   }).filter(r => r.pending > 0 && (status === 'all' || (status === 'near' && r.status === 'Near') || (status === 'crossed' && r.status === 'Crossed')));
-  const all_ = await outstanding(c.db, { side: 'P', asOn });
   const msmeAll = all_.filter(r => r.msme === 1 && r.pending > 0);
   const kpi = {
     unpaid: msmeAll.length, unpaid_amount: sumBy(msmeAll, r => r.pending),

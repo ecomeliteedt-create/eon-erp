@@ -37,12 +37,12 @@ async function cancelledRows(db, where, ...args) {
 }
 // GET mill-challans?from=&to=  -> challans dated in the period, PLUS every challan still at the mill from before it (pending never hides)
 async function list(c) {
-  const from = V.date(c.q, 'from'), to = V.date(c.q, 'to'), s = await c.settings();
-  const openAll = await millSummary(c.db, { open: true });
-  let inPeriod = await millSummary(c.db, { from: from || undefined, to: to || undefined });
+  const from = V.date(c.q, 'from'), to = V.date(c.q, 'to');
+  // the open challans, the period's challans and the cancelled ones are asked for together (one trip)
+  const [s, openAll, inPeriod, canc] = await Promise.all([c.settings(), millSummary(c.db, { open: true }), millSummary(c.db, { from: from || undefined, to: to || undefined }),
+    cancelledRows(c.db, 'c.date>=? AND c.date<=?', from || '0000-00-00', to || '9999-99-99')]);
   const seen = new Set(inPeriod.map(r => r.id));
   const carried = from || to ? openAll.filter(r => !seen.has(r.id)).map(r => ({ ...r, carried: 1 })) : [];
-  const canc = await cancelledRows(c.db, 'c.date>=? AND c.date<=?', from || '0000-00-00', to || '9999-99-99');
   const rows = [...inPeriod, ...carried, ...canc].map(r => shape(r, s, c.today)).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : a.challan_no < b.challan_no ? 1 : -1);
   const op = openAll.map(r => shape(r, s, c.today));
   const kpi = { open: op.length, mill_mtr: op.reduce((a, r) => a + r.balance_mtr, 0), over30: op.filter(r => r.days >= 30).length,
@@ -52,8 +52,9 @@ async function list(c) {
 }
 // GET mill-challans/pending?mill_id=  -> what is at the mills now, oldest first (pending-at-mill list with days)
 async function pending(c) {
-  const s = await c.settings(), mill_id = V.id(c.q, 'mill_id');
-  const rows = (await millSummary(c.db, { open: true, mill_id: mill_id || undefined })).map(r => shape(r, s, c.today)).sort((a, b) => b.days - a.days);
+  const mill_id = V.id(c.q, 'mill_id');
+  const [s, sums] = await Promise.all([c.settings(), millSummary(c.db, { open: true, mill_id: mill_id || undefined })]);
+  const rows = sums.map(r => shape(r, s, c.today)).sort((a, b) => b.days - a.days);
   const mills = {};
   for (const r of rows) { const m = mills[r.mill_id] = mills[r.mill_id] || { mill_id: r.mill_id, mill_name: r.mill_name, challans: 0, sent_mtr: 0, received_mtr: 0, balance_mtr: 0, max_days: 0 };
     m.challans++; m.sent_mtr += r.sent_mtr; m.received_mtr += r.received_mtr; m.balance_mtr += r.balance_mtr; m.max_days = Math.max(m.max_days, r.days); }

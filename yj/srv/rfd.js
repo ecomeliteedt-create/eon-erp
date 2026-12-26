@@ -94,10 +94,13 @@ async function placeOf(c, b) {
 /* ---------- reads ---------- */
 async function list(c) {
   const from = V.date(c.q, 'from'), to = V.date(c.q, 'to');
-  const sums = await millSummary(c.db), ch = new Map(sums.map(s => [s.id, s]));
-  const recs = await all(c.db, 'SELECT r.*, g.name AS godown_name, k.name AS rack_name FROM yj_rfd_receipts r LEFT JOIN yj_godowns g ON g.id=r.godown_id LEFT JOIN yj_racks k ON k.id=r.rack_id ORDER BY r.date, r.created_at, r.rfd_lot_no');
-  const pend = new Map((await all(c.db, "SELECT receipt_id, COUNT(*) AS n FROM yj_rolls WHERE status='checking' AND receipt_id IS NOT NULL GROUP BY receipt_id")).map(x => [x.receipt_id, x.n]));
-  const dns = new Map((await all(c.db, "SELECT id, dn_no, ref_id, total FROM yj_debit_notes WHERE ref_type='mill_challan' AND kind='mill_shortage' AND cancelled=0")).map(x => [x.ref_id, x]));
+  // everything the list needs is asked for together (one trip; was five, one after the other)
+  const [sums, recs, pendRows, dnRows, chk] = await Promise.all([millSummary(c.db),
+    all(c.db, 'SELECT r.*, g.name AS godown_name, k.name AS rack_name FROM yj_rfd_receipts r LEFT JOIN yj_godowns g ON g.id=r.godown_id LEFT JOIN yj_racks k ON k.id=r.rack_id ORDER BY r.date, r.created_at, r.rfd_lot_no'),
+    all(c.db, "SELECT receipt_id, COUNT(*) AS n FROM yj_rolls WHERE status='checking' AND receipt_id IS NOT NULL GROUP BY receipt_id"),
+    all(c.db, "SELECT id, dn_no, ref_id, total FROM yj_debit_notes WHERE ref_type='mill_challan' AND kind='mill_shortage' AND cancelled=0"),
+    first(c.db, "SELECT COUNT(*) AS n, COUNT(DISTINCT receipt_id) AS lots, MIN(rfd_lot_no) AS lot FROM yj_rolls WHERE status='checking' AND src_type='rfd'")]);
+  const ch = new Map(sums.map(s => [s.id, s])), pend = new Map(pendRows.map(x => [x.receipt_id, x.n])), dns = new Map(dnRows.map(x => [x.ref_id, x]));
   const cum = new Map(), last = new Map(), rows = [];
   for (const r of recs) if (!r.cancelled) last.set(r.challan_id, r.id);
   for (const r of recs) {
@@ -115,7 +118,6 @@ async function list(c) {
   }
   rows.reverse();
   const closed = sums.filter(s => s.status === 'closed'), open = sums.filter(s => s.status !== 'closed'), m0 = c.today.slice(0, 8) + '01';
-  const chk = await first(c.db, "SELECT COUNT(*) AS n, COUNT(DISTINCT receipt_id) AS lots, MIN(rfd_lot_no) AS lot FROM yj_rolls WHERE status='checking' AND src_type='rfd'");
   const kpi = { month_mtr: recs.filter(r => !r.cancelled && ch.has(r.challan_id) && r.date >= m0 && r.date <= c.today).reduce((a, r) => a + r.received_mtr, 0), month: c.today.slice(0, 7),
     pending_mill_mtr: open.reduce((a, s) => a + s.balance_mtr, 0), open_challans: open.length,
     avg_short_bp: closed.length ? Math.round(closed.reduce((a, s) => a + s.short_bp, 0) / closed.length) : null, closed_challans: closed.length,

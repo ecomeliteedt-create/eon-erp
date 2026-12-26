@@ -23,15 +23,15 @@ const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
 async function onAccount(db, asOn, partyId) {
   const args = [asOn, asOn]; let w = '';
   if (partyId) { w = ' AND v.party_id=?'; args.push(partyId); }
-  const rows = await all(db, `SELECT v.id, v.vtype, v.voucher_no, v.date, v.party_id, v.mode, v.cheque_no, v.amount, p.name AS party_name,
-      (SELECT COALESCE(SUM(a.amount),0) FROM yj_allocs a WHERE a.src_type='voucher' AND a.src_id=v.id AND a.kind='payment' AND a.date<=?) AS adj
-    FROM yj_vouchers v LEFT JOIN yj_parties p ON p.id=v.party_id
-    WHERE v.vtype IN ('receipt','payment') AND v.status IN ('posted','pdc') AND v.date<=?${w} ORDER BY v.date, v.voucher_no`, ...args);
   // debit notes on a supplier (grey return, mill / jobber shortage) not yet adjusted against any bill also stand on account
   const dargs = [asOn, asOn]; if (partyId) dargs.push(partyId);
-  const dns = await all(db, `SELECT d.id, d.dn_no, d.date, d.total, d.party_id, p.name AS party_name,
+  const [rows, dns] = await Promise.all([all(db, `SELECT v.id, v.vtype, v.voucher_no, v.date, v.party_id, v.mode, v.cheque_no, v.amount, p.name AS party_name,
+      (SELECT COALESCE(SUM(a.amount),0) FROM yj_allocs a WHERE a.src_type='voucher' AND a.src_id=v.id AND a.kind='payment' AND a.date<=?) AS adj
+    FROM yj_vouchers v LEFT JOIN yj_parties p ON p.id=v.party_id
+    WHERE v.vtype IN ('receipt','payment') AND v.status IN ('posted','pdc') AND v.date<=?${w} ORDER BY v.date, v.voucher_no`, ...args),
+    all(db, `SELECT d.id, d.dn_no, d.date, d.total, d.party_id, p.name AS party_name,
       (SELECT COALESCE(SUM(a.amount),0) FROM yj_allocs a WHERE a.kind='debit_note' AND a.src_no=d.dn_no AND a.date<=?) AS adj
-    FROM yj_debit_notes d LEFT JOIN yj_parties p ON p.id=d.party_id WHERE d.cancelled=0 AND d.date<=?${partyId ? ' AND d.party_id=?' : ''} ORDER BY d.date, d.dn_no`, ...dargs);
+    FROM yj_debit_notes d LEFT JOIN yj_parties p ON p.id=d.party_id WHERE d.cancelled=0 AND d.date<=?${partyId ? ' AND d.party_id=?' : ''} ORDER BY d.date, d.dn_no`, ...dargs)]);
   const notes = dns.map(d => ({ id: d.id, side: 'P', party_id: d.party_id, party_name: d.party_name || '', voucher_no: d.dn_no, date: d.date, mode: 'Debit Note', ref: '', amount: d.total, on_account: Math.max(0, d.total - d.adj) }));
   return rows.map(v => ({ id: v.id, side: v.vtype === 'receipt' ? 'R' : 'P', party_id: v.party_id, party_name: v.party_name || '', voucher_no: v.voucher_no,
     date: v.date, mode: v.mode || '', ref: v.cheque_no || '', amount: v.amount, on_account: Math.max(0, v.amount - v.adj) }))
@@ -101,9 +101,10 @@ async function bankOf(db) {
 
 /* ---------- Outstanding: list, statements, reminders ---------- */
 async function list(c) {
-  const asOn = V.date(c.q, 'asOn', { def: c.today }), s = await c.settings();
-  const rows = await netBilled(c.db, (await outstanding(c.db, { asOn })).map(r => shape(r, asOn, s)), asOn);
-  const onacc = await onAccount(c.db, asOn);
+  const asOn = V.date(c.q, 'asOn', { def: c.today });
+  // the settings, the open bills and the money on account are asked for together
+  const [s, open, onacc] = await Promise.all([c.settings(), outstanding(c.db, { asOn }), onAccount(c.db, asOn)]);
+  const rows = await netBilled(c.db, open.map(r => shape(r, asOn, s)), asOn);
   return { asOn, rows, onacc, kpi: kpiOf(rows, onacc), settings: { msme_days: s.msme_days, msme_days_no_agreement: s.msme_days_no_agreement, msme_alert_before: s.msme_alert_before, itc_reversal_days: s.itc_reversal_days, default_interest_bp: s.default_interest_bp } };
 }
 
@@ -256,16 +257,17 @@ async function interestScreen(c) {
   const asOn = V.date(c.q, 'asOn', { def: c.today }), party_id = V.id(c.q, 'party_id');
   const rate_bp = V.int(c.q, 'rate_bp', { min: 0, max: 10000 });
   const bills = c.q.bills ? [...new Set(String(c.q.bills).split(',').filter(x => ID_RE.test(x)))].slice(0, 300) : null;
-  const { all: calcRows, rows } = await interestCalc(c, { asOn, party_id, rate_bp, bill_ids: bills });
   const pf = party_id ? ' AND n.party_id=?' : '', pa = party_id ? [party_id] : [];
-  const due = sum(calcRows, r => r.unbilled);
-  const notes = await first(c.db, `SELECT COUNT(*) AS n, COALESCE(SUM(n.total),0) AS t FROM yj_interest_notes n WHERE n.status='posted' AND n.date<=?${pf}`, asOn, ...pa);
-  const waived = await first(c.db, `SELECT COALESCE(SUM(n.amount),0) AS t FROM yj_interest_notes n WHERE n.status='waived' AND n.date<=?${pf}`, asOn, ...pa);
-  const received = await first(c.db, `SELECT COALESCE(SUM(a.amount),0) AS t FROM yj_allocs a JOIN yj_bills b ON b.id=a.bill_id
-      WHERE b.doc_type='interest_note' AND b.cancelled=0 AND a.date<=?${party_id ? ' AND b.party_id=?' : ''}`, asOn, ...pa);
-  const list = await all(c.db, `SELECT n.id, n.note_no, n.date, n.party_id, n.amount, n.gst, n.total, n.status, n.remarks, n.waive_reason, n.period_from, n.period_to,
+  // the interest working and the figures of the notes are asked for together (was five reads, one after the other)
+  const [{ all: calcRows, rows }, notes, waived, received, list] = await Promise.all([interestCalc(c, { asOn, party_id, rate_bp, bill_ids: bills }),
+    first(c.db, `SELECT COUNT(*) AS n, COALESCE(SUM(n.total),0) AS t FROM yj_interest_notes n WHERE n.status='posted' AND n.date<=?${pf}`, asOn, ...pa),
+    first(c.db, `SELECT COALESCE(SUM(n.amount),0) AS t FROM yj_interest_notes n WHERE n.status='waived' AND n.date<=?${pf}`, asOn, ...pa),
+    first(c.db, `SELECT COALESCE(SUM(a.amount),0) AS t FROM yj_allocs a JOIN yj_bills b ON b.id=a.bill_id
+      WHERE b.doc_type='interest_note' AND b.cancelled=0 AND a.date<=?${party_id ? ' AND b.party_id=?' : ''}`, asOn, ...pa),
+    all(c.db, `SELECT n.id, n.note_no, n.date, n.party_id, n.amount, n.gst, n.total, n.status, n.remarks, n.waive_reason, n.period_from, n.period_to,
       p.name AS party_name, (SELECT COUNT(*) FROM yj_interest_note_lines l WHERE l.note_id=n.id) AS bill_count
-    FROM yj_interest_notes n LEFT JOIN yj_parties p ON p.id=n.party_id WHERE 1=1${pf} ORDER BY n.date DESC, n.note_no DESC LIMIT 200`, ...pa);
+    FROM yj_interest_notes n LEFT JOIN yj_parties p ON p.id=n.party_id WHERE 1=1${pf} ORDER BY n.date DESC, n.note_no DESC LIMIT 200`, ...pa)]);
+  const due = sum(calcRows, r => r.unbilled);
   return { asOn, rate_bp: rate_bp || null, rows, notes: list,
     kpi: { due, due_n: rows.filter(r => r.unbilled > 0).length, notes_n: notes.n, notes_total: notes.t, received: received.t, waived: waived.t } };
 }

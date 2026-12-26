@@ -346,7 +346,8 @@ async function listV(c, vt) {
   if (from > to) throw err(400, 'The From date is after the To date');
   const party = V.id(c.q, 'party_id');
   const args = [vt, from, to]; if (party) args.push(party);
-  const rows = await all(c.db, `SELECT v.*, p.name AS party_name, ${ROLE_SQL}, br.name AS broker_name, bk.bank_name AS bank_name,
+  // the list and every figure of the cards are asked for together (was one after the other)
+  const rowsP = all(c.db, `SELECT v.*, p.name AS party_name, ${ROLE_SQL}, br.name AS broker_name, bk.bank_name AS bank_name,
       ch.id AS cheque_id, ch.status AS cheque_status, ch.cheque_date AS cheque_due, ch.bank_name AS drawee_bank,
       (SELECT COALESCE(SUM(a.amount),0) FROM yj_allocs a WHERE a.src_type='voucher' AND a.src_id=v.id AND a.kind='payment') AS adjusted,
       (SELECT COUNT(DISTINCT a.bill_id) FROM yj_allocs a WHERE a.src_type='voucher' AND a.src_id=v.id AND a.kind='payment') AS bill_count,
@@ -354,28 +355,31 @@ async function listV(c, vt) {
     FROM yj_vouchers v LEFT JOIN yj_parties p ON p.id=v.party_id LEFT JOIN yj_parties br ON br.id=v.broker_id
       LEFT JOIN yj_banks bk ON bk.ledger_id=v.bank_ledger_id LEFT JOIN yj_cheques ch ON ch.voucher_id=v.id
     WHERE v.vtype=? AND v.date BETWEEN ? AND ?${party ? ' AND v.party_id=?' : ''} ORDER BY v.date DESC, v.voucher_no DESC`, ...args);
+  const kP = first(c.db, "SELECT COALESCE(SUM(CASE WHEN date=? THEN amount ELSE 0 END),0) AS today, COALESCE(SUM(CASE WHEN date BETWEEN ? AND ? THEN amount ELSE 0 END),0) AS month FROM yj_vouchers WHERE vtype=? AND status IN ('posted','pdc')",
+    c.today, c.today.slice(0, 8) + '01', c.today, vt);
+  const accP = all(c.db, `SELECT v.amount - COALESCE((SELECT SUM(a.amount) FROM yj_allocs a WHERE a.src_type='voucher' AND a.src_id=v.id AND a.kind='payment'),0) AS rem FROM yj_vouchers v WHERE v.vtype=? AND v.status IN ('posted','pdc')`, vt);
+  const extraP = vt === 'receipt'
+    ? Promise.all([first(c.db, "SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM yj_cheques WHERE direction='received' AND status='in_hand'"),
+      first(c.db, "SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM yj_cheques WHERE direction='received' AND status='returned' AND return_date BETWEEN ? AND ? AND NOT (return_reason LIKE 'Voucher cancelled%')", from, to)])
+    : Promise.all([outstanding(c.db, { side: 'P', asOn: c.today }), c.settings(), first(c.db, "SELECT COALESCE(SUM(amount),0) AS s FROM yj_tds_entries WHERE direction='payable' AND tds_challan_id IS NULL")]);
+  const [rows, k, acc, extra] = await Promise.all([rowsP, kP, accP, extraP]);
   const out = rows.map(r => {
     const on_account = LIVE.includes(r.status) ? Math.max(0, r.amount - r.adjusted) : 0;
     const { p_customer, p_weaver, p_mill, p_jobber, p_broker, p_transport, p_supplier, ...rest } = r;
     return { ...rest, role: roleText(r), on_account, bank_name: r.bank_name || (r.bank_ledger_id === LED.CASH ? 'Cash' : '') };
   });
-  const k = await first(c.db, "SELECT COALESCE(SUM(CASE WHEN date=? THEN amount ELSE 0 END),0) AS today, COALESCE(SUM(CASE WHEN date BETWEEN ? AND ? THEN amount ELSE 0 END),0) AS month FROM yj_vouchers WHERE vtype=? AND status IN ('posted','pdc')",
-    c.today, c.today.slice(0, 8) + '01', c.today, vt);
-  const acc = await all(c.db, `SELECT v.amount - COALESCE((SELECT SUM(a.amount) FROM yj_allocs a WHERE a.src_type='voucher' AND a.src_id=v.id AND a.kind='payment'),0) AS rem FROM yj_vouchers v WHERE v.vtype=? AND v.status IN ('posted','pdc')`, vt);
   const kpi = { today: k.today, month: k.month, on_account: acc.reduce((s, x) => s + Math.max(0, x.rem), 0) };
   if (vt === 'receipt') {
-    const pdc = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM yj_cheques WHERE direction='received' AND status='in_hand'");
-    const ret = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM yj_cheques WHERE direction='received' AND status='returned' AND return_date BETWEEN ? AND ? AND NOT (return_reason LIKE 'Voucher cancelled%')", from, to);
+    const [pdc, ret] = extra;
     Object.assign(kpi, { pdc_in_hand: pdc.s, pdc_n: pdc.n, returned: ret.s, returned_n: ret.n });
   } else {
-    const open = await outstanding(c.db, { side: 'P', asOn: c.today }), s = await getSettings(c.db), week = calc.addDays(c.today, 6);
+    const [open, s, tds] = extra, week = calc.addDays(c.today, 6);
     let due_week = 0, overdue = 0, msme_n = 0, msme_amt = 0;
     for (const r of open) {
       if (r.due_date < c.today) overdue += r.pending;
       else if (r.due_date <= week) due_week += r.pending;
       if (r.msme) { const lim = r.msme_agreement ? s.msme_days : s.msme_days_no_agreement; if (r.days >= lim - s.msme_alert_before) { msme_n++; msme_amt += r.pending; } }
     }
-    const tds = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS s FROM yj_tds_entries WHERE direction='payable' AND tds_challan_id IS NULL");
     Object.assign(kpi, { due_week, overdue, msme_n, msme_amt, tds_to_deposit: tds.s });
   }
   return { rows: out, kpi };

@@ -52,7 +52,9 @@ export async function mustGet(db, table, id, label) { const r = id ? await first
 export const inList = ids => ({ sql: ids.map(() => '?').join(',') || 'NULL', args: ids });
 export const chunk = (list, n = 90) => { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; };
 export async function allIn(db, sqlWithMark, ids, ...before) { // sqlWithMark has one '(??)' where the id list goes
-  const out = []; for (const part of chunk([...new Set(ids)])) out.push(...await all(db, sqlWithMark.replace('(??)', '(' + part.map(() => '?').join(',') + ')'), ...before, ...part)); return out; }
+  // the parts are asked for together (one trip with the request's database, see fastdb.js) and joined in the same order as before
+  const parts = await Promise.all(chunk([...new Set(ids)]).map(part => all(db, sqlWithMark.replace('(??)', '(' + part.map(() => '?').join(',') + ')'), ...before, ...part)));
+  return parts.flat(); }
 
 /* ---------- settings ---------- */
 export const DEFAULT_SETTINGS = {
@@ -72,7 +74,8 @@ export const DEFAULT_SETTINGS = {
   brokerage_default_bp: 0, tds_brokerage_section: '194H', tds_job_section: '194C', tds_purchase_section: '194Q',
   books_start: '2026-04-01'
 };
-export async function getSettings(db) { const rows = await all(db, 'SELECT k, v FROM yj_settings'); const s = { ...DEFAULT_SETTINGS }; for (const r of rows) { try { s[r.k] = JSON.parse(r.v); } catch (e) {} } return s; }
+export const settingsOf = rows => { const s = { ...DEFAULT_SETTINGS }; for (const r of rows) { try { s[r.k] = JSON.parse(r.v); } catch (e) {} } return s; };
+export async function getSettings(db) { return settingsOf(await all(db, 'SELECT k, v FROM yj_settings')); }
 export const setSetting = (c, k, v) => c.db.prepare('INSERT INTO yj_settings (k, v, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_by=excluded.updated_by, updated_at=excluded.updated_at').bind(k, JSON.stringify(v), c.u.id, c.now);
 // Period lock: throws err(423) when the date is on or before the lock date. Call before every write of a dated document.
 export async function checkLock(c, date) { const s = await c.settings(); if (s.lock_date && date <= s.lock_date) throw err(423, 'Period is locked up to ' + calc.dmy(s.lock_date) + '. This entry cannot be saved or changed.'); }
@@ -199,8 +202,10 @@ export const unpost = (c, src_type, src_id) => c.db.prepare('DELETE FROM yj_gl W
 export async function ledgerBalance(db, ledgerId, o = {}) {
   const a = [ledgerId]; let w = 'ledger_id=?';
   if (o.party) { w += ' AND party_id=?'; a.push(o.party); } if (o.upto) { w += ' AND date<=?'; a.push(o.upto); } if (o.from) { w += ' AND date>=?'; a.push(o.from); }
-  const r = await first(db, `SELECT COALESCE(SUM(dr),0) AS dr, COALESCE(SUM(cr),0) AS cr FROM yj_gl WHERE ${w}`, ...a);
-  let op = 0; if (!o.party && !o.from) { const l = await first(db, 'SELECT opening_dr, opening_cr FROM yj_ledgers WHERE id=?', ledgerId); if (l) op = l.opening_dr - l.opening_cr; }
+  // the movement and the opening balance are asked for together (one trip)
+  const [r, l] = await Promise.all([first(db, `SELECT COALESCE(SUM(dr),0) AS dr, COALESCE(SUM(cr),0) AS cr FROM yj_gl WHERE ${w}`, ...a),
+    !o.party && !o.from ? first(db, 'SELECT opening_dr, opening_cr FROM yj_ledgers WHERE id=?', ledgerId) : null]);
+  let op = 0; if (l) op = l.opening_dr - l.opening_cr;
   return { dr: r.dr, cr: r.cr, bal: op + r.dr - r.cr };
 }
 // partyBalance(db, partyId, upto?) -> paise, positive = the party owes us (debit), negative = we owe the party
@@ -299,11 +304,14 @@ export async function outstanding(db, o = {}) {
   const asOn = o.asOn || today(), w = ['b.cancelled=0', 'b.doc_date<=?'], a = [asOn];
   if (o.side) { w.push('b.side=?'); a.push(o.side); } if (o.party_id) { w.push('b.party_id=?'); a.push(o.party_id); } if (o.broker_id) { w.push('b.broker_id=?'); a.push(o.broker_id); }
   if (o.bill_ids) { w.push('b.id IN (SELECT value FROM json_each(?))'); a.push(JSON.stringify(o.bill_ids)); }
-  const bills = await all(db, `SELECT b.*, p.name AS party_name, p.city AS city, p.phone AS phone, p.msme AS msme, p.msme_agreement AS msme_agreement, p.interest_on AS interest_on, br.name AS broker_name
-    FROM yj_bills b LEFT JOIN yj_parties p ON p.id=b.party_id LEFT JOIN yj_parties br ON br.id=b.broker_id WHERE ${w.join(' AND ')} ORDER BY b.due_date, b.doc_date, b.doc_no`, ...a);
+  // the whole-company list reads the bills and every allocation together (one trip); for one party or chosen bills the allocations
+  // are read for those bills only, after the bills are known
+  const whole = !(o.party_id || o.bill_ids);
+  const [bills, every] = await Promise.all([all(db, `SELECT b.*, p.name AS party_name, p.city AS city, p.phone AS phone, p.msme AS msme, p.msme_agreement AS msme_agreement, p.interest_on AS interest_on, br.name AS broker_name
+    FROM yj_bills b LEFT JOIN yj_parties p ON p.id=b.party_id LEFT JOIN yj_parties br ON br.id=b.broker_id WHERE ${w.join(' AND ')} ORDER BY b.due_date, b.doc_date, b.doc_no`, ...a),
+    whole ? all(db, 'SELECT bill_id, date, amount, kind FROM yj_allocs WHERE date<=?', asOn) : null]);
   if (!bills.length) return [];
-  const al = o.party_id || o.bill_ids ? await allIn(db, 'SELECT bill_id, date, amount, kind FROM yj_allocs WHERE date<=? AND bill_id IN (??)', bills.map(b => b.id), asOn)
-    : await all(db, 'SELECT bill_id, date, amount, kind FROM yj_allocs WHERE date<=?', asOn);
+  const al = whole ? every : await allIn(db, 'SELECT bill_id, date, amount, kind FROM yj_allocs WHERE date<=? AND bill_id IN (??)', bills.map(b => b.id), asOn);
   const by = new Map(); for (const x of al) { if (!by.has(x.bill_id)) by.set(x.bill_id, []); by.get(x.bill_id).push(x); }
   const out = [];
   for (const b of bills) {
@@ -336,12 +344,16 @@ export async function creditCheck(c, partyId, addAmount = 0, date) {
    Looks up the rule (yj_tax_rules, latest from_date <= date), the party's kind (individual / other) and this year's earlier base.
    tdsEntry(c, { date, direction, section, party_id, pan, base, rate_bp, amount, src_type, src_id, doc_no }) -> statement */
 export async function tdsFor(c, o) {
-  const p = await first(c.db, 'SELECT pan, gstin, tds_kind, tds_section FROM yj_parties WHERE id=?', o.party_id), section = o.section || (p && p.tds_section) || '';
+  // the party, the year's earlier base and (when the section is given) the rule are asked for together
+  const ruleOf = sec => first(c.db, "SELECT * FROM yj_tax_rules WHERE kind='tds' AND code=? AND active=1 AND (from_date IS NULL OR from_date<=?) ORDER BY from_date DESC LIMIT 1", sec, o.date);
+  const [p, yb, given] = await Promise.all([first(c.db, 'SELECT pan, gstin, tds_kind, tds_section FROM yj_parties WHERE id=?', o.party_id),
+    first(c.db, 'SELECT COALESCE(SUM(base),0) AS b FROM (SELECT taxable AS base FROM yj_purchase_bills WHERE party_id=? AND cancelled=0 AND bill_date>=? AND bill_date<=? AND id<>?)', o.party_id, calc.fyRange(o.date)[0], calc.fyRange(o.date)[1], o.exclude_src_id || ''),
+    o.section ? ruleOf(o.section) : null]);
+  const section = o.section || (p && p.tds_section) || '';
   if (!section) return { applies: false, section: '', bp: 0, amount: 0, rule: null };
-  const rule = await first(c.db, "SELECT * FROM yj_tax_rules WHERE kind='tds' AND code=? AND active=1 AND (from_date IS NULL OR from_date<=?) ORDER BY from_date DESC LIMIT 1", section, o.date);
+  const rule = o.section ? given : await ruleOf(section);
   if (!rule) return { applies: false, section, bp: 0, amount: 0, rule: null };
   const pan = (p && (p.pan || calc.panOfGstin(p.gstin))) || '', kind = (p && p.tds_kind) || calc.tdsKindOfPan(pan);
-  const yb = await first(c.db, 'SELECT COALESCE(SUM(base),0) AS b FROM (SELECT taxable AS base FROM yj_purchase_bills WHERE party_id=? AND cancelled=0 AND bill_date>=? AND bill_date<=? AND id<>?)', o.party_id, calc.fyRange(o.date)[0], calc.fyRange(o.date)[1], o.exclude_src_id || '');
   const t = calc.tds({ base: o.base, rule, kind, yearBefore: yb.b });
   return { ...t, section, rule, kind, year_before: yb.b, pan };
 }
@@ -354,6 +366,6 @@ export const party = (db, id) => first(db, 'SELECT * FROM yj_parties WHERE id=?'
 export const ROLE_COL = { customer: 'is_customer', weaver: 'is_weaver', mill: 'is_mill', jobber: 'is_jobber', broker: 'is_broker', transport: 'is_transport', supplier: 'is_supplier' };
 export const rolesOf = p => Object.keys(ROLE_COL).filter(r => p[ROLE_COL[r]]);
 // gstFor(c, partyId, taxable, gstBp) -> { cgst, sgst, igst, tax, inter } using the company state and the party state
-export async function gstFor(c, partyId, taxable, gstBp) { const co = await company(c.db), p = await party(c.db, partyId); return calc.gstSplit({ taxable, gstBp, fromState: (co && co.state_code) || '24', toState: (p && (p.state_code || calc.stateOfGstin(p.gstin))) || (co && co.state_code) || '24' }); }
+export async function gstFor(c, partyId, taxable, gstBp) { const [co, p] = await Promise.all([company(c.db), party(c.db, partyId)]); return calc.gstSplit({ taxable, gstBp, fromState: (co && co.state_code) || '24', toState: (p && (p.state_code || calc.stateOfGstin(p.gstin))) || (co && co.state_code) || '24' }); }
 // saveFile(c, { name, mime, data (base64 or data: URL), ref_type, ref_id }) -> { id, stmt }
 export function saveFile(c, f) { let d = String(f.data || ''), mime = f.mime || ''; const m = /^data:([^;,]+);base64,/.exec(d); if (m) { mime = mime || m[1]; d = d.slice(m[0].length); } if (!d) throw err(400, 'File is empty'); if (d.length > 1900000) throw err(400, 'File is too big (max about 1.4 MB). Take a smaller photo or scan.'); if (!/^[A-Za-z0-9+/=\s]+$/.test(d)) throw err(400, 'File is not valid'); { const clean = d.replace(/\s/g, ''); let ok = clean.length % 4 !== 1; if (ok) try { atob(clean); } catch (e) { ok = false; } if (!ok) throw err(400, 'File is not valid'); } const id = newId('f'); return { id, stmt: ins(c, 'yj_files', { id, name: String(f.name || 'file').slice(0, 120), mime: mime.slice(0, 80), size: Math.floor(d.length * 3 / 4), data: d, ref_type: f.ref_type || null, ref_id: f.ref_id || null }) }; }

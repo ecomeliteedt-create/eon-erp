@@ -18,12 +18,11 @@ const MONEY_KEYS = ['credit_limit', 'balance', 'brokerage_bp', 'interest_bp', 'b
 const CO_SET = ['einvoice_user', 'eway_user'];   // portal user names only; passwords are never stored
 
 async function companyGet(c) {
-  const [company, banks, terms, s] = await Promise.all([
+  const [company, banks, terms, s, next_invoice_no] = await Promise.all([
     first(c.db, "SELECT * FROM yj_company WHERE id='YJ'"),
     all(c.db, 'SELECT id, bank_name, ac_no, ifsc, branch, on_invoice, active FROM yj_banks ORDER BY on_invoice DESC, bank_name'),
     all(c.db, 'SELECT id, doc_type, body FROM yj_terms ORDER BY doc_type'),
-    c.settings()]);
-  let next_invoice_no = ''; try { next_invoice_no = await peekNo(c.db, 'invoice', c.today); } catch (e) {}
+    c.settings(), peekNo(c.db, 'invoice', c.today).catch(() => '')]);
   return { company, banks: canMoney(c.u) ? banks : [], terms, next_invoice_no, settings: { einvoice_user: s.einvoice_user || '', eway_user: s.eway_user || '', einvoice_on: s.einvoice_on ? 1 : 0 } };
 }
 
@@ -71,9 +70,12 @@ const shape = (c, p) => { const o = { ...p, roles: rolesOf(p) }; if (!canMoney(c
 const likeArg = q => '%' + String(q).replace(/[\\%_]/g, x => '\\' + x) + '%';
 
 async function partyList(c) {
-  const rows = await all(c.db, `SELECT p.*, b.name AS broker_name, t.name AS transporter_name FROM yj_parties p LEFT JOIN yj_parties b ON b.id=p.broker_id LEFT JOIN yj_parties t ON t.id=p.transporter_id ORDER BY p.name COLLATE NOCASE`);
-  const bal = new Map((await all(c.db, 'SELECT party_id, COALESCE(SUM(dr),0) - COALESCE(SUM(cr),0) AS b FROM yj_gl WHERE party_id IS NOT NULL GROUP BY party_id')).map(x => [x.party_id, x.b]));
-  const op = new Map((await all(c.db, "SELECT party_id, SUM(CASE WHEN side='R' THEN amount ELSE -amount END) AS a FROM yj_bills WHERE doc_type='opening' AND cancelled=0 GROUP BY party_id")).map(x => [x.party_id, x.a]));
+  // the parties, their balances and their opening bills are asked for together (one trip; was three, one after the other)
+  const [rows, balRows, opRows] = await Promise.all([
+    all(c.db, `SELECT p.*, b.name AS broker_name, t.name AS transporter_name FROM yj_parties p LEFT JOIN yj_parties b ON b.id=p.broker_id LEFT JOIN yj_parties t ON t.id=p.transporter_id ORDER BY p.name COLLATE NOCASE`),
+    all(c.db, 'SELECT party_id, COALESCE(SUM(dr),0) - COALESCE(SUM(cr),0) AS b FROM yj_gl WHERE party_id IS NOT NULL GROUP BY party_id'),
+    all(c.db, "SELECT party_id, SUM(CASE WHEN side='R' THEN amount ELSE -amount END) AS a FROM yj_bills WHERE doc_type='opening' AND cancelled=0 GROUP BY party_id")]);
+  const bal = new Map(balRows.map(x => [x.party_id, x.b])), op = new Map(opRows.map(x => [x.party_id, x.a]));
   const out = rows.map(p => shape(c, { ...p, balance: bal.get(p.id) || 0, opening: op.get(p.id) || 0 }));
   const act = rows.filter(p => p.active);
   const kpi = { total: act.length, inactive: rows.length - act.length, customers: act.filter(p => p.is_customer).length, weavers: act.filter(p => p.is_weaver).length, mills: act.filter(p => p.is_mill).length,
