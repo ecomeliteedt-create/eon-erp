@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
-<link rel="stylesheet" href="css/app.css?v=1219n">
+<link rel="stylesheet" href="css/app.css?v=1219o">
 <script type="application/json" id="claude-artifacts-manifest">{"permissions": ["notifications"]}</script>
 </head>
 <body class="boot">
@@ -408,6 +408,7 @@
 <div class="g4 scanrow"><label id="eScanL">Scan mode: scan or type SKU, Enter adds 1 pc<span class="row2"><input id="eScan" placeholder="▮▯▮ scan here"><button type="button" id="eCam" title="Scan with phone camera">📷 Camera</button></span></label><label id="eStyleL">Add all sizes of a style<input id="eStyle" placeholder="Item code, e.g. A-433"></label><label><span id="eImpL">Lines from Excel (SKU, Qty, Rate)</span><button type="button" id="eImp">Import Excel / CSV</button></label><label>Read a bill, challan or paper note<button type="button" class="aibtn" id="eAuto">📄 Photo / PDF → lines</button></label><input type="file" id="eImpF" accept=".csv,.xlsx,.xls" hidden></div>
 <div class="scroll bordered" tabindex="0"><table class="lines cardt"><thead id="eHead"></thead><tbody id="eLines"></tbody></table></div>
 <div class="foot"><button type="button" class="l" id="eAdd">+ Add line</button><span class="note" id="eSum"></span></div>
+<p class="note" id="eTax" hidden></p>
 <p class="err" id="eErr"></p>
 <div class="foot"><span class="note l">Type or scan the SKU code. Enter moves to the next box. Ctrl+S saves.</span><button type="button" id="eCancel">Cancel</button><button id="eSave" class="b-grn">Save challan</button></div>
 </form></dialog>
@@ -582,31 +583,31 @@
 <div class="keys" aria-hidden="true"><span><kbd>Alt+1…7</kbd>Menu · <kbd>Alt+8/9</kbd>In / Out</span><span><kbd>Alt+N</kbd>New</span><span><kbd>Ctrl+K</kbd>Search</span><span><kbd>Alt+Q</kbd>Quick scan</span><span><kbd>Enter</kbd>Next field</span><span><kbd>Ctrl+S</kbd>Save</span><span><kbd>Alt+E</kbd>Export PDF</span><span><kbd>Alt+L</kbd>Sign out</span><span><kbd>Esc</kbd>Cancel / Back</span></div>
 <div id="toast" role="status"></div>
 <div id="tip" role="tooltip" hidden></div>
-<script src="js/cf-shim.js?v=1219n"></script>
-<script src="js/core.js?v=1219n"></script>
-<script src="js/yj-rights.js?v=1219n"></script>
-<script src="js/entry.js?v=1219n"></script>
-<script src="js/views.js?v=1219n"></script>
-<script src="js/reports.js?v=1219n"></script>
-<script src="js/admin.js?v=1219n"></script>
-<script src="js/aging.js?v=1219n"></script>
-<script src="js/extras.js?v=1219n"></script>
-<script src="js/mobile.js?v=1219n"></script>
-<script src="js/autoentry.js?v=1219n"></script>
-<script src="js/store.js?v=1219n"></script>
-<script src="js/returns.js?v=1219n"></script>
-<script src="js/party-core.js?v=1219n"></script>
-<script src="js/party.js?v=1219n"></script>
-<script src="js/edp.js?v=1219n"></script>
-<script src="js/chat.js?v=1219n"></script>
-<script src="js/chat-a.js?v=1219n"></script>
-<script src="js/chat-b.js?v=1219n"></script>
-<script src="js/chat-c.js?v=1219n"></script>
-<script src="js/chat-d.js?v=1219n"></script>
-<script src="js/chat-e.js?v=1219n"></script>
-<script src="js/chat-all.js?v=1219n"></script>
-<script src="js/tasks.js?v=1219n"></script>
-<script src="js/yj-boot.js?v=1219n"></script>
-<script src="js/launcher.js?v=1219n"></script>
+<script src="js/cf-shim.js?v=1219o"></script>
+<script src="js/core.js?v=1219o"></script>
+<script src="js/yj-rights.js?v=1219o"></script>
+<script src="js/entry.js?v=1219o"></script>
+<script src="js/views.js?v=1219o"></script>
+<script src="js/reports.js?v=1219o"></script>
+<script src="js/admin.js?v=1219o"></script>
+<script src="js/aging.js?v=1219o"></script>
+<script src="js/extras.js?v=1219o"></script>
+<script src="js/mobile.js?v=1219o"></script>
+<script src="js/autoentry.js?v=1219o"></script>
+<script src="js/store.js?v=1219o"></script>
+<script src="js/returns.js?v=1219o"></script>
+<script src="js/party-core.js?v=1219o"></script>
+<script src="js/party.js?v=1219o"></script>
+<script src="js/edp.js?v=1219o"></script>
+<script src="js/chat.js?v=1219o"></script>
+<script src="js/chat-a.js?v=1219o"></script>
+<script src="js/chat-b.js?v=1219o"></script>
+<script src="js/chat-c.js?v=1219o"></script>
+<script src="js/chat-d.js?v=1219o"></script>
+<script src="js/chat-e.js?v=1219o"></script>
+<script src="js/chat-all.js?v=1219o"></script>
+<script src="js/tasks.js?v=1219o"></script>
+<script src="js/yj-boot.js?v=1219o"></script>
+<script src="js/launcher.js?v=1219o"></script>
 </body>
 </html>
