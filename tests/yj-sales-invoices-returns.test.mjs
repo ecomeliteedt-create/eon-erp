@@ -2,6 +2,8 @@
 import { makeYj, core, calc, test, eq, ok, done, TODAY } from './yj-harness.mjs';
 
 const yj = await makeYj();
+// these tests are about the commission and TDS arithmetic: they run with TDS on every commission (no yearly limit; the Rs 20,000 limit of 194H is tested in yj-ym-13-14)
+yj.db.raw.exec("UPDATE yj_tax_rules SET threshold_year=0 WHERE id='TR_194H'");
 const { api, S } = yj;
 const c = yj.c();
 let chN = 0;

@@ -63,7 +63,7 @@ void c0;
 const cc = yj.c();
 await core.batch(yj.db, [core.tdsEntry(cc, { date: M + '10', direction: 'payable', section: '194C', party_id: S.millM1, pan: 'AAACA0003A', base: 4000000, rate_bp: 200, amount: 80000, src_type: 'mill_bill', src_id: 'MB-B1', doc_no: 'M1/B1' }),
   core.tdsEntry(cc, { date: M + '20', direction: 'payable', section: '194Q', party_id: S.weaverA, pan: null, base: 6000000, rate_bp: 10, amount: 6000, src_type: 'purchase_bill', src_id: 'PB-B2', doc_no: 'WA/B2' })]);
-await api('POST', 'tds/challans', { month: TODAY.slice(0, 7), section: '194C', amount: 1000, date: TODAY, challan_no: '9999' }, 'acc');
+await api('POST', 'tds/challans', { month: TODAY.slice(0, 7), section: '194C', amount: 1000, date: TODAY, challan_no: '9999', bank_ledger_id: 'L_BANK' }, 'acc');
 
 await test('GST screen: KPI cards, GSTR-1 table with IRN red row, tabs, no screen codes', async () => {
   const b = await openYj(yj, { route: 'finance/gst', who: 'acc', width: 1440, height: 900 });

@@ -749,7 +749,7 @@
           <div class="yjright"><div class="scroll yjtbl dense" style="max-height:46vh"><table><thead><tr><th>Bill No</th><th>Due Date</th><th class="n">Overdue Amount</th><th class="n">Days late</th><th class="n">Rate %</th><th class="n">Interest</th></tr></thead>
             <tbody>${p.rows.map(r => `<tr><td>${esc(r.doc_no)}</td><td>${dmy(r.due_date)}</td><td class="n">${RS(r.overdue_amount)}</td><td class="n">${r.days}</td><td class="n">${YJ.pct(r.rate_bp)}</td><td class="n"><b>${RS(r.unbilled)}</b></td></tr>`).join('') || '<tr><td colspan="6" class="c note">No interest is due on these bills as on this date.</td></tr>'}</tbody></table></div></div>
         </div>
-        <div class="foot"><div class="l yjtotals"><span>Interest <b>${RS(p.amount)}</b></span><span>GST ${p.gst_bp ? '(' + YJ.pct(p.gst_bp) + ')' : '(none, per Settings)'} <b>${RS(p.gst)}</b></span><span>Debit note total <b>${RS(p.total)}</b></span></div>
+        <div class="foot"><div class="l yjtotals"><span>Interest <b>${RS(p.amount)}</b></span><span>GST ${(p.rates || []).length > 1 ? '(' + p.rates.map(r => YJ.pct(r.gst_bp)).join(' + ') + ', as on the invoice)' : p.gst_bp ? '(' + YJ.pct(p.gst_bp) + ')' : '(none)'} <b>${RS(p.gst)}</b></span><span>Debit note total <b>${RS(p.total)}</b></span></div>
           <button data-close>Cancel</button><button class="b-grn" data-act="save" ${!p.rows.length || p.not_applicable ? 'disabled' : ''}>Save Debit Note</button></div>
       </div>`;
     }

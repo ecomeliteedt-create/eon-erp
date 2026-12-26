@@ -6,7 +6,7 @@
    Every report is a short DEFINITION in the list below: its group, its columns, a rows() query over the module tables, and
    optional cards / last-year compare. The runner does the rest: period, compare with the same period last year, party / quality /
    broker / mill filters, totals and the response shape. Amounts are integer paise, metres are integer x100, percents are basis points. */
-import { err, all, first, allIn, getSettings, outstanding, millSummary, jobSummary, millCost, stockByStage, tdsFor, need, canMoney, calc } from '../core.js';
+import { err, all, first, allIn, getSettings, outstanding, millSummary, jobSummary, millCost, stockByStage, tdsFor, need, canMoney, calc, interestNoteTax } from '../core.js';
 
 const FIN = ['owner', 'accountant'];
 const FILTER_KEYS = ['party_id', 'quality_id', 'broker_id', 'mill_id'];
@@ -410,14 +410,15 @@ D('trial', 'Accounts', 'Trial balance', { roles: FIN, money: true, totals: ['ope
   cards: rows => [{ l: 'Total Debit', v: sum(rows, 'dr'), t: 'rs', s: 'in the period', c: 'c-ind' }, { l: 'Total Credit', v: sum(rows, 'cr'), t: 'rs', s: 'in the period', c: 'c-grn' }, { l: 'Difference Rs', v: sum(rows, 'close'), t: 'rs', s: 'must be zero', c: 'c-blu' }] });
 
 // P&L and balance sheet from the same ledger balances
-async function ledgerTotals(x, from, to) {
-  const rows = await all(x.db, 'SELECT ledger_id, COALESCE(SUM(dr),0) AS dr, COALESCE(SUM(cr),0) AS cr FROM yj_gl WHERE date>=? AND date<=? GROUP BY ledger_id', from, to);
+// noClose: leave the year-closing entries out (P&L of a year: the entry that moves the profit to Capital is not income or expense)
+async function ledgerTotals(x, from, to, noClose) {
+  const rows = await all(x.db, `SELECT ledger_id, COALESCE(SUM(dr),0) AS dr, COALESCE(SUM(cr),0) AS cr FROM yj_gl WHERE date>=? AND date<=?${noClose ? " AND src_type<>'year_close'" : ''} GROUP BY ledger_id`, from, to);
   return new Map(rows.map(r => [r.ledger_id, r]));
 }
 D('pnl', 'Accounts', 'P&L', { roles: FIN, money: true, totals: ['amount'],
   cols: [{ k: 'section', l: 'Section', t: 't' }, { k: 'ledger', l: 'Particulars', t: 't' }, { k: 'amount', l: 'Amount Rs', t: 'rs' }, { k: 'pct', l: '% of Sales', t: 'p' }],
   rows: async x => {
-    const tot = await ledgerTotals(x, x.from, x.to), sales = sumNature(x, tot, 'income');
+    const tot = await ledgerTotals(x, x.from, x.to, true), sales = sumNature(x, tot, 'income');
     const out = [];
     for (const l of x.L.L.values()) {
       if (l.nature !== 'income' && l.nature !== 'expense') continue;
@@ -441,7 +442,7 @@ D('bsheet', 'Accounts', 'Balance sheet', { asOn: true, roles: FIN, money: true, 
   cols: [{ k: 'side', l: 'Side', t: 't' }, { k: 'ledger', l: 'Ledger', t: 't' }, { k: 'amount', l: 'Amount Rs', t: 'rs' }],
   rows: async x => {
     const tot = await ledgerTotals(x, '0000-01-01', x.asOn);
-    const pl = tot;   // all years to date: earlier years' profit is not moved to capital by year closing
+    const pl = tot;   // profit not yet moved to Capital: a closed year's profit is in Capital by its closing entry, the rest is here
     const out = [];
     let liab = 0, asset = 0;
     for (const l of x.L.L.values()) {
@@ -452,7 +453,7 @@ D('bsheet', 'Accounts', 'Balance sheet', { asOn: true, roles: FIN, money: true, 
       else { out.push({ side: 'Liabilities', ledger: l.name, amount: -bal }); liab += -bal; }
     }
     let pAmt = 0; for (const l of x.L.L.values()) { const t = pl.get(l.id); if (!t) continue; if (l.nature === 'income') pAmt += t.cr - t.dr; if (l.nature === 'expense') pAmt -= t.dr - t.cr; }
-    out.push({ side: 'Liabilities', ledger: 'Profit to date, all years (income minus expense)', amount: pAmt }); liab += pAmt;
+    out.push({ side: 'Liabilities', ledger: 'Profit not yet moved to Capital (income minus expense)', amount: pAmt }); liab += pAmt;
     out.push({ side: 'Check', ledger: 'Assets minus liabilities (must be zero)', amount: asset - liab, _bold: true });
     return out;
   },
@@ -461,7 +462,7 @@ D('bsheet', 'Accounts', 'Balance sheet', { asOn: true, roles: FIN, money: true, 
 D('expense', 'Accounts', 'Expense report', { roles: FIN, money: true, totals: ['amount', 'gst'],
   cols: [{ k: 'ledger', l: 'Expense Head', t: 't' }, { k: 'vouchers', l: 'Vouchers', t: 'i' }, { k: 'amount', l: 'Amount Rs', t: 'rs' }, { k: 'share', l: 'Share %', t: 'p' }],
   rows: async x => {
-    const rs = await all(x.db, `SELECT g.ledger_id, COUNT(DISTINCT g.vno) AS vouchers, COALESCE(SUM(g.dr),0)-COALESCE(SUM(g.cr),0) AS amount FROM yj_gl g JOIN yj_ledgers l ON l.id=g.ledger_id JOIN yj_ledger_groups gr ON gr.id=l.group_id WHERE gr.nature='expense' AND g.date>=? AND g.date<=? GROUP BY g.ledger_id`, x.from, x.to);
+    const rs = await all(x.db, `SELECT g.ledger_id, COUNT(DISTINCT g.vno) AS vouchers, COALESCE(SUM(g.dr),0)-COALESCE(SUM(g.cr),0) AS amount FROM yj_gl g JOIN yj_ledgers l ON l.id=g.ledger_id JOIN yj_ledger_groups gr ON gr.id=l.group_id WHERE gr.nature='expense' AND g.src_type<>'year_close' AND g.date>=? AND g.date<=? GROUP BY g.ledger_id`, x.from, x.to);
     const tot = sum(rs, 'amount');
     return rs.map(r => ({ ledger: (x.L.L.get(r.ledger_id) || {}).name || r.ledger_id, vouchers: r.vouchers, amount: r.amount, share: tot ? Math.round((r.amount * 10000) / tot) : 0 })).sort((a, b) => b.amount - a.amount);
   },
@@ -479,13 +480,10 @@ D('gstr1', 'GST', 'GSTR-1', { roles: FIN, money: true, totals: ['n', 'taxable', 
   cols: [{ k: 'section', l: 'Section', t: 't' }, { k: 'n', l: 'Invoices', t: 'i' }, { k: 'taxable', l: 'Taxable Rs', t: 'rs' }, { k: 'igst', l: 'IGST Rs', t: 'rs' }, { k: 'cgst', l: 'CGST Rs', t: 'rs' }, { k: 'sgst', l: 'SGST Rs', t: 'rs' }, { k: 'tax', l: 'Total Tax Rs', t: 'rs' }],
   rows: async x => {
     const inv = await gstSec(x, x.from, x.to), cn = await all(x.db, `SELECT c.taxable, c.cgst, c.sgst, c.igst FROM yj_credit_notes c WHERE c.cancelled=0 AND c.date>=? AND c.date<=?`, x.from, x.to);
-    // interest debit notes: tax split by the company and customer states (same split as the GST screen)
-    const s = await getSettings(x.db), co = await first(x.db, "SELECT state_code FROM yj_company WHERE id='YJ'") || {};
-    const nrows = await all(x.db, `SELECT n.amount, p.state_code, p.gstin FROM yj_interest_notes n LEFT JOIN yj_parties p ON p.id=n.party_id WHERE n.status='posted' AND n.date>=? AND n.date<=?`, x.from, x.to);
-    const notes = nrows.map(n => {
-      const t = calc.gstSplit({ taxable: n.amount, gstBp: s.interest_gst_bp | 0, fromState: co.state_code || '24', toState: n.state_code || calc.stateOfGstin(n.gstin) || co.state_code || '24' });
-      return { taxable: n.amount, cgst: t.cgst, sgst: t.sgst, igst: t.igst };
-    });
+    // interest debit notes: the tax each note was made with (YM10: stored on the note, or its ledger lines for an old note; never today's setting)
+    const nrows = await all(x.db, `SELECT n.id, n.amount FROM yj_interest_notes n WHERE n.status='posted' AND n.date>=? AND n.date<=?`, x.from, x.to);
+    const ntax = await interestNoteTax(x.db, nrows);
+    const notes = nrows.map(n => { const t = ntax.get(n.id); return { taxable: n.amount, cgst: t.cgst, sgst: t.sgst, igst: t.igst }; });
     const mk = (label, list, sign) => ({ section: label, n: list.length, taxable: sign * sum(list, 'taxable'), igst: sign * sum(list, 'igst'), cgst: sign * sum(list, 'cgst'), sgst: sign * sum(list, 'sgst'), tax: sign * (sum(list, 'igst') + sum(list, 'cgst') + sum(list, 'sgst')) });
     return [mk('B2B (customer with GSTIN)', inv.filter(i => i.gstin), 1), mk('B2C (no GSTIN)', inv.filter(i => !i.gstin), 1), mk('Interest debit notes', notes, 1), mk('Credit notes (B2B and B2C)', cn, -1)];
   },
@@ -499,9 +497,8 @@ D('gstr3b', 'GST', 'GSTR-3B', { roles: FIN, money: true, totals: [],
     const pb = await all(x.db, "SELECT taxable, cgst, sgst, igst FROM yj_purchase_bills WHERE cancelled=0 AND type IN ('grey','mill','jobber','expense','rm') AND bill_date>=? AND bill_date<=?", x.from, x.to);
     // outward supplies are net of sales returns (credit notes), as on the GST screen
     // interest debit notes are outward supplies too (same split as the GST screen and GSTR-1)
-    const s3 = await getSettings(x.db), co3 = await first(x.db, "SELECT state_code FROM yj_company WHERE id='YJ'") || {};
-    const inotes = await all(x.db, `SELECT n.amount, p.state_code, p.gstin FROM yj_interest_notes n LEFT JOIN yj_parties p ON p.id=n.party_id WHERE n.status='posted' AND n.date>=? AND n.date<=?`, x.from, x.to);
-    const nt = inotes.map(n => calc.gstSplit({ taxable: n.amount, gstBp: s3.interest_gst_bp | 0, fromState: co3.state_code || '24', toState: n.state_code || calc.stateOfGstin(n.gstin) || co3.state_code || '24' }));
+    const inotes = await all(x.db, `SELECT n.id, n.amount FROM yj_interest_notes n WHERE n.status='posted' AND n.date>=? AND n.date<=?`, x.from, x.to);
+    const ntax3 = await interestNoteTax(x.db, inotes), nt = inotes.map(n => ntax3.get(n.id));   // YM10: the stored tax of each note
     const ev = await all(x.db, "SELECT taxable, cgst, sgst, igst FROM yj_vouchers WHERE vtype='expense' AND status='posted' AND date>=? AND date<=?", x.from, x.to);   // GST on expense vouchers is ITC too
     const pbAll = pb.concat(ev);
     const o = { taxable: sum(inv, 'taxable') - sum(cn, 'taxable') + sum(inotes, 'amount'), igst: sum(inv, 'igst') - sum(cn, 'igst') + sum(nt, 'igst'), cgst: sum(inv, 'cgst') - sum(cn, 'cgst') + sum(nt, 'cgst'), sgst: sum(inv, 'sgst') - sum(cn, 'sgst') + sum(nt, 'sgst') }, itc = { taxable: sum(pbAll, 'taxable'), igst: sum(pbAll, 'igst'), cgst: sum(pbAll, 'cgst'), sgst: sum(pbAll, 'sgst') };
@@ -574,7 +571,7 @@ D('tds-pay', 'TDS', 'Payable and challan', { roles: FIN, money: true, totals: ['
   cols: [{ k: 'month', l: 'Month', t: 't' }, { k: 'section', l: 'Section', t: 't' }, { k: 'ded', l: 'TDS Deducted Rs', t: 'rs' }, { k: 'paid', l: 'Paid Rs', t: 'rs' }, { k: 'bal', l: 'Balance Rs', t: 'rs' }, { k: 'challan', l: 'Challan No', t: 't' }, { k: 'bsr', l: 'BSR Code', t: 't' }, { k: 'paid_date', l: 'Paid Date', t: 'd' }],
   rows: async x => {
     const ded = await all(x.db, "SELECT substr(date,1,7) AS m, section, SUM(amount) AS a FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=? GROUP BY m, section", x.from, x.to);
-    const ch = await all(x.db, 'SELECT month, section, SUM(amount) AS a, MAX(challan_no) AS cno, MAX(bsr_code) AS bsr, MAX(date) AS d FROM yj_tds_challans WHERE month>=? AND month<=? GROUP BY month, section', x.from.slice(0, 7), x.to.slice(0, 7));
+    const ch = await all(x.db, 'SELECT month, section, SUM(amount) AS a, MAX(challan_no) AS cno, MAX(bsr_code) AS bsr, MAX(date) AS d FROM yj_tds_challans WHERE month>=? AND month<=? AND id NOT IN (SELECT challan_id FROM yj_tds_challan_cancel) GROUP BY month, section', x.from.slice(0, 7), x.to.slice(0, 7));
     const k = (m, s) => m + '|' + s, cm = new Map(ch.map(c => [k(c.month, c.section), c])), keys = new Map();
     for (const d of ded) keys.set(k(d.m, d.section), { month: d.m, section: d.section, ded: d.a });
     for (const c of ch) { const kk = k(c.month, c.section); if (!keys.has(kk)) keys.set(kk, { month: c.month, section: c.section, ded: 0 }); }
@@ -665,10 +662,13 @@ D('brokerage', 'MIS', 'Broker commission', { roles: FIN, money: true, totals: ['
       b.sale -= k.ret_taxable;
       b.comm -= revBy.has(k.cn_id) ? revBy.get(k.cn_id) : (k.inv_taxable > 0 ? calc.mulDiv(k.brokerage || 0, k.ret_taxable, k.inv_taxable) : 0);
     }
+    // TDS: what was really deducted on these invoices (their TDS entries), less what the returns of the period took back
+    const ded = await all(x.db, `SELECT e.party_id AS b, COALESCE(SUM(e.amount),0) AS v FROM yj_tds_entries e JOIN yj_invoices i ON i.id=e.src_id WHERE e.src_type='invoice' AND e.direction='payable' AND i.status<>'cancelled' AND i.date>=? AND i.date<=? GROUP BY e.party_id`, x.from, x.to);
+    const back = await all(x.db, `SELECT r.broker_id AS b, COALESCE(SUM(r.tds_rev),0) AS v FROM yj_credit_note_broker r JOIN yj_credit_notes n ON n.id=r.cn_id WHERE n.cancelled=0 AND n.date>=? AND n.date<=? GROUP BY r.broker_id`, x.from, x.to);
+    const dedBy = new Map(ded.map(r => [r.b, r.v])), backBy = new Map(back.map(r => [r.b, r.v]));
     const out = [];
     for (const r of byB.values()) {
-      const t = await tdsFor(x.c, { party_id: r.broker_id, section: '194H', base: r.comm, date: x.to }).catch(() => ({ amount: 0 }));
-      const tds = t && t.amount ? t.amount : 0;
+      const tds = Math.max(0, (dedBy.get(r.broker_id) || 0) - (backBy.get(r.broker_id) || 0));
       out.push({ broker: x.L.pn(r.broker_id), party_id: r.broker_id, invoices: r.n, sale: r.sale, comm: r.comm, tds, net: r.comm - tds });
     }
     return out;
@@ -696,8 +696,21 @@ async function runDef(def, x) {
   return rows;
 }
 
+/* YM1: who may not see rates and amounts (the godown role, or ticks without "See rates & amounts") gets no rupee figure from a report.
+   The report groups that are money all through (Outstanding, Accounts, GST, TDS, MIS: the screens marked 'all' in yj-rights.js) are
+   refused. The others (Stock, Purchase, Mill / Job, Sales) come without their rupee columns, totals, cards and last-year figures:
+   the rows keep only the fields of the columns that stay (and ids, links and chip colours). */
+const moneyGroup = g => (globalThis.YJR.BY[globalThis.YJR.reportKey(g)] || {}).m === 'all';
+const moneyCol = col => col.t === 'rs' || !!col.money || (col.t === 'p' && col.k === 'share');
+function noMoneyView(def, rows, cards) {
+  const cols = def.cols.filter(col => !moneyCol(col)).map(col => ({ ...col })), keep = new Set(cols.map(col => col.k));
+  const ok = k => keep.has(k) || k[0] === '_' || /_id$/.test(k) || (k.endsWith('_c') && keep.has(k.slice(0, -2)));
+  return { cols, totals: def.totals.filter(k => keep.has(k)), rows: rows.map(r => Object.fromEntries(Object.entries(r).filter(([k]) => ok(k)))),
+    cards: cards.filter(cd => cd.t !== 'rs' && !cd.money).map(({ cmp, ...cd }) => (cmp && cmp.t !== 'rs' ? { ...cd, cmp } : cd)) };
+}
 async function list(c) {
-  return { groups: GROUP_ORDER.filter(g => !c.u.perm || (c.u.perm.s[globalThis.YJR.reportKey(g)] || '').includes('v')).map(g => ({ name: g, reports: DEFS.filter(d => d.group === g).map(d => ({ id: d.id, name: d.name, asOn: !!d.asOn, role: !!d.roles, compare: !!d.cmp, money: !!d.money, filters: d.filters })) })) };
+  const money = canMoney(c.u);
+  return { groups: GROUP_ORDER.filter(g => money || !moneyGroup(g)).filter(g => !c.u.perm || (c.u.perm.s[globalThis.YJR.reportKey(g)] || '').includes('v')).map(g => ({ name: g, reports: DEFS.filter(d => d.group === g).map(d => ({ id: d.id, name: d.name, asOn: !!d.asOn, role: !!d.roles, compare: !!d.cmp, money: !!d.money, filters: d.filters })) })) };
 }
 
 async function run(c) {
@@ -705,7 +718,8 @@ async function run(c) {
   if (!def) throw err(404, 'This report is not in the list');
   if (c.u.perm && !(c.u.perm.s[globalThis.YJR.reportKey(def.group)] || '').includes('v')) throw err(403, 'Your role has no right to see ' + def.group + ' reports');
   if (def.roles && !def.roles.includes(c.u.role)) throw err(403, 'Only the owner or the accountant can open this report');
-  if (def.money && !canMoney(c.u)) throw err(403, 'Your role cannot see amounts in this report');
+  const money = canMoney(c.u);
+  if ((def.money || moneyGroup(def.group)) && !money) throw err(403, 'Your role cannot see amounts in this report');
   const p = periodOf(c);
   const f = { party_id: c.q.party || '', quality_id: c.q.quality || '', broker_id: c.q.broker || '', mill_id: c.q.mill || '' };
   const L = await lookups(c.db);
@@ -714,7 +728,7 @@ async function run(c) {
   const compare = c.q.compare === '1' || c.q.compare === 'true';
   let cols = def.cols.map(col => ({ ...col }));
   let cmpInfo = null;
-  if (compare && def.cmp) {
+  if (compare && def.cmp && (money || def.cmp.t !== 'rs')) {
     const lyX = { ...x, from: yb(p.from), to: yb(p.to), asOn: yb(p.to) };
     const lyRows = applyFilters(await def.rows(lyX), f);
     const ly = new Map(); for (const r of lyRows) ly.set(r[def.cmp.key], (ly.get(r[def.cmp.key]) || 0) + (Number(r[def.cmp.val]) || 0));
@@ -726,12 +740,14 @@ async function run(c) {
   let cards = def.cards ? def.cards(rows, x) : [];
   if (cmpInfo && cards.length) cards[0] = { ...cards[0], cmp: { cur: cmpInfo.curTotal, ly: cmpInfo.lyTotal, bad: !!def.cmp.bad, t: def.cmp.t, lyFrom: cmpInfo.lyFrom, lyTo: cmpInfo.lyTo } };
   if (def.asyncCards) cards = await def.asyncCards(x)(rows);
-  return { id: def.id, group: def.group, name: def.name, asOn: !!def.asOn, roles: def.roles || null, from: p.from, to: p.to, compare, cmpTitle: def.cmp ? def.cmp.l : null,
-    filters: def.filters, cols, totals: def.totals, rows, cards, cmpTotals: cmpInfo, cmpBad: !!(def.cmp && def.cmp.bad), note: def.note || '' };
+  let totals = def.totals, outRows = rows;
+  if (!money) { const v = noMoneyView(def, rows, cards), extra = cols.filter(col => col.k[0] === '_'); cols = v.cols.concat(extra); totals = v.totals; outRows = v.rows; cards = v.cards; }
+  return { id: def.id, group: def.group, name: def.name, asOn: !!def.asOn, roles: def.roles || null, from: p.from, to: p.to, compare, cmpTitle: def.cmp && (money || def.cmp.t !== 'rs') ? def.cmp.l : null,
+    filters: def.filters, cols, totals, rows: outRows, cards, cmpTotals: cmpInfo, cmpBad: !!(def.cmp && def.cmp.bad), note: def.note || '' };
 }
 
 // ---------- Tally export: vouchers and masters, as XML or CSV ----------
-const TALLY_VTYPE = { Sales: 'Sales', 'Credit Note': 'Credit Note', 'Debit Note': 'Debit Note', Purchase: 'Purchase', 'Mill Bill': 'Purchase', 'Job Bill': 'Purchase', Brokerage: 'Purchase', Receipt: 'Receipt', Payment: 'Payment', Expense: 'Payment', Journal: 'Journal', Contra: 'Contra', Interest: 'Debit Note', 'Stock Adj': 'Journal', Depreciation: 'Journal', Opening: 'Journal' };
+const TALLY_VTYPE = { Sales: 'Sales', 'Credit Note': 'Credit Note', 'Debit Note': 'Debit Note', Purchase: 'Purchase', 'Mill Bill': 'Purchase', 'Job Bill': 'Purchase', Brokerage: 'Purchase', Receipt: 'Receipt', Payment: 'Payment', Expense: 'Payment', Journal: 'Journal', Contra: 'Contra', Interest: 'Debit Note', 'Stock Adj': 'Journal', Depreciation: 'Journal', Opening: 'Journal', Closing: 'Journal' };
 const xesc = s => String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 const rupees = p => (p / 100).toFixed(2);
 const tallyDate = d => d.replace(/-/g, '');
@@ -768,3 +784,4 @@ export const routes = [
   ['GET', 'reports/:id', run]
 ];
 export const REPORT_IDS = DEFS.map(d => d.id);
+export const REPORT_DEFS = DEFS;   // for tests: every definition (columns, cards, flags)

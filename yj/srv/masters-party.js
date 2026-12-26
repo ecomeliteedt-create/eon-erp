@@ -101,7 +101,7 @@ async function partySearch(c) {
   return { rows: rows.map(p => shape(c, p)) };
 }
 
-const openingsOf = db => id => all(db, `SELECT b.id, b.side, b.doc_no AS bill_no, b.doc_date AS date, b.due_date, b.credit_days, b.amount, COALESCE((SELECT SUM(a.amount) FROM yj_allocs a WHERE a.bill_id=b.id),0) AS paid
+const openingsOf = db => id => all(db, `SELECT b.id, b.doc_id, b.side, b.doc_no AS bill_no, b.doc_date AS date, b.due_date, b.credit_days, b.amount, COALESCE((SELECT SUM(a.amount) FROM yj_allocs a WHERE a.bill_id=b.id),0) AS paid
   FROM yj_bills b WHERE b.party_id=? AND b.doc_type='opening' AND b.cancelled=0 ORDER BY b.doc_date, b.doc_no`, id);
 const ratesOf = (db, id) => all(db, 'SELECT r.id, r.party_id, r.process_id, r.rate, r.basis, p.name AS process_name, p.for_type, p.rate AS default_rate FROM yj_party_rates r LEFT JOIN yj_processes p ON p.id=r.process_id WHERE r.party_id=? ORDER BY p.name', id);
 
@@ -223,9 +223,23 @@ async function rateStmts(c, partyId, list, row) {
 }
 
 /* bill-wise opening balance: the list sent is the full list. New rows are added, changed rows are re-posted, missing rows are cancelled. */
-function openingEntry(c, p, o) {
-  const lines = o.side === 'R' ? [{ ledger: LED.DEBTORS, party: p.id, dr: o.amount }, { ledger: LED.SUSPENSE, cr: o.amount }] : [{ ledger: LED.SUSPENSE, dr: o.amount }, { ledger: LED.CREDITORS, party: p.id, cr: o.amount }];
-  return post(c, { date: o.date, vtype: 'Opening', vno: o.bill_no, src_type: 'opening', src_id: o.id, narration: 'Opening balance: bill ' + o.bill_no, lines });
+function openingEntry(c, p, o, src) {
+  const contra = (src && src.contra) || LED.SUSPENSE;
+  const lines = o.side === 'R' ? [{ ledger: LED.DEBTORS, party: p.id, dr: o.amount }, { ledger: contra, cr: o.amount }] : [{ ledger: contra, dr: o.amount }, { ledger: LED.CREDITORS, party: p.id, cr: o.amount }];
+  return post(c, { date: o.date, vtype: 'Opening', vno: o.bill_no, src_type: 'opening', src_id: (src && src.id) || o.id, narration: 'Opening balance: bill ' + o.bill_no, lines });
+}
+/* YM15: where the ledger entry of an existing opening bill is. A bill made here has its own entry (src_id = the bill id, against
+   Suspense). A bill imported in the Admin Panel shares the src_id of its import batch (yj_bills.doc_id) with the other bills of the
+   batch, against Capital: its entry is the one with this party and this bill number. An edit re-posts in the same place, against the
+   same account, so the import can still be reversed as a whole and nothing is left behind or counted twice. */
+async function openingSrc(c, p, old) {
+  const own = !old.doc_id || old.doc_id === old.id, id = own ? old.id : old.doc_id;
+  const lines = own ? await all(c.db, "SELECT entry_id, ledger_id, party_id FROM yj_gl WHERE src_type='opening' AND src_id=?", id)
+    : await all(c.db, "SELECT entry_id, ledger_id, party_id FROM yj_gl WHERE src_type='opening' AND src_id=? AND entry_id IN (SELECT entry_id FROM yj_gl WHERE src_type='opening' AND src_id=? AND party_id=? AND vno=?)", id, id, p.id, old.bill_no);
+  const entries = [...new Set(lines.map(l => l.entry_id))], other = lines.find(l => !l.party_id);
+  return { id, contra: other ? other.ledger_id : LED.SUSPENSE,
+    unpost: own ? unpost(c, 'opening', id) : entries.map(e => c.db.prepare("DELETE FROM yj_gl WHERE src_type='opening' AND src_id=? AND entry_id=?").bind(id, e)),
+    cancel: c.db.prepare("UPDATE yj_bills SET cancelled=1, updated_by=?, updated_at=? WHERE id=? AND doc_type='opening'").bind(c.u.id, c.now, old.id) };
 }
 async function openingStmts(c, p, list, isNew) {
   if (!Array.isArray(list)) throw err(400, 'Opening balance must be a list of bills');
@@ -255,12 +269,14 @@ async function openingStmts(c, p, list, isNew) {
     if (old.paid > 0 && old.side !== o.side) throw err(409, 'Opening bill ' + old.bill_no + ' is already adjusted (Rs ' + calc.fmtRs(old.paid) + '). Dr / Cr cannot be changed.');
     if (old.paid > o.amount) throw err(409, 'Opening bill ' + old.bill_no + ': Rs ' + calc.fmtRs(old.paid) + ' is already adjusted. The amount cannot be less than that.');
     locks.add(o.date); locks.add(old.date); changed++;
-    st.push(upd(c, 'yj_bills', old.id, { side: o.side, doc_no: o.bill_no, doc_date: o.date, credit_days: o.credit_days, due_date: o.due_date, amount: o.amount, interest_bp }, "doc_type='opening' AND cancelled=0"), unpost(c, 'opening', old.id), openingEntry(c, p, o));
+    const src = await openingSrc(c, p, old);
+    st.push(upd(c, 'yj_bills', old.id, { side: o.side, doc_no: o.bill_no, doc_date: o.date, credit_days: o.credit_days, due_date: o.due_date, amount: o.amount, interest_bp }, "doc_type='opening' AND cancelled=0"), src.unpost, openingEntry(c, p, o, src));
   }
   for (const old of have) if (!keep.has(old.id)) {
     if (old.paid > 0) throw err(409, 'Opening bill ' + old.bill_no + ' is already adjusted (Rs ' + calc.fmtRs(old.paid) + '). Remove that receipt / payment first.');
     locks.add(old.date); removed++;
-    st.push(cancelBill(c, 'opening', old.id), unpost(c, 'opening', old.id));
+    const src = await openingSrc(c, p, old);
+    st.push(src.cancel, src.unpost);
   }
   for (const d of locks) await checkLock(c, d);
   return { st, added, changed, removed };

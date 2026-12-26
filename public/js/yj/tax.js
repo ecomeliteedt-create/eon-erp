@@ -299,6 +299,11 @@
 
       ctx.actions({
         challan: () => openChallan(),
+        chcancel: async id => {
+          const why = await YJ.ask('Cancel this TDS challan? Its payment entry is taken out of the ledger and the month is due again.', { label: 'Reason', required: true });
+          if (!why) return;
+          try { await YJ.post('tds/challans/' + id + '/cancel', { reason: why }); flush(); YJ.toast('Challan cancelled'); ctx.reload(); } catch (e) { YJ.error(e); }
+        },
         xls: () => YJ.exportExcel('TDS ' + st.tab, 'tds-tbl'),
         pdf: () => YJ.exportPdf('TDS ' + st.tab, 'tds-tbl', undefined, { landscape: true, sub: ctx.period.label }),
         up26: () => fileIn.click()
@@ -319,7 +324,7 @@
         for (let i = 0; i < 12; i++) { const m = ((3 + i) % 12) + 1, yy = m >= 4 ? y : y + 1; months.push(yy + '-' + String(m).padStart(2, '0')); }
         const curM = YJ.today().slice(0, 7), defM = months.includes(curM) ? curM : months[0];
         const html = `<div class="dlg"><h2>Enter TDS Challan</h2>
-          <p class="note">The TDS deposited to the government. Enter what the challan shows.</p>
+          <p class="note">The TDS deposited to the government. Enter what the challan shows. Saving posts the payment: TDS Payable is reduced and the account it was paid from is credited.</p>
           <div class="fgrid">
             ${YJ.field('Month', `<select name="month">${months.map(m => `<option value="${m}" ${m === defM ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select>`)}
             ${YJ.field('Section', `<select name="section">${sections.map(s => `<option>${esc(s)}</option>`).join('')}</select>`)}
@@ -327,7 +332,8 @@
             ${YJ.field('Challan No', '<input name="challan_no" maxlength="40">')}
             ${YJ.field('BSR code', '<input name="bsr_code" maxlength="20">')}
             ${YJ.field('Date', `<input name="date" type="date" value="${YJ.today()}" required>`)}
-            ${YJ.field('Bank', '<input name="bank" maxlength="80">', 'w2')}
+            ${YJ.field('Paid from (cash or bank account)', `<select name="bank_ledger_id" required><option value="">Choose the account</option>${(YJ.boot.ledgers || []).filter(l => ['cash', 'bank'].includes(l.kind) && l.active !== 0).map(l => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('')}</select>`, 'w2')}
+            ${YJ.field('Bank name on the challan', '<input name="bank" maxlength="80">', 'w2')}
           </div>
           <p class="yjerr" data-err></p>
           <div class="foot acts"><button data-close>Cancel</button><button class="b-ind" data-act="save">Save Challan</button></div></div>`;
@@ -372,7 +378,9 @@
           { k: 'no', l: 'Challan No', v: r => r.challan_no, r: r => esc(r.challan_no || '—') },
           { k: 'bsr', l: 'BSR', v: r => r.bsr_code, r: r => esc(r.bsr_code || '—') },
           { k: 'date', l: 'Date', v: r => r.date, r: r => YJ.dmy(r.date) },
-          { k: 'bank', l: 'Bank', v: r => r.bank, r: r => esc(r.bank || '—') }];
+          { k: 'bank', l: 'Bank', v: r => r.bank, r: r => esc(r.bank || '—') },
+          { k: 'from', l: 'Paid from', v: r => r.paid_from, r: r => esc(r.paid_from || '—') },
+          { k: 'cs', l: '', x: false, r: r => (r.cancelled ? chip('Cancelled', 'rt-red') + (r.cancel_reason ? ' <small>' + esc(r.cancel_reason) + '</small>' : '') : canEdit ? `<button data-act="chcancel" data-id="${esc(r.id)}">Cancel</button>` : '') }];
         const t = pa.totals;
         return `<div class="head2" style="padding:12px 14px 6px;margin:0"><div><h3 style="margin:0;font-size:16px">Payable and challans</h3><p class="note">Financial year ${esc(fy)}: deducted less challans paid, month and section wise.</p></div></div>`
           + YJ.table('tds-tbl', cols, pa.rows, { foot: ['Total', '', YJ.rs(t.deducted), YJ.rs(t.paid), YJ.rs(t.balance), ''], empty: 'Nothing deducted in this financial year yet.' })
