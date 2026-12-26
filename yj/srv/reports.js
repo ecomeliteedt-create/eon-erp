@@ -477,10 +477,17 @@ D('gstr1', 'GST', 'GSTR-1', { roles: FIN, money: true, totals: ['n', 'taxable', 
   cols: [{ k: 'section', l: 'Section', t: 't' }, { k: 'n', l: 'Invoices', t: 'i' }, { k: 'taxable', l: 'Taxable Rs', t: 'rs' }, { k: 'igst', l: 'IGST Rs', t: 'rs' }, { k: 'cgst', l: 'CGST Rs', t: 'rs' }, { k: 'sgst', l: 'SGST Rs', t: 'rs' }, { k: 'tax', l: 'Total Tax Rs', t: 'rs' }],
   rows: async x => {
     const inv = await gstSec(x, x.from, x.to), cn = await all(x.db, `SELECT c.taxable, c.cgst, c.sgst, c.igst FROM yj_credit_notes c WHERE c.cancelled=0 AND c.date>=? AND c.date<=?`, x.from, x.to);
+    // interest debit notes: tax split by the company and customer states (same split as the GST screen)
+    const s = await getSettings(x.db), co = await first(x.db, "SELECT state_code FROM yj_company WHERE id='YJ'") || {};
+    const nrows = await all(x.db, `SELECT n.amount, p.state_code, p.gstin FROM yj_interest_notes n LEFT JOIN yj_parties p ON p.id=n.party_id WHERE n.status='posted' AND n.date>=? AND n.date<=?`, x.from, x.to);
+    const notes = nrows.map(n => {
+      const t = calc.gstSplit({ taxable: n.amount, gstBp: s.interest_gst_bp | 0, fromState: co.state_code || '24', toState: n.state_code || calc.stateOfGstin(n.gstin) || co.state_code || '24' });
+      return { taxable: n.amount, cgst: t.cgst, sgst: t.sgst, igst: t.igst };
+    });
     const mk = (label, list, sign) => ({ section: label, n: list.length, taxable: sign * sum(list, 'taxable'), igst: sign * sum(list, 'igst'), cgst: sign * sum(list, 'cgst'), sgst: sign * sum(list, 'sgst'), tax: sign * (sum(list, 'igst') + sum(list, 'cgst') + sum(list, 'sgst')) });
-    return [mk('B2B (customer with GSTIN)', inv.filter(i => i.gstin), 1), mk('B2C (no GSTIN)', inv.filter(i => !i.gstin), 1), mk('Credit notes (B2B and B2C)', cn, -1)];
+    return [mk('B2B (customer with GSTIN)', inv.filter(i => i.gstin), 1), mk('B2C (no GSTIN)', inv.filter(i => !i.gstin), 1), mk('Interest debit notes', notes, 1), mk('Credit notes (B2B and B2C)', cn, -1)];
   },
-  cards: rows => [{ l: 'Invoices', v: sum(rows.slice(0, 2), 'n'), t: 'i', s: 'sales invoices', c: 'c-ind' }, { l: 'Taxable', v: sum(rows.slice(0, 2), 'taxable'), t: 'rs', s: 'invoices', c: 'c-blu' }, { l: 'Output GST', v: sum(rows, 'tax'), t: 'rs', s: 'after credit notes', c: 'c-amb' }] });
+  cards: rows => [{ l: 'Invoices', v: sum(rows.slice(0, 2), 'n'), t: 'i', s: 'sales invoices', c: 'c-ind' }, { l: 'Taxable', v: sum(rows.slice(0, 3), 'taxable'), t: 'rs', s: 'invoices and interest notes', c: 'c-blu' }, { l: 'Output GST', v: sum(rows, 'tax'), t: 'rs', s: 'after credit notes', c: 'c-amb' }] });
 
 D('gstr3b', 'GST', 'GSTR-3B', { roles: FIN, money: true, totals: [],
   cols: [{ k: 'table', l: 'Table', t: 't' }, { k: 'particulars', l: 'Particulars', t: 't' }, { k: 'taxable', l: 'Taxable Rs', t: 'rs' }, { k: 'igst', l: 'IGST Rs', t: 'rs' }, { k: 'cgst', l: 'CGST Rs', t: 'rs' }, { k: 'sgst', l: 'SGST Rs', t: 'rs' }],
@@ -499,8 +506,20 @@ D('hsn', 'GST', 'HSN summary', { roles: FIN, money: true, totals: ['qty', 'taxab
   cols: [{ k: 'hsn', l: 'HSN', t: 't' }, { k: 'description', l: 'Description', t: 't' }, { k: 'uqc', l: 'UQC', t: 't' }, { k: 'qty', l: 'Qty Mtr', t: 'm' }, { k: 'taxable', l: 'Taxable Rs', t: 'rs' }, { k: 'rate', l: 'Rate %', t: 'p' }, { k: 'igst', l: 'IGST Rs', t: 'rs' }, { k: 'cgst', l: 'CGST Rs', t: 'rs' }, { k: 'sgst', l: 'SGST Rs', t: 'rs' }],
   rows: async x => {
     const rs = await all(x.db, `SELECT l.hsn, l.gst_bp, l.mtr, l.amount, l.cgst, l.sgst, l.igst, h.description FROM yj_invoice_lines l JOIN yj_invoices i ON i.id=l.invoice_id LEFT JOIN yj_hsn h ON h.hsn=l.hsn WHERE i.status<>'cancelled' AND i.date>=? AND i.date<=?`, x.from, x.to);
-    return groupBy(rs, r => (r.hsn || '') + '|' + r.gst_bp, r => ({ hsn: r.hsn || '', description: r.description || '', uqc: 'MTR', rate: r.gst_bp, qty: 0, taxable: 0, igst: 0, cgst: 0, sgst: 0 }),
-      (g, r) => { g.qty += r.mtr; g.taxable += r.amount; g.igst += r.igst || 0; g.cgst += r.cgst || 0; g.sgst += r.sgst || 0; });
+    // sales returns come off the HSN lines: each credit note's tax is shared over its lines by amount (as on the GST screen)
+    const cnl = await all(x.db, `SELECT cn.id AS cn_id, cn.taxable, cn.cgst, cn.sgst, cn.igst, l.hsn, l.gst_bp, l.mtr, l.amount FROM yj_credit_note_lines l JOIN yj_credit_notes cn ON cn.id=l.cn_id
+      WHERE cn.cancelled=0 AND cn.date>=? AND cn.date<=? ORDER BY cn.id, l.rowid`, x.from, x.to);
+    const hdesc = new Map((await all(x.db, 'SELECT hsn, description FROM yj_hsn')).map(h => [h.hsn, h.description]));
+    const share = (total, ws) => { const W = ws.reduce((t, w) => t + w, 0); let used = 0; return ws.map((w, i) => { if (i === ws.length - 1) return total - used; const v = W ? calc.mulDiv(total, w, W) : 0; used += v; return v; }); };
+    const cnGroups = new Map(); for (const l of cnl) { if (!cnGroups.has(l.cn_id)) cnGroups.set(l.cn_id, []); cnGroups.get(l.cn_id).push(l); }
+    const negs = [];
+    for (const ls of cnGroups.values()) {
+      const w = ls.map(l => l.amount), cg = share(ls[0].cgst, w), sg = share(ls[0].sgst, w), ig = share(ls[0].igst, w);
+      ls.forEach((l, k) => negs.push({ hsn: l.hsn, gst_bp: l.gst_bp, mtr: l.mtr, amount: l.amount, cgst: cg[k], sgst: sg[k], igst: ig[k], sign: -1 }));
+    }
+    const all_ = rs.map(r => ({ ...r, sign: 1 })).concat(negs);
+    return groupBy(all_, r => (r.hsn || '') + '|' + r.gst_bp, r => ({ hsn: r.hsn || '', description: hdesc.get(r.hsn) || r.description || '', uqc: 'MTR', rate: r.gst_bp, qty: 0, taxable: 0, igst: 0, cgst: 0, sgst: 0 }),
+      (g, r) => { g.qty += r.sign * r.mtr; g.taxable += r.sign * r.amount; g.igst += r.sign * (r.igst || 0); g.cgst += r.sign * (r.cgst || 0); g.sgst += r.sign * (r.sgst || 0); });
   },
   cards: rows => [{ l: 'HSN Codes', v: rows.length, t: 'i', s: 'in the period', c: 'c-ind' }, { l: 'Taxable', v: sum(rows, 'taxable'), t: 'rs', s: 'sales', c: 'c-blu' }, { l: 'Total Tax', v: sum(rows, r => r.igst + r.cgst + r.sgst), t: 'rs', s: 'IGST + CGST + SGST', c: 'c-amb' }] });
 
