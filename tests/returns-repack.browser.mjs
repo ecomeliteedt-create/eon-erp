@@ -211,6 +211,43 @@ check('Add to stock: one more entry of 1 piece, and the button is gone', a4.L ==
 const v = await openAs('see'); await seg(v, 'pack');
 check('see-only: challans show, nothing can be made, received or cancelled', await v.evaluate(() => document.querySelectorAll('.rpcard').length === 3 && !document.getElementById('rpGo') && !document.querySelector('[data-rbgo]') && !document.querySelector('[data-rbin]') && !document.querySelector('[data-rpcancel]')));
 
+// ---------- a worn or tried return never makes a stock entry before it is received back ----------
+{ const n0 = async () => (await stock(p)).sret.length, L0 = async () => (await stock(p)).L;
+  const edit = async awb => { await seg(p, 'all'); await p.fill('#rtQ', awb); await p.waitForTimeout(300); await p.click('#tRtAll [data-rtedit]'); await p.waitForTimeout(300); };
+  const save = async () => { await p.click('#rtSave'); await idle(p); await p.waitForTimeout(500); };
+  await scan(p, 'TESTWORN001', 'TK-1_L'); let a = await n0(), l = await L0();
+  check('worn, scan save with a SKU: no stock entry', (await toastOf(p)) === 'Return saved. It waits for repacking.' && a === (await n0()), await toastOf(p));
+  await edit('TESTWORN001');
+  check('worn, edit window: the Add to stock box is off and cannot be ticked, and the window says why', await p.evaluate(() => { const b = document.getElementById('rtEstk'); return b && !b.checked && b.disabled && !document.getElementById('rtEstkN').hidden; }));
+  await p.fill('#rtEnote', 'made-up note'); await save();
+  check('worn, edit window saved: no stock entry, stock unchanged, still waiting for repacking', a === (await n0()) && l === (await L0()) && await p.evaluate(() => { const r = Object.values(D.returns).find(x => x.awb === 'TESTWORN001'); return !r.txn && r.note === 'made-up note' && rtStockTxt(r) === 'Waiting for repacking'; }), [a, await n0()]);
+  // even with the box forced on, and through the stock function itself
+  await edit('TESTWORN001'); await p.evaluate(() => { const b = document.getElementById('rtEstk'); b.disabled = false; b.checked = true; }); await save();
+  check('worn, box forced on: still no stock entry', a === (await n0()) && l === (await L0()));
+  const direct = await p.evaluate(async () => { const r = Object.values(D.returns).find(x => x.awb === 'TESTWORN001'); return rtStock(r, rtItem(r.sku), 'Main'); });
+  check('worn, the stock function itself refuses', !!direct.err && /Repacking first/.test(direct.err) && a === (await n0()), direct);
+  // a good return changed to worn in the edit window: the box goes off, nothing is added
+  await scan(p, 'TESTWORN002', ''); await p.evaluate(() => { RT.cond = 'good'; });
+  await p.evaluate(async () => { const r = Object.values(D.returns).find(x => x.awb === 'TESTWORN002'); await put('returns', r.id, { ...strip(r), cond: 'good' }); refresh(); }); await p.waitForTimeout(300);
+  await edit('TESTWORN002'); await p.fill('#rtEsku', 'TK-1_L');
+  check('good return: the box is on', await p.evaluate(() => document.getElementById('rtEstk').checked && !document.getElementById('rtEstk').disabled));
+  await p.selectOption('#rtEcond', 'worn'); await p.waitForTimeout(150);
+  check('changed to worn in the window: the box goes off', await p.evaluate(() => !document.getElementById('rtEstk').checked && document.getElementById('rtEstk').disabled));
+  await save();
+  check('good changed to worn: no stock entry', a === (await n0()) && l === (await L0()) && await p.evaluate(() => Object.values(D.returns).find(x => x.awb === 'TESTWORN002').cond === 'worn'));
+  // a Wrong RTO is not added either
+  await edit('TESTWORN002'); await p.selectOption('#rtEcond', 'good'); await p.selectOption('#rtEtype', 'wrong'); await p.waitForTimeout(150);
+  check('Wrong RTO in the window: the box is off', await p.evaluate(() => !document.getElementById('rtEstk').checked && document.getElementById('rtEstk').disabled));
+  await save(); check('Wrong RTO: no stock entry', a === (await n0()));
+  // a worn return re-graded to Good by hand still goes into stock (a deliberate change), once
+  await edit('TESTWORN001'); await p.selectOption('#rtEcond', 'good'); await p.waitForTimeout(150);
+  check('worn changed to Good in the window: the box comes on', await p.evaluate(() => document.getElementById('rtEstk').checked && !document.getElementById('rtEstk').disabled));
+  await save();
+  check('re-graded to Good: one stock entry of 1 piece', (await n0()) === a + 1 && (await L0()) === l + 1, [a, await n0()]);
+  check('no sales return was ever made for a return that is still worn and not received back', await p.evaluate(() => Object.values(D.returns).every(r => r.cond !== 'worn' || !rtTxn(r) || !!rpOf(r))));
+  await seg(p, 'all'); await p.fill('#rtQ', ''); await p.waitForTimeout(200);
+}
+
 // ---------- phone, 390 px ----------
 const m = await openAs('admin', 390, 844);
 await scan(m, 'TESTRP0005', 'TK-1_L'); await scan(m, 'TESTRP0006', '');

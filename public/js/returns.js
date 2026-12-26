@@ -44,6 +44,8 @@ function rtRate(pid, size, order) { let last = 0, hit = 0; const ord = String(or
 // Put the piece back into stock: one sales-return entry of 1 piece. Returns its id, or { err }.
 async function rtStock(r, item, fac) {
   if (!canS('sret', 'a')) return { err: 'you do not have the right to add sales returns' };
+  if (r.cond === 'worn') return { err: 'a worn or tried piece goes to Repacking first' }; // it is in no stock until it is received back from repacking (Repacking tab)
+  if (r.type === 'wrong') return { err: 'a Wrong RTO goes back to the courier' };
   if (!fac) return { err: 'no facility was chosen' };
   // the number can be taken by another device in the same moment: try the next one (as Quick Scan does)
   let res; const tried = new Set(); for (let n = 0; ; n++) { const no = nextNo('sret', r.date, null, tried); try { res = await rtSave1(r, item, fac, no); break; } catch (x) { if (n < 3 && /duplicate_no/.test(String(x && x.message || ''))) { tried.add(no); continue; } throw x; } }
@@ -73,6 +75,7 @@ const rtAct = r => !rtMay('e') ? '' : r.claim === 'raise' ? `<button class="xs" 
 const rtSku = r => r.sku ? esc(r.sku) : '<span class="neg">Not matched</span>';
 const rtTypeChip = r => rtChip(RT_TYPE[r.type] || r.type, r.type === 'rto' ? 'mut' : r.type === 'wrong' ? 'red' : 'ch');
 const rtHintTxt = (type, cond) => type === 'wrong' ? 'Wrong RTO: the courier sent this by mistake. It is held apart from RTO and is not added to stock; it goes back to the courier.' : cond === 'worn' ? 'Worn or tried on: this goes to Repacking, not to the warehouse. Repacking is in the Repacking tab.' : 'Scan the AWB: the channel is found from it. Scan the piece ID too and the SKU and order number fill in; a good piece goes back into stock, a damaged one goes to Damaged, and a claim is listed to raise for damaged or wrong pieces.';
+const rtNoStk = (cond, type) => cond === 'wrong' || cond === 'worn' || type === 'wrong'; // these never go straight into stock: wrong item, worn or tried (Repacking first), Wrong RTO (back to the courier)
 const rtOpt = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${k}"${v === k ? ' selected' : ''}>${n}</option>`).join('');
 
 function rtScanPane(all, t) {
@@ -357,11 +360,12 @@ function rtEdit(id) {
     <label>Condition<select id="rtEcond"${fix ? ' disabled' : ''}>${rtOpt(RT_COND, r.cond)}</select></label>
     <label>Order ID<input id="rtEorder" maxlength="80" value="${esc(r.order || '')}"></label>
     <label>${t ? 'SKU' : 'SKU or piece ID'}<input id="rtEsku" maxlength="60" list="dlSku" value="${esc(r.sku || '')}" placeholder="368_L"${fix ? ' disabled' : ''}></label>
-    ${fix ? '' : `<label>Stock goes to${rtFacSel('rtEfac')}</label><label class="chk"><input type="checkbox" id="rtEstk"${r.cond !== 'wrong' && canS('sret', 'a') ? ' checked' : ''}${canS('sret', 'a') ? '' : ' disabled'}> Add this piece back to stock</label>`}
+    ${fix ? '' : `<label>Stock goes to${rtFacSel('rtEfac')}</label><label class="chk"><input type="checkbox" id="rtEstk"${!rtNoStk(r.cond, r.type) && canS('sret', 'a') ? ' checked' : ''}${canS('sret', 'a') && !rtNoStk(r.cond, r.type) ? '' : ' disabled'}> Add this piece back to stock</label>`}
     <label>Claim<select id="rtEclaim"><option value="">No claim</option>${rtOpt(RT_CLAIM, r.claim || '')}</select></label>
     <label>Ticket ID<input id="rtEticket" maxlength="40" value="${esc(r.ticket || '')}"></label>
     ${seeMoney ? `<label>Claim amount ₹<input id="rtEamt" type="number" min="0" step="0.01" value="${esc(r.amt ?? '')}"></label>` : ''}
     <label>Note<input id="rtEnote" maxlength="300" value="${esc(r.note || '')}"></label></div>
+    ${fix ? '' : `<p class="note" id="rtEstkN"${r.cond === 'worn' ? '' : ' hidden'}>Worn or tried: this piece is not added to stock here. It goes to Repacking and comes into stock when it is received back.</p>`}
     ${t ? `<p class="note">Stock entry ${esc(t.no)}: ${esc(rtStockTxt(r))}. To change the condition, SKU or date, change or cancel that entry in Stock → Sales returns.</p>` : ''}${rp ? `<p class="note">On repacking challan ${esc(rp.c.no)}: ${esc(rtStockTxt(r))}. Its condition, SKU and date cannot be changed here. The piece goes into stock when it is received back in the Repacking tab.</p>` : ''}`;
   $('rtDel').hidden = !admin; $('rtDlg').dataset.id = id; $('rtErr').textContent = ''; $('rtDlg').showModal();
 }
@@ -378,7 +382,7 @@ $('rtForm').onsubmit = async e => {
   if (!admin && +SET().backDays > 0 && doc.date < addDays(srvToday(), -(+SET().backDays))) return $('rtErr').textContent = `You can enter dates up to ${SET().backDays} day(s) back only. Ask an admin.`;
   if (claim === 'paid' && r.claim !== 'paid' && (!seeMoney || !(doc.amt > 0))) return $('rtErr').textContent = 'Write the amount that was paid. Only a user who can see money can mark a claim as paid.'; /* R271: no paid claim with 0 */
   const onRp = rpOf(r); if (onRp && (doc.cond !== r.cond || doc.date !== r.date || doc.sku !== (r.sku || ''))) return $('rtErr').textContent = `This return is on repacking challan ${onRp.c.no}. Its condition, SKU and date cannot be changed here.`;
-  let item = null; const want = !had && !onRp && $('rtEstk') && $('rtEstk').checked && cond !== 'wrong' && doc.sku, fac = $('rtEfac') ? $('rtEfac').value : '';
+  let item = null; const want = !had && !onRp && $('rtEstk') && $('rtEstk').checked && !rtNoStk(cond, doc.type) && doc.sku, fac = $('rtEfac') ? $('rtEfac').value : '';
   if (!had && !onRp && doc.sku) { const it = rtItem(r.pc && doc.sku === (r.sku || '') ? pcCode(r.pc) : doc.sku); /* the scanned piece ID is kept on the record: use it, not only the SKU text */ if (it && !it.err) { item = it; doc.sku = it.code; if (it.n) doc.pc = it.n; else delete doc.pc; if (it.order && !doc.order) doc.order = String(it.order).slice(0, 80); } else if (want) return $('rtErr').textContent = it.err + ' Untick “Add this piece back to stock” to save it as text only.'; }
   if (want && !fac) return $('rtErr').textContent = 'Choose the facility the piece goes back to.';
   if (!had) delete doc.txn; else if (!doc.txn) doc.txn = had.id; // found by its note: write the missing link now
@@ -389,6 +393,8 @@ $('rtForm').onsubmit = async e => {
       else { lsSet('erpRtFac', fac); await put('returns', id, { ...strip(D.returns[id] || doc), txn: res.id }); msg = res.pending ? 'Saved. The stock entry waits for approval.' : cond === 'dmg' ? 'Saved. Piece is in Damaged.' : 'Saved. Piece is back in ' + fac + '.'; } }
     $('rtDlg').close(); toast(msg); } catch (x) { $('rtErr').textContent = failMsg(x); } finally { rtBusy = false; $('rtSave').disabled = false; refresh(); }
 };
+$('rtDlgB').addEventListener('change', e => { if (e.target.id !== 'rtEcond' && e.target.id !== 'rtEtype') return; const b = $('rtEstk'); if (!b) return; // the tick box follows the condition and type
+  const no = rtNoStk($('rtEcond').value, $('rtEtype').value); const was = b.disabled; b.disabled = no || !canS('sret', 'a'); if (b.disabled) b.checked = false; else if (was) b.checked = true; if ($('rtEstkN')) $('rtEstkN').hidden = $('rtEcond').value !== 'worn'; });
 $('rtCancel').onclick = () => $('rtDlg').close();
 $('rtDel').onclick = async () => { const id = $('rtDlg').dataset.id, r = D.returns[id]; if (!r || !admin) return;
   if (rpOf(r)) return toast(`This return is on repacking challan ${rpOf(r).c.no}. It cannot be deleted while it is on a challan.`);
