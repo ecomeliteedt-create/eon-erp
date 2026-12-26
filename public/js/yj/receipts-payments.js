@@ -97,7 +97,7 @@
         keys.forEach(k => { vals[k] = paise(tr.querySelector(`[data-a="${k}"]`).value); });
         const main = keys[0], deds = keys.slice(1);
         const sumD = deds.reduce((s, k) => s + vals[k], 0);
-        if (vals[main] + sumD > pend) { const over = vals[main] + sumD - pend; vals[main] = Math.max(0, vals[main] - over); tr.querySelector(`[data-a="${main}"]`).value = C.plain2(vals[main] / 100); tr.dataset.clamp = '1'; }
+        if (vals[main] + sumD > pend) { const over = vals[main] + sumD - pend; vals[main] = Math.max(0, vals[main] - over); tr.querySelector(`[data-a="${main}"]`).value = C.plain2(vals[main]); tr.dataset.clamp = '1'; }
         const bal = pend - vals[main] - sumD;
         tr.querySelector('[data-bal]').textContent = rs(bal);
         t.adj += vals[main]; t.bal += bal;
@@ -153,7 +153,7 @@
       const pend = +tr.dataset.pend, main = tr.querySelector(`[data-a="${keys[0]}"]`);
       const deds = keys.slice(1).reduce((s, k) => s + paise(tr.querySelector(`[data-a="${k}"]`).value), 0);
       const take = Math.max(0, Math.min(pend - deds, left));
-      main.value = take ? C.plain2(take / 100) : '';
+      main.value = take ? C.plain2(take) : '';
       left -= take;
     });
     d.dispatchEvent(new Event('input', { bubbles: true }));
@@ -162,7 +162,7 @@
   /* ---------- paper and view ---------- */
   function voucherPaper(d) {
     const isRec = d.voucher.vtype === 'receipt', v = d.voucher, p = d.party || {}, ch = d.cheque;
-    const lines = d.bills.map(b => `<tr><td>${esc(b.doc_no)}</td><td>${dmy(b.doc_date)}</td><td>${dmy(b.due_date)}</td><td class="r">${C.plain2(b.bill_amount / 100)}</td><td>${esc(({ payment: isRec ? 'Adjusted' : 'Paid', tds: 'TDS', discount: 'Discount', rate_diff: 'Rate diff', debit_note: 'Debit note' })[b.kind] || b.kind)}</td><td class="r">${C.plain2(b.amount / 100)}</td></tr>`).join('');
+    const lines = d.bills.map(b => `<tr><td>${esc(b.doc_no)}</td><td>${dmy(b.doc_date)}</td><td>${dmy(b.due_date)}</td><td class="r">${C.plain2(b.bill_amount)}</td><td>${esc(({ payment: isRec ? 'Adjusted' : 'Paid', tds: 'TDS', discount: 'Discount', rate_diff: 'Rate diff', debit_note: 'Debit note' })[b.kind] || b.kind)}</td><td class="r">${C.plain2(b.amount)}</td></tr>`).join('');
     const title = isRec ? 'RECEIPT' : 'PAYMENT VOUCHER';
     const html = `<div class="paper">${YJ.paperHead(title)}
       <table class="pp-tbl" style="margin-top:6px"><tr><td><b>No.</b> ${esc(v.voucher_no)}</td><td><b>Date</b> ${dmy(v.date)}</td><td><b>Mode</b> ${esc(MODE_TXT[v.mode] || v.mode || '')}</td></tr>
@@ -170,9 +170,9 @@
         <tr><td colspan="3">${p.address || p.city ? esc([p.address, p.city, p.pin].filter(Boolean).join(', ')) : ''}${p.gstin ? ' · GSTIN ' + esc(p.gstin) : ''}</td></tr>
         ${ch ? `<tr><td><b>Cheque / UTR</b> ${esc(ch.cheque_no || '')}</td><td><b>Cheque date</b> ${dmy(ch.cheque_date)}</td><td><b>Status</b> ${esc(CHQ_TXT[ch.status] || ch.status)}</td></tr>` : `<tr><td colspan="3"><b>UTR / ref</b> ${esc(v.cheque_no || '—')}</td></tr>`}</table>
       <table class="pp-tbl" style="margin-top:8px"><thead><tr><th>Bill No</th><th>Bill date</th><th>Due</th><th class="r">Bill amount</th><th>Settled as</th><th class="r">Amount</th></tr></thead><tbody>${lines || '<tr><td colspan="6" class="note">Not adjusted to any bill: on account</td></tr>'}</tbody></table>
-      <table class="pp-tbl" style="margin-top:8px;width:60%;margin-left:auto"><tr><td>${isRec ? 'Receipt' : 'Payment'} amount</td><td class="r">${C.plain2(v.amount / 100)}</td></tr>
-        ${v.discount ? `<tr><td>Discount</td><td class="r">${C.plain2(v.discount / 100)}</td></tr>` : ''}${v.rate_diff ? `<tr><td>Rate difference</td><td class="r">${C.plain2(v.rate_diff / 100)}</td></tr>` : ''}${v.tds ? `<tr><td>TDS ${esc(v.tds_section || '')}</td><td class="r">${C.plain2(v.tds / 100)}</td></tr>` : ''}
-        <tr><td>On account</td><td class="r">${C.plain2((v.on_account || 0) / 100)}</td></tr></table>
+      <table class="pp-tbl" style="margin-top:8px;width:60%;margin-left:auto"><tr><td>${isRec ? 'Receipt' : 'Payment'} amount</td><td class="r">${C.plain2(v.amount)}</td></tr>
+        ${v.discount ? `<tr><td>Discount</td><td class="r">${C.plain2(v.discount)}</td></tr>` : ''}${v.rate_diff ? `<tr><td>Rate difference</td><td class="r">${C.plain2(v.rate_diff)}</td></tr>` : ''}${v.tds ? `<tr><td>TDS ${esc(v.tds_section || '')}</td><td class="r">${C.plain2(v.tds)}</td></tr>` : ''}
+        <tr><td>On account</td><td class="r">${C.plain2(v.on_account || 0)}</td></tr></table>
       <div class="pp-words">Rupees ${esc(C.amountInWords(v.amount).replace(/^Rupees /, ''))}</div>
       ${v.narration ? `<div class="pp-nar">${esc(v.narration)}</div>` : ''}
       <div class="pp-sign"><span class="pp-signline">${isRec ? 'Received by' : 'Authorised signatory'}</span></div>
@@ -310,7 +310,7 @@
     const rowsOf = data.rows, k = data.kpi;
     ctx.actions({
       dep: id => depositDlg(rowsOf.find(x => x.id === id)), clear: id => clearCh(rowsOf.find(x => x.id === id)), ret: id => returnDlg(rowsOf.find(x => x.id === id)),
-      print: () => YJ.exportPdf('Cheque register', ['Party', 'Cheque No', 'Bank', 'Cheque date', 'Amount', 'Bills', 'Status'], rowsOf.map(r => [r.party_name, r.cheque_no, r.bank_name || r.deposit_bank || '', dmy(r.cheque_date), C.plain2(r.amount / 100), r.bill_nos || '', CHQ_TXT[r.status] || r.status]), { landscape: true, sub: 'Sample register print' })
+      print: () => YJ.exportPdf('Cheque register', ['Party', 'Cheque No', 'Bank', 'Cheque date', 'Amount', 'Bills', 'Status'], rowsOf.map(r => [r.party_name, r.cheque_no, r.bank_name || r.deposit_bank || '', dmy(r.cheque_date), C.plain2(r.amount), r.bill_nos || '', CHQ_TXT[r.status] || r.status]), { landscape: true, sub: 'Sample register print' })
     });
     ctx.draw(() => {
       const list = rowsOf.filter(r => st.f === 'all' || r.status === st.f).filter(r => YJ.hit(st.q, r.party_name, r.cheque_no, r.bank_name, r.bill_nos));

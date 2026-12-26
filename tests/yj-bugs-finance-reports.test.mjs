@@ -102,4 +102,15 @@ await test('YJF cheque return: a bounced cheque whose receipt sits in a locked p
   await core.batch(yj.db, [core.setSetting(yj.c(), 'lock_date', '2000-01-01')]);
 });
 
+await test('YJF expense report: the Biggest Head line shows the rupee amount (Rs 5,000.00 for Rs 5,000)', async () => {
+  const c = yj.c();
+  await core.batch(yj.db, [core.post(c, { date: '2026-12-03', vtype: 'Journal', vno: 'JV-PROBE-EXP', src_type: 'voucher', src_id: 'vc-probe-exp', narration: 'probe expense',
+    lines: [{ ledger: core.LED.FREIGHT, dr: 500000, cr: 0 }, { ledger: core.LED.BANK, dr: 0, cr: 500000 }] })]);
+  const r = await api('GET', 'reports/expense?from=2026-12-01&to=2026-12-31', undefined, 'owner');
+  eq(r.status, 200);
+  const big = r.body.cards.find(k => k.l === 'Biggest Head');
+  ok(big, 'biggest head card');
+  eq(big.s, '5000.00', 'amount under the biggest head');
+});
+
 done();

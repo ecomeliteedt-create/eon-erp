@@ -463,7 +463,7 @@ D('expense', 'Accounts', 'Expense report', { roles: FIN, money: true, totals: ['
     const tot = sum(rs, 'amount');
     return rs.map(r => ({ ledger: (x.L.L.get(r.ledger_id) || {}).name || r.ledger_id, vouchers: r.vouchers, amount: r.amount, share: tot ? Math.round((r.amount * 10000) / tot) : 0 })).sort((a, b) => b.amount - a.amount);
   },
-  cards: rows => [{ l: 'Total Expense', v: sum(rows, 'amount'), t: 'rs', s: 'in the period', c: 'c-org' }, { l: 'Biggest Head', v: rows.length ? rows[0].ledger : '-', t: 't', s: rows.length ? calc.plain2(rows[0].amount / 100) : '', c: 'c-ind' }, { l: 'Vouchers', v: sum(rows, 'vouchers'), t: 'i', s: 'expense vouchers', c: 'c-blu' }] });
+  cards: rows => [{ l: 'Total Expense', v: sum(rows, 'amount'), t: 'rs', s: 'in the period', c: 'c-org' }, { l: 'Biggest Head', v: rows.length ? rows[0].ledger : '-', t: 't', s: rows.length ? calc.plain2(rows[0].amount) : '', c: 'c-ind' }, { l: 'Vouchers', v: sum(rows, 'vouchers'), t: 'i', s: 'expense vouchers', c: 'c-blu' }] });
 
 D('brs', 'Accounts', 'Bank reconciliation', { roles: FIN, money: true, filters: [], totals: ['withdrawal', 'deposit'],
   cols: [{ k: 'date', l: 'Date', t: 'd' }, { k: 'narration', l: 'Particulars', t: 't' }, { k: 'ref_no', l: 'Cheque / UTR', t: 't' }, { k: 'withdrawal', l: 'Withdrawal Rs', t: 'rs' }, { k: 'deposit', l: 'Deposit Rs', t: 'rs' }, { k: 'balance', l: 'Bank Balance Rs', t: 'rs' }, { k: 'status', l: 'Status', t: 'chip' }],
