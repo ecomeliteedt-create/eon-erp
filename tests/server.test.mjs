@@ -258,8 +258,10 @@ await test('edp: a user with the EDP right saves and reads both forms', async ()
   eq(s.body.docs.filter(d => d[0] === 'edp').map(d => d[1]).sort(), ['dr-' + T, 'mc-' + T], 'both come in sync');
   const g = await a.call('GET', 'doc/edp/dr-' + T, null, 'e1');
   eq(g.body.data.rows[0].party, 'Test Party'); eq(g.body.data.times.heat, '10:20');
-  r = await edpW(a, 'e1', mcDoc(T, { ticks: ['c1'] })); eq(r.status, 200, 'edit with the edit right');
-  eq(a.doc('edp', 'mc-' + T).ticks, ['c1']); eq(a.doc('edp', 'mc-' + T).editedBy, 'op:e1');
+  const before = JSON.stringify(a.doc('edp', 'mc-' + T));
+  r = await edpW(a, 'e1', mcDoc(T, { ticks: ['c1'] })); eq(r.status, 403, 'a saved morning check is view-only, even with the edit right');
+  eq(JSON.stringify(a.doc('edp', 'mc-' + T)), before, 'stored unchanged');
+  r = await edpW(a, 'e1', drDoc(T, { notes: 'edited' })); eq(r.status, 200, 'a daily report can still be edited with the edit right');
   const m = await a.call('GET', 'me', null, 'e1'); ok(/\+e/.test(m.body.lv), 'the level text carries the EDP right');
 });
 
@@ -287,7 +289,7 @@ await test('edp: view, add and edit levels; only an admin deletes', async () => 
   eq((await edpW(a, 'e2', mcDoc(T, { notes: 'changed' }))).status, 403, 'add right cannot change a saved day');
   eq((await edpW(a, 'e2', mcDoc())).status, 200, 'the same save sent again is kept');
   eq((await a.call('GET', 'doc/edp/mc-' + T, null, 'e3')).body.data.notes, 'Test note', 'view right reads');
-  eq((await edpW(a, 'e1', mcDoc(T, { notes: 'changed' }))).status, 200, 'edit right changes it');
+  eq((await edpW(a, 'e1', mcDoc(T, { notes: 'changed' }))).status, 403, 'edit right cannot change a saved morning check');
   eq((await a.write([{ col: 'edp', id: 'mc-' + T, del: true }], 'e1')).status, 403, 'staff cannot delete');
   eq((await a.write([{ col: 'edp', id: 'mc-' + T, del: true }], 'admin')).status, 200, 'admin deletes');
   eq(a.doc('edp', 'mc-' + T), null);
@@ -300,12 +302,12 @@ await test('edp: photos are kept with their report, six at most', async () => {
   eq((await edpW(a, 'e2', mcDoc(T, { photos: [1, 2] }), [att(1), att(2)])).status, 200, 'report and two photos in one save');
   eq((await a.call('GET', 'doc/att/' + pid(1), null, 'e3')).body.data.img, PNG, 'photo opens with the view right');
   eq((await a.call('GET', 'sync?since=0', null, 'e1')).body.docs.filter(d => d[0] === 'att').length, 0, 'photos are not in sync');
-  eq((await a.write([att(3)], 'e1')).status, 400, 'a photo the report does not list');
-  eq((await edpW(a, 'e1', mcDoc(T, { photos: [1, 2, 3, 4, 5, 6, 7] }))).status, 400, 'seven photos');
+  eq((await a.write([att(3)], 'admin')).status, 400, 'a photo the report does not list');
+  eq((await edpW(a, 'admin', mcDoc(T, { photos: [1, 2, 3, 4, 5, 6, 7] }))).status, 400, 'seven photos');
   eq((await a.write([{ col: 'att', id: 'edp-mc-' + T + '-7', data: { img: PNG, at: 1 } }], 'e1')).status, 403, 'photo place 7 is not an EDP photo');
-  eq((await edpW(a, 'e1', mcDoc(T, { photos: [3] }), [att(3, 'data:image/svg+xml;base64,AAAA')])).status, 400, 'not a picture');
-  eq((await edpW(a, 'e1', mcDoc(T, { photos: [3] }), [att(3, 'data:image/png;base64,' + 'A'.repeat(700001))])).status, 400, 'too big');
-  eq((await edpW(a, 'e1', mcDoc(T, { photos: [2] }))).status, 200, 'photo 1 taken off');
+  eq((await edpW(a, 'admin', mcDoc(T, { photos: [3] }), [att(3, 'data:image/svg+xml;base64,AAAA')])).status, 400, 'not a picture');
+  eq((await edpW(a, 'admin', mcDoc(T, { photos: [3] }), [att(3, 'data:image/png;base64,' + 'A'.repeat(700001))])).status, 400, 'too big');
+  eq((await edpW(a, 'admin', mcDoc(T, { photos: [2] }))).status, 200, 'photo 1 taken off (by the admin, who may correct a saved check)');
   eq(a.doc('att', pid(1)), null, 'its picture is deleted'); ok(a.doc('att', pid(2)), 'photo 2 stays');
   eq((await a.write([{ col: 'txns', id: pid(4), data: txn('in', 'CH-77', [line('p1', 'M', 1)]) }])).status, 400, 'the photo names are kept for EDP');
   eq((await a.write([{ col: 'edp', id: 'mc-' + T, del: true }], 'admin')).status, 200);
