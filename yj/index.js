@@ -67,6 +67,9 @@ const coreRoutes = [
     }
     return { rows: rows.slice(0, 30) };
   }],
+  // ping: nothing but the stamp every answer carries (who and what rights). The open screen asks it now and then, so that a change of
+  // rights is seen soon and screens seen before may be shown at once (public/js/yj/ui.js). No table is read by the handler.
+  ['GET', 'ping', async () => ({ ok: true })],
   ['GET', 'next-no', async c => ({ no: await peekNo(c.db, V.str(c.q, 'key', { req: true }), V.date(c.q, 'date') || c.today) })],
   // files: POST { name, mime, data (base64 or data: URL), ref_type, ref_id } -> { id } ; GET files/:id -> the file itself
   ['POST', 'files', async c => { const f = saveFile(c, c.body); await batch(c.db, [f.stmt]); return { id: f.id }; }],

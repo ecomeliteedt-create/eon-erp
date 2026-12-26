@@ -2520,7 +2520,7 @@ export async function onRequest(context) {
     const u = await whoIs(request, env);
     if (!u) return fail(401, 'unauthenticated', 'Sign in with your name and PIN');
     const res = await route(u, url, parts);
-    if (u.renew && res.status < 400) res.headers.append('set-cookie', await cookieFor(env, u, url, u.renew)); // still in use: the sign-in moves on
+    if (u.renew && res.status < 400 && !(parts[0] === 'yj' && parts[1] === 'ping')) res.headers.append('set-cookie', await cookieFor(env, u, url, u.renew)); // still in use: the sign-in moves on (the Yamuna Ji ping is the page asking by itself, not the person: it does not count as use)
     return res;
   } catch (e) {
     console.error('api error', request.method, new URL(request.url).pathname, e && (e.stack || e.message || e));

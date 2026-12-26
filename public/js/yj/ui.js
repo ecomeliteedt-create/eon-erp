@@ -27,9 +27,11 @@
      shell (YJ._swr is set); popups, pickers and buttons always ask the server. Everything saved is dropped after any save, when
      the signed-in person or their rights change (the server's x-yj-stamp, or EON's own user / role), and on a refusal. */
   const CACHE = new Map(), MAX_AGE = 10 * 60 * 1000, MAX_ITEMS = 80;
+  const FLYING = new Map(); // GETs on their way: a second ask for the same address waits for the same answer (never across a save)
   let epoch = 0, stamp = '', who = '', heard = 0; // heard: when the server last confirmed the stamp
   YJ.trustMs = 30000; // saved screens are shown only while that confirmation is this recent (a role can be changed from another device)
-  YJ.forget = () => { epoch++; CACHE.clear(); };
+  YJ.freshMs = 4000;  // an answer this new is the answer of this click (it was asked for when the pointer went to the link)
+  YJ.forget = () => { epoch++; CACHE.clear(); FLYING.clear(); };
   const identity = () => { try { return JSON.stringify([typeof op !== 'undefined' && op ? op.id : '', typeof myRole !== 'undefined' ? myRole : '', typeof myR !== 'undefined' ? myR : null]); } catch (e) { return ''; } };
   YJ.sameUser = () => { const w = identity(); if (w !== who) { if (who) YJ.forget(); who = w; return false; } return true; };
   const keep = (url, text) => { CACHE.delete(url); CACHE.set(url, { text, at: Date.now() }); if (CACHE.size > MAX_ITEMS) CACHE.delete(CACHE.keys().next().value); };
@@ -47,20 +49,41 @@
     if (!r.ok) { if (r.status === 403) YJ.forget(); const x = new Error((j && j.error && j.error.message) || 'Server error (' + r.status + ')'); x.status = r.status; x.data = j && j.error; throw x; }
     return { j, text };
   }
+  // one GET per address at a time; the answer is kept when nothing was saved meanwhile
+  const getOnce = path => {
+    let p = FLYING.get(path); if (p) return { p, joined: true };
+    const at = epoch;
+    p = ask('GET', path).then(a => { if (at === epoch && path !== 'boot' && path !== 'ping' && !path.startsWith('search')) keep(path, a.text); return a; });
+    FLYING.set(path, p); const done = () => { if (FLYING.get(path) === p) FLYING.delete(path); }; p.then(done, done);
+    return { p, joined: false };
+  };
+  // YJ.warm(['grey?from=...']): ask ahead for what a screen will need (the pointer is on its link). Errors are left to the real ask.
+  YJ.warm = urls => { if (!YJ.boot || (typeof navigator !== 'undefined' && navigator.onLine === false)) return; (urls || []).forEach(u => { const hit = CACHE.get(u); if (hit && Date.now() - hit.at < YJ.freshMs) return; getOnce(u).p.then(() => { const h = CACHE.get(u); if (h) h.ahead = Date.now(); }, () => {}); }); };
+  // the stamp is confirmed now and then while the company is open and in use, so screens seen before can be shown at once
+  let lastUse = Date.now();
+  ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { lastUse = Date.now(); }, true));
+  YJ.beatMs = 20000;
+  let beatWait = 0; // a ping that failed (no connection, no rights) is not asked again for a minute
+  const beat = () => { if (!YJ.boot || document.hidden || !document.body.classList.contains('yjOn') || Date.now() - lastUse > 5 * 60000 || Date.now() - heard < YJ.beatMs || Date.now() < beatWait || FLYING.has('ping')) return; getOnce('ping').p.catch(() => { beatWait = Date.now() + 60000; }); };
+  setInterval(beat, 5000); document.addEventListener('visibilitychange', beat);
   // ask the server for a GET again and keep the answer: true when it is not what was shown
-  YJ.refetch = async (url, shown) => { const at = epoch, a = await ask('GET', url); if (at === epoch) keep(url, a.text); return a.text !== shown; };
+  YJ.refetch = async (url, shown) => (await getOnce(url).p).text !== shown;
   // YJ.api('POST', 'parties', { name }) -> the answer object. Errors: throws Error with .status and the server's message.
   YJ.api = async function (method, path, body) {
     if (method !== 'GET') { // a save (done or failed): nothing saved earlier is shown again
       YJ.forget();
-      try { return (await ask(method, path, body)).j; } finally { YJ.forget(); }
+      try { return (await ask(method, path, body)).j; } finally { YJ.forget(); if (YJ.afterSave) YJ.afterSave(); }
     }
     YJ.sameUser();
     const swr = YJ._swr, hit = CACHE.get(path);
+    // asked for a moment ago (ahead of the click) and nothing saved since: that is this click's answer, no second ask
+    // (only an answer asked for ahead, and only once: a screen left a moment ago is still checked with the server)
+    if (swr && hit && hit.ahead && Date.now() - hit.ahead < YJ.freshMs) { hit.ahead = 0; swr.used.push([path, hit.text]); return JSON.parse(hit.text); }
     if (swr && swr.stale && hit && Date.now() - hit.at < MAX_AGE && Date.now() - heard < YJ.trustMs) { swr.old = true; swr.used.push([path, hit.text]); return JSON.parse(hit.text); }
-    const at = epoch, a = await ask(method, path, body);
-    if (at === epoch && path !== 'boot' && !path.startsWith('search')) { keep(path, a.text); if (swr) swr.used.push([path, a.text]); }
-    return a.j;
+    const at = epoch, g = getOnce(path), a = await g.p;
+    if (g.joined) { const h = CACHE.get(path); if (h) h.ahead = 0; }
+    if (at === epoch && swr && path !== 'boot' && path !== 'ping' && !path.startsWith('search')) swr.used.push([path, a.text]);
+    return g.joined && a.j != null ? JSON.parse(a.text) : a.j;
   };
   const qs = o => { const p = new URLSearchParams(); Object.entries(o || {}).forEach(([k, v]) => { if (v != null && v !== '') p.set(k, v); }); const s = p.toString(); return s ? '?' + s : ''; };
   YJ.get = (path, params) => YJ.api('GET', path + qs(params));
@@ -124,6 +147,15 @@
      rows: objects. A row may carry cls (tr class) and id (used with opts.onRow / data-row).
      opts: { max: '62vh', empty: 'No rows...', onRow: (id, row) => {...}, foot: [cell HTML per column], dense: true } */
   const SORT = {}, TABLES = {};
+  let tableNo = 0;
+  YJ.tableFirst = 200; YJ.tablePart = 400;
+  // the rest of a long table: added to the table it belongs to (if that table is still on the screen), a part at a time
+  function moreRows(id, tk, rows, rowHtml, from) {
+    const box = document.querySelector('.yjtbl[data-yjt="' + tk + '"]'), tb = box && box.querySelector('tbody'); if (!tb) return;
+    const to = Math.min(rows.length, from + YJ.tablePart); let h = ''; for (let i = from; i < to; i++) h += rowHtml(rows[i], i);
+    tb.insertAdjacentHTML('beforeend', h);
+    if (to < rows.length) setTimeout(() => moreRows(id, tk, rows, rowHtml, to), 0); else box.removeAttribute('data-more');
+  }
   YJ.table = function (id, cols, rows, opts) {
     opts = opts || {};
     cols = cols.filter(c => !c.money || YJ.canMoney());
@@ -133,10 +165,15 @@
     TABLES[id] = { cols, rows: rs2, opts };
     const head = cols.map(c => { const arrow = st && st.k === c.k ? (st.d === 'asc' ? '▲' : '▼') : '↕';
       return `<th class="${c.n ? 'n' : ''}${c.c ? ' c' : ''}${c.v ? ' s' : ''}" ${c.v ? `data-sort="${esc(c.k)}" data-tbl="${esc(id)}"` : ''}>${c.l}${c.v ? ` <span class="ar">${arrow}</span>` : ''}</th>`; }).join('');
-    const body = rs2.map((r, i) => `<tr${r.cls ? ` class="${esc(r.cls)}"` : ''}${opts.onRow ? ` data-row="${i}" data-tbl="${esc(id)}" tabindex="0"` : ''}>${cols.map(c => `<td class="${c.n ? 'n' : ''}${c.c ? ' c' : ''}">${c.r(r)}</td>`).join('')}</tr>`).join('');
+    const rowHtml = (r, i) => `<tr${r.cls ? ` class="${esc(r.cls)}"` : ''}${opts.onRow ? ` data-row="${i}" data-tbl="${esc(id)}" tabindex="0"` : ''}>${cols.map(c => `<td class="${c.n ? 'n' : ''}${c.c ? ' c' : ''}">${c.r(r)}</td>`).join('')}</tr>`;
+    // a long list: the first rows are drawn at once and the rest are added right after, in parts, so the screen shows without a wait
+    // (the same rows in the same order; sorting, search, totals and exports use the full list from the start)
+    const tk = ++tableNo, first = rs2.length > YJ.tableFirst ? YJ.tableFirst : rs2.length;
+    const body = rs2.slice(0, first).map(rowHtml).join('');
+    if (first < rs2.length) setTimeout(() => moreRows(id, tk, rs2, rowHtml, first), 0);
     const empty = rs2.length ? '' : `<tr><td colspan="${cols.length}" class="c note">${esc(opts.empty || 'No rows match the filter.')}</td></tr>`;
     const foot = opts.foot && rs2.length ? `<tfoot><tr>${cols.map((c, i) => `<td class="${c.n ? 'n' : ''}">${opts.foot[i] == null ? '' : opts.foot[i]}</td>`).join('')}</tr></tfoot>` : '';
-    return `<div class="scroll yjtbl${opts.dense ? ' dense' : ''}" tabindex="0" style="max-height:${opts.max || '62vh'}"><table><thead><tr>${head}</tr></thead><tbody>${body}${empty}</tbody>${foot}</table></div>`;
+    return `<div class="scroll yjtbl${opts.dense ? ' dense' : ''}" tabindex="0" data-yjt="${tk}"${first < rs2.length ? ' data-more="1"' : ''} style="max-height:${opts.max || '62vh'}"><table><thead><tr>${head}</tr></thead><tbody>${body}${empty}</tbody>${foot}</table></div>`;
   };
   YJ._tables = TABLES; YJ._sort = SORT;
   // the rows of a drawn table as plain text, in the order shown: YJ.tableData('grey') -> { head: [...], body: [[...], ...] }

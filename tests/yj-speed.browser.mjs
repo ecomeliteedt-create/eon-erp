@@ -25,11 +25,15 @@ await test('a screen seen before is shown at once and then refreshed', async () 
 });
 await test('after a save nothing saved earlier is shown', async () => {
   await yj.fx.lot({ challan_no: 'CH-AFTER-SAVE' });
+  // (the screens seen last are asked again by themselves after a save, see tests/yj-fast2-client.browser.mjs; that is switched off
+  // here, so that this test shows what is on the screen when no new answer has come yet)
+  await page.evaluate(() => { window.__afterSave = window.YJ.afterSave; window.YJ.afterSave = null; });
   await page.evaluate(() => window.YJ.post('grey/none/rack', {}).catch(() => {})); // any save, even a refused one
   slow = 1200;
   await leaveAndReturn();
   ok(!(await text()).includes('CH-FIRST'), 'skeleton, not old rows'); ok(await page.$('#yjview .yjload'));
   await has('CH-AFTER-SAVE'); slow = 0;
+  await page.evaluate(() => { window.YJ.afterSave = window.__afterSave; });
 });
 await test('EON drawing the tab again does not blank the screen', async () => {
   slow = 800;

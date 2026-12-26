@@ -12,7 +12,7 @@ const get = (screens, paths, money) => add(screens, 'v', paths.trim().split(/\s+
 const admin = routes => add('*', 'admin', routes);
 
 /* ---- shared ---- */
-get('*', 'boot next-no search');
+get('*', 'boot next-no search ping');
 add('*', 'ae', 'POST files');
 get('*', 'files/:id');                                  // narrowed by what the file belongs to (fileScreens)
 

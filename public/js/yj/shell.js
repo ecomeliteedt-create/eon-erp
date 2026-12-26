@@ -114,8 +114,44 @@
   const SKELETON = '<div class="yjload" role="status" aria-label="Loading"><span class="yjsk-n">Loading…</span><div class="yjsk-k">' + '<i class="card"></i>'.repeat(6) + '</div><div class="card pad">' + '<i class="yjsk-r"></i>'.repeat(7) + '</div></div>';
   YJ.css('skeleton', '.yjsk-n{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.yjsk-k{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:8px}.yjsk-k i{display:block;height:64px}.yjsk-r{display:block;height:14px;margin:12px 0;border-radius:6px;background:currentColor;opacity:.08}.yjsk-k i,.yjsk-r{animation:yjsk 1s ease-in-out infinite alternate}@keyframes yjsk{to{opacity:.45}}@media(prefers-reduced-motion:reduce){.yjsk-k i,.yjsk-r{animation:none}}');
   // saved answers are not used on the Settings forms (what is typed there must start from the latest), nor for links that open a popup
-  const mayUseSaved = (key, query) => !key.startsWith('settings') && Object.keys(query).every(k => k === 'f' || k === 'tab');
+  // (the Settings lists are lists like any other: Party Master, Item Masters, Ledger & Groups, Other Masters; their popups always ask the server)
+  const FORMS = ['settings/company', 'settings/tax-rules', 'settings/admin'];
+  const mayUseSaved = (key, query) => !FORMS.includes(key) && Object.keys(query).every(k => k === 'f' || k === 'tab');
   let shownHash = null, touched = false;
+
+  /* ---------- asking ahead ----------
+     What a screen asks the server for is remembered by its address (the addresses only, never the answers; kept on this device for
+     this person). When the pointer goes to a menu link, or presses it, those are asked for at once, so the answer is on its way (or
+     here) when the click opens the screen. SEED: what each screen asks with nothing remembered yet ({F} {T} = the period). After a
+     save the last screens seen are asked for again in the background, so going back to them shows the new figures at once. */
+  const SEED = {'dashboard':['dashboard?from={F}&to={T}'],'sales/orders':['sales-orders?from={F}&to={T}'],'sales/challans':['sale-challans?from={F}&to={T}'],'sales/invoices':['invoices?from={F}&to={T}'],'sales/returns':['credit-notes?from={F}&to={T}'],'purchase/bills':['weaver-bills'],'purchase/returns':['grey-returns?from={F}&to={T}'],'fabric/grey':['grey?from={F}&to={T}'],'fabric/mill':['mill-challans?from={F}&to={T}','mill-challans/pending'],'fabric/rfd':['rfd?from={F}&to={T}'],'fabric/mill-bills':['mill-bills?from={F}&to={T}'],'fabric/checking':['checking?from={F}&to={T}'],'job/out':['job/challans?from={F}&to={T}','job/pending'],'job/receive':['job/receipts?from={F}&to={T}'],'job/bills':['job/bills?from={F}&to={T}'],'inventory/raw':['rm'],'inventory/finish':['finish'],'inventory/samples':['samples'],'inventory/stock-check':['stock-checks'],'finance/receipts':['receipts?from={F}&to={T}'],'finance/payments':['payments?from={F}&to={T}'],'finance/vouchers':['vouchers?from={F}&to={T}'],'finance/bank':['bank/imports'],'finance/outstanding':['followups','outstanding?asOn={T}'],'finance/interest':['interest?asOn={T}'],'finance/cheques':['cheques?direction=received'],'finance/assets':['assets?to={T}'],'finance/gst':['gst/2b?from={F}&to={T}','gst/itc04?from={F}&to={T}','gst/gstr1?from={F}&to={T}','gst/gstr3b?from={F}&to={T}','gst/einvoice?from={F}&to={T}','gst/reversal?asOn={T}','gst/summary?from={F}&to={T}'],'finance/tds':['tds/deducted?from={F}&to={T}','tds/summary?from={F}&to={T}'],'finance/msme':['msme?asOn={T}'],'reports':['reports','reports/stock-mill?from={F}&to={T}&compare=0'],'settings/company':['company'],'settings/parties':['parties'],'settings/items':['qualities','colours','qualities/units','designs','processes','hsn'],'settings/ledgers':['ledgers','ledger-groups'],'settings/masters':['banks','godowns','racks','terms','series?date={T}'],'settings/tax-rules':['rules'],'settings/admin':['admin/users']};
+  const KNOWN = {}, RECENT = [];
+  const me = () => { try { return typeof op !== 'undefined' && op ? String(op.id) : ''; } catch (e) { return ''; } };
+  try { const k = JSON.parse(localStorage.getItem('yjAsk') || 'null'); if (k && k.who === me() && k.ver === YJ.ver && k.map) Object.assign(KNOWN, k.map); } catch (e) {}
+  const perNow = () => { const [a, b] = perRange(); return [a, b, YJ.today()]; };
+  const keyOf = hash => { const raw = String(hash || '').replace(/^#yamuna\/?/, ''), cut = raw.indexOf('?'), path = (cut < 0 ? raw : raw.slice(0, cut)).replace(/\/+$/, '') || 'dashboard';
+    const q = new URLSearchParams(cut < 0 ? '' : raw.slice(cut + 1)); if ([...q.keys()].some(k => k !== 'f' && k !== 'tab')) return null; q.sort(); const t = q.toString(); return path + (t ? '?' + t : ''); };
+  function learn(hash, used) {
+    const k = keyOf(hash), urls = [...new Set(used.map(u => u[0]))]; if (!k || !urls.length || urls.length > 12) return;
+    KNOWN[k] = { p: perNow(), u: urls }; const i = RECENT.indexOf(k); if (i >= 0) RECENT.splice(i, 1); RECENT.unshift(k); RECENT.length = Math.min(RECENT.length, 6);
+    const ks = Object.keys(KNOWN); if (ks.length > 80) delete KNOWN[ks[0]];
+    try { localStorage.setItem('yjAsk', JSON.stringify({ who: me(), ver: YJ.ver, map: KNOWN })); } catch (e) {}
+  }
+  // the addresses a screen will ask for now: the remembered ones, with the dates of the period moved to today's period
+  function asksOf(k) {
+    const e = KNOWN[k] || (SEED[k] ? { p: ['{F}', '{T}', '{T}'], u: SEED[k] } : null); if (!e) return [];
+    const now = perNow(); if (e.p.join() === now.join()) return e.u;
+    return e.u.map(u => { const cut = u.indexOf('?'); if (cut < 0) return u; const q = new URLSearchParams(u.slice(cut + 1)), out = new URLSearchParams();
+      q.forEach((v, n) => out.append(n, v === e.p[0] ? now[0] : v === e.p[1] ? now[1] : v === e.p[2] ? now[2] : v)); return u.slice(0, cut) + '?' + out.toString(); });
+  }
+  const mayOpen = k => { const hit = findScreen(k.split('?')[0]); return !!hit && allowed(PREFIX[k.split('/')[0]] || 'Dashboard', hit.scr); };
+  YJ.ahead = function (hash) { if (!YJ.boot || !YJ.sameUser()) return; const k = keyOf(hash); if (k && mayOpen(k) && '#yamuna/' + k !== location.hash.replace(/\/+$/, '')) YJ.warm(asksOf(k)); };
+  let warmT = 0;
+  YJ.afterSave = () => { clearTimeout(warmT); warmT = setTimeout(() => { const here = keyOf(location.hash); RECENT.filter(k => k !== here && mayOpen(k)).slice(0, 4).forEach(k => YJ.warm(asksOf(k))); }, 700); };
+  const linkOf = t => { const a = t.closest && t.closest('#yjbar a[href^="#yamuna"], #v-yamuna a[href^="#yamuna"], #yjbar [data-go], #v-yamuna [data-go]'); if (!a) return null; return a.dataset.go != null ? '#yamuna/' + a.dataset.go : a.getAttribute('href'); };
+  let overT = 0, overH = '';
+  document.addEventListener('pointerover', e => { if (e.pointerType && e.pointerType !== 'mouse') return; const h = linkOf(e.target); if (h === overH) return; overH = h; clearTimeout(overT); if (h) overT = setTimeout(() => YJ.ahead(h), 90); }, { passive: true });
+  document.addEventListener('pointerdown', e => { const h = linkOf(e.target); if (h) YJ.ahead(h); }, { passive: true, capture: true });
 
   /* ---------- route: called by EON's VIEWS.yamuna on every hash change while the company is open ---------- */
   function route_(fresh) {
@@ -165,7 +201,7 @@
     YJ._swr = swr;
     Promise.resolve().then(() => hit.scr.render(el, ctx)).then(() => { if (my === token && keepY != null) window.scrollTo(0, keepY);
       if (my === token && focus) { const x = document.getElementById(focus.id); if (x) { x.focus(); try { x.setSelectionRange(focus.at, focus.at); } catch (e) { /* type=search in some browsers */ } } }
-      if (YJ._swr === swr) YJ._swr = null; if (my === token && swr.old && !fresh) revalidate(my, swr.used); })
+      if (YJ._swr === swr) YJ._swr = null; if (my === token) learn(shownHash, swr.used); if (my === token && swr.old && !fresh) revalidate(my, swr.used); })
       .finally(() => { if (YJ._swr === swr) YJ._swr = null; })
       .catch(e => { console.error(e); if (my !== token) return; el.innerHTML = `<div class="card pad"><h3>${esc(title)}</h3><p class="yjerr">${esc((e && e.message) || 'This screen could not be shown.')}</p><div class="acts" style="margin-top:12px"><button class="b-ind" data-yjretry>Try again</button></div></div>`; });
   }
