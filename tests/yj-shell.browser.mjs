@@ -9,7 +9,7 @@ const txt = sel => p.evaluate(s => [...document.querySelectorAll(s)].filter(a =>
 try {
   check('menu is exactly the eight groups', JSON.stringify(await txt('#yjtabs a')) === JSON.stringify(['Dashboard', 'Sales', 'Purchase', 'Fabric Process', 'Job Work', 'Inventory', 'Finance', 'Reports']), await txt('#yjtabs a'));
   check('period dropdown and one Settings button at the right', JSON.stringify(await txt('#yjtools > .popw > button, #yjtools > button')) === JSON.stringify(['Month ▾', '⚙ Settings']), await txt('#yjtools > .popw > button, #yjtools > button'));
-  check('company pill and period label', (await txt('#yjCoPill'))[0] === 'YAMUNAJI CREATION · YJ · Surat' && /^Period: Month · /.test((await txt('#yjPerLbl'))[0]));
+  check('no company label; compact period dates beside Search', !(await p.$('#yjCoPill')) && /^01-\d\d to \d\d-\d\d-\d{4}$|^\d\d-\d\d-\d{4}$/.test((await txt('#yjPerLbl'))[0]) && await p.evaluate(() => document.getElementById('yjPerLbl').nextElementSibling.id === 'searchBtn'), await txt('#yjPerLbl'));
   check('EON screens bar is hidden while Yamuna Ji is open; top row marks Yamuna Ji', await p.evaluate(() => getComputedStyle(document.getElementById('tabs')).display === 'none' && document.querySelector('#topRow a.on').dataset.t === 'yamuna'));
   check('dashboard has no second row', await p.evaluate(() => document.getElementById('yjSub').hidden && document.getElementById('yjSub2').hidden));
   const want = { 'sales/orders': ['Sales Orders', 'Sale Challans', 'Sales Invoices (Tax Invoice)', 'Sale Returns / Credit Note'], 'purchase/bills': ['Pending Weaver Bills', 'Grey Return / Debit Note'],
