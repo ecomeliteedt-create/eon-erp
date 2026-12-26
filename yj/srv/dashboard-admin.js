@@ -285,6 +285,7 @@ async function openingImport(c) {
       const p = await first(c.db, 'SELECT id, name FROM yj_parties WHERE id=?', party_id); if (!p) throw err(400, 'Row ' + (i + 1) + ': party not found');
       const doc_no = V.str(r, 'doc_no', { req: true, max: 40, label: 'Bill no (row ' + (i + 1) + ')' }), doc_date = V.date(r, 'doc_date', { req: true, label: 'Bill date' });
       if (doc_date > date) throw err(400, 'Row ' + (i + 1) + ': bill date is after the opening date');
+      await checkLock(c, doc_date);   // each bill posts on its own date: that date must be open too
       const amountP = V.int(r, 'amount', { req: true, min: 1, max: 1e12, label: 'Amount' }), credit_days = V.int(r, 'credit_days', { max: 999, label: 'Credit days' }), interest_bp = V.int(r, 'interest_bp', { max: 5000, label: 'Interest % per month' });
       const key = party_id + '|' + doc_no; if (seen.has(key)) throw err(400, 'Row ' + (i + 1) + ': same bill no twice for this party'); seen.add(key);
       if (await first(c.db, 'SELECT id FROM yj_bills WHERE party_id=? AND doc_no=? AND cancelled=0', party_id, doc_no)) throw err(409, 'Row ' + (i + 1) + ': bill ' + doc_no + ' already exists for ' + p.name);
