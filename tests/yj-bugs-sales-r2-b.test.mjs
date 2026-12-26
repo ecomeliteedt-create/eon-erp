@@ -132,4 +132,41 @@ await test('YJS2-015 changing the broker on a new invoice changes the brokerage 
   } finally { await b.close(); }
 });
 
+// ---- YJS2-016: a new order shows the customer's broker (the save applies it, so the form must show it) ----
+await test('YJS2-016 new order popup shows the default broker of the customer it picks', async () => {
+  const b = await openYj(yj, { route: 'sales/orders' });
+  try {
+    await b.page.click('[data-act="neworder"]');
+    await b.page.waitForSelector('dialog.yjdlg[open]');
+    await b.page.evaluate(id => { const h = document.querySelector('dialog[open] input[name=customer_id]'); h.value = id; h.dispatchEvent(new Event('change', { bubbles: true })); }, S.custX);
+    await b.page.waitForTimeout(400);
+    eq(await b.page.evaluate(() => document.querySelector('dialog[open] input[name=broker_id]').value), S.brokerP, 'the broker of customer X must be shown on the order');
+  } finally { await b.close(); }
+});
+
+// ---- YJS2-017: picking an order after rolls are on a challan re-prices those rolls at the order rate ----
+await test('YJS2-017 a challan that gets its order after the rolls are picked shows the order rate', async () => {
+  const [rr] = await yj.fx.rolls({ count: 1, mtr: 10000, cost_rate: 4444, date: D });
+  const od = await api('POST', 'sales-orders', { customer_id: S.custX, date: D, lines: [{ quality_id: S.q1, colour_id: S.colBlue, qty_mtr: 10000, rate: 5000 }] }, 'acc');
+  eq(od.status, 200, JSON.stringify(od.body));
+  const b = await openYj(yj, { route: 'sales/challans' });
+  try {
+    await b.page.click('[data-act="newch"]');
+    await b.page.waitForSelector('dialog.yjdlg[open]');
+    await b.page.evaluate(id => { const h = document.querySelector('dialog[open] input[name=customer_id]'); h.value = id; h.dispatchEvent(new Event('change', { bubbles: true })); }, S.custX);
+    await b.page.waitForTimeout(500);
+    await b.page.fill('dialog[open] [data-n="psearch"]', rr.roll_no);
+    await b.page.waitForTimeout(150);
+    await b.page.click('dialog[open] [data-add]');
+    await b.page.waitForTimeout(150);
+    await b.page.fill('dialog[open] [data-n="items"] input[name=rate]', '84');
+    // pick the order (the select fires its change for the picker)
+    await b.page.evaluate(id => { const s = document.querySelector('dialog[open] select[name=order_id]'); s.value = id; s.dispatchEvent(new Event('change', { bubbles: true })); }, od.body.id);
+    await b.page.waitForTimeout(400);
+    const amt = await b.page.evaluate(() => document.querySelector('dialog[open] [data-o="amt"]').textContent);
+    eq(b.errors, [], 'no page errors');
+    eq(amt, '5000.00', 'the amount must use the order rate Rs 50.00 for 100 mtr, not the typed Rs 84.00');
+  } finally { await b.close(); }
+});
+
 done();

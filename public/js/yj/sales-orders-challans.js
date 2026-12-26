@@ -144,7 +144,8 @@
     }
     ready = true; paint(d);
     // rate warnings come from the server on save; the customer picker sets the terms
-    d.addEventListener('change', e => { if (e.target.name === 'customer_id') { cust = e.target.value; recalc(d); } });
+    // the customer's default broker is shown (the save applies it when the broker box is blank)
+    d.addEventListener('change', e => { if (e.target.name === 'customer_id') { cust = e.target.value; const cu0 = YJ.party(cust); if (!isEdit && cu0 && cu0.broker_id) YJ.pickValue(d, 'broker_id', cu0.broker_id); recalc(d); } });
   }
 
   // order view: lines, booked rolls (unbook), challans, actions
@@ -357,7 +358,11 @@
         const next = e.target.value;
         if (items.length && !await YJ.confirm('Changing the customer clears the rolls picked so far. Continue?', { ok: 'Clear rolls' })) { YJ.pickValue(d, 'customer_id', prevCustomer); return; }
         customer = next; prevCustomer = next; items = []; orderId = ''; orderLines = []; await loadOrders(); await loadPool(); paint(d); }
-      if (e.target.name === 'order_id') { orderId = e.target.value; await loadOrderLines(); paint(d); }
+      if (e.target.name === 'order_id') { orderId = e.target.value; await loadOrderLines();
+        // rolls already picked take the order line's rate (or lose it when the order has no line for them)
+        items = items.map(i => { const line = orderId ? orderLines.find(l => l.quality_id === i.quality_id && (!l.colour_id || l.colour_id === i.colour_id) && (!l.design_id || l.design_id === i.design_id)) : null;
+          return { ...i, order_line_id: line ? line.id : null, rate: line ? line.rate : i.rate, not_in_order: !!orderId && !line }; });
+        paint(d); }
     });
     d.addEventListener('input', e => {
       const t = e.target;
@@ -381,7 +386,7 @@
       YJ.dlgError(d, ''); paint(d);
     }
     // a blank rate box keeps the rate the roll already has (a godown user does not see rates)
-    function readRates(dd) { YJ.$$('tbody[data-n="items"] tr', dd).forEach((tr, i) => { const inp = tr.querySelector('[name=rate]'); if (inp && items[i] && String(inp.value).trim() !== '') items[i].rate = paiseIn(inp.value); }); }
+    function readRates(dd) { if (orderId) return; /* an order sets the rates: no rate boxes to read */ YJ.$$('tbody[data-n="items"] tr', dd).forEach((tr, i) => { const inp = tr.querySelector('[name=rate]'); if (inp && items[i] && String(inp.value).trim() !== '') items[i].rate = paiseIn(inp.value); }); }
     function paint(dd) {
       if (!YJ.$('[data-n="items"]', dd)) return;
       // picker list: free rolls and rolls booked to this customer, filtered by the search box
