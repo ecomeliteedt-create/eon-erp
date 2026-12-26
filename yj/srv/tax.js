@@ -198,11 +198,23 @@ async function gstr1Json(c) {
   for (const d of g.b2b) { if (!byCtin.has(d.gstin)) byCtin.set(d.gstin, []); byCtin.get(d.gstin).push({ inum: d.no, idt: dmy(d.date), val: rup(d.total), pos: d.state || co.state_code || '24', rchrg: 'N', inv_typ: 'R', itms: itmsOf(d) }); }
   const cdn = new Map();
   for (const d of g.notes.filter(x => x.kind === 'Credit Note' && x.gstin)) { if (!cdn.has(d.gstin)) cdn.set(d.gstin, []); cdn.get(d.gstin).push({ nt_num: d.no, nt_dt: dmy(d.date), ntty: 'C', val: rup(d.total), inum: d.ref || '', itms: itmsOf(d) }); }
+  // B2C (no GSTIN): invoices summed by place of supply and rate; credit notes to B2C listed one by one
+  const posOf = d => d.state || co.state_code || '24';
+  const b2csMap = new Map();
+  for (const d of g.b2c) {
+    const pos = posOf(d), rt = d.gst && d.taxable ? Math.round((d.gst * 10000) / d.taxable) / 100 : 0, k = pos + '|' + rt;
+    const e = b2csMap.get(k) || { sply_ty: pos === (co.state_code || '24') ? 'INTRA' : 'INTER', typ: 'OE', pos, rt, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
+    e.txval += d.taxable; e.iamt += d.igst; e.camt += d.cgst; e.samt += d.sgst; b2csMap.set(k, e);
+  }
+  const b2cs = [...b2csMap.values()].map(e => ({ ...e, txval: rup(e.txval), iamt: rup(e.iamt), camt: rup(e.camt), samt: rup(e.samt) }));
+  const cdnur = g.notes.filter(x => x.kind === 'Credit Note' && !x.gstin).map(d => ({ typ: 'B2CS', ntty: 'C', nt_num: d.no, nt_dt: dmy(d.date), val: rup(d.total), pos: posOf(d), rt: d.gst && d.taxable ? Math.round((d.gst * 10000) / d.taxable) / 100 : 0, txval: rup(d.taxable), iamt: rup(d.igst), camt: rup(d.cgst), samt: rup(d.sgst) }));
   return {
     gstin: co.gstin || '', period: g.to.slice(5, 7) + g.to.slice(0, 4), note: 'Upload layout for manual filing. Check on the GST portal before you file.',
     gstr1: {
       b2b: [...byCtin].map(([ctin, inv]) => ({ ctin, inv })),
+      b2cs,
       cdnr: [...cdn].map(([ctin, nt]) => ({ ctin, nt })),
+      cdnur,
       hsn: { data: g.hsn.map((h, i) => ({ num: i + 1, hsn_sc: h.hsn, desc: h.description, uqc: 'MTRS', qty: Number(calc.plain2(h.mtr)), rt: h.gst_bp / 100, txval: rup(h.taxable), iamt: rup(h.igst), camt: rup(h.cgst), samt: rup(h.sgst) })) }
     }
   };

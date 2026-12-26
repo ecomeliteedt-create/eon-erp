@@ -10,6 +10,7 @@ import { err, all, first, allIn, getSettings, outstanding, millSummary, jobSumma
 
 const FIN = ['owner', 'accountant'];
 const FILTER_KEYS = ['party_id', 'quality_id', 'broker_id', 'mill_id'];
+const ITC_INTEREST_BP = 1800;   // interest on ITC reversed after 180 days: 18% a year (statutory), not the GST-on-interest setting
 const yb = d => { const s0 = (Number(d.slice(0, 4)) - 1) + d.slice(4); return calc.isDate(s0) ? s0 : s0.slice(0, 8) + '28'; }; // same date one year back (29 Feb -> 28 Feb)
 const days = (a, b) => calc.daysBetween(a, b);
 const sum = (rows, f) => rows.reduce((s, r) => s + (Number(typeof f === 'function' ? f(r) : r[f]) || 0), 0);
@@ -496,7 +497,11 @@ D('gstr3b', 'GST', 'GSTR-3B', { roles: FIN, money: true, totals: [],
     const cn = await all(x.db, 'SELECT taxable, cgst, sgst, igst FROM yj_credit_notes WHERE cancelled=0 AND date>=? AND date<=?', x.from, x.to);
     const pb = await all(x.db, "SELECT taxable, cgst, sgst, igst FROM yj_purchase_bills WHERE cancelled=0 AND type IN ('grey','mill','jobber','expense','rm') AND bill_date>=? AND bill_date<=?", x.from, x.to);
     // outward supplies are net of sales returns (credit notes), as on the GST screen
-    const o = { taxable: sum(inv, 'taxable') - sum(cn, 'taxable'), igst: sum(inv, 'igst') - sum(cn, 'igst'), cgst: sum(inv, 'cgst') - sum(cn, 'cgst'), sgst: sum(inv, 'sgst') - sum(cn, 'sgst') }, itc = { taxable: sum(pb, 'taxable'), igst: sum(pb, 'igst'), cgst: sum(pb, 'cgst'), sgst: sum(pb, 'sgst') };
+    // interest debit notes are outward supplies too (same split as the GST screen and GSTR-1)
+    const s3 = await getSettings(x.db), co3 = await first(x.db, "SELECT state_code FROM yj_company WHERE id='YJ'") || {};
+    const inotes = await all(x.db, `SELECT n.amount, p.state_code, p.gstin FROM yj_interest_notes n LEFT JOIN yj_parties p ON p.id=n.party_id WHERE n.status='posted' AND n.date>=? AND n.date<=?`, x.from, x.to);
+    const nt = inotes.map(n => calc.gstSplit({ taxable: n.amount, gstBp: s3.interest_gst_bp | 0, fromState: co3.state_code || '24', toState: n.state_code || calc.stateOfGstin(n.gstin) || co3.state_code || '24' }));
+    const o = { taxable: sum(inv, 'taxable') - sum(cn, 'taxable') + sum(inotes, 'amount'), igst: sum(inv, 'igst') - sum(cn, 'igst') + sum(nt, 'igst'), cgst: sum(inv, 'cgst') - sum(cn, 'cgst') + sum(nt, 'cgst'), sgst: sum(inv, 'sgst') - sum(cn, 'sgst') + sum(nt, 'sgst') }, itc = { taxable: sum(pb, 'taxable'), igst: sum(pb, 'igst'), cgst: sum(pb, 'cgst'), sgst: sum(pb, 'sgst') };
     return [{ table: '3.1', particulars: 'Outward taxable supplies (net of sales returns)', ...o }, { table: '4', particulars: 'Input tax credit (purchase bills)', ...itc },
       { table: '6', particulars: 'Net GST payable (output minus ITC)', taxable: 0, igst: o.igst - itc.igst, cgst: o.cgst - itc.cgst, sgst: o.sgst - itc.sgst }];
   },
@@ -551,10 +556,10 @@ D('rev180', 'GST', '180-day reversal', { asOn: true, roles: FIN, money: true, to
     const pbs = ids.length ? await allIn(x.db, 'SELECT id, cgst, sgst, igst FROM yj_purchase_bills WHERE id IN (??)', ids) : [];
     const pm = new Map(pbs.map(p => [p.id, p]));
     return bills.map(b => { const p = pm.get(b.doc_id) || { cgst: 0, sgst: 0, igst: 0 }, gst = cgstOf(p), itc = b.amount ? calc.mulDiv(gst, b.balance, b.amount) : 0, dd = b.age - 180;
-      return { supplier: b.party_name, doc_no: b.doc_no, doc_date: b.doc_date, unpaid: b.balance, age: b.age, itc, interest: calc.mulDiv(itc, (s.interest_gst_bp || 0) * dd, 10000 * 365), _doc: { type: b.doc_type, id: b.doc_id } }; });
+      return { supplier: b.party_name, doc_no: b.doc_no, doc_date: b.doc_date, unpaid: b.balance, age: b.age, itc, interest: calc.mulDiv(itc, ITC_INTEREST_BP * dd, 10000 * 365), _doc: { type: b.doc_type, id: b.doc_id } }; });
   },
-  cards: rows => [{ l: 'Bills over 180 days', v: rows.length, t: 'i', s: 'unpaid', c: 'c-red' }, { l: 'ITC to reverse', v: sum(rows, 'itc'), t: 'rs', s: 'GST on unpaid part', c: 'c-amb' }, { l: 'Interest', v: sum(rows, 'interest'), t: 'rs', s: 'at the GST interest rate in Settings', c: 'c-org' }],
-  note: 'The rule: ITC on a purchase must be reversed if the supplier is not paid within 180 days. Interest rate and reversal are in Settings.' });
+  cards: rows => [{ l: 'Bills over 180 days', v: rows.length, t: 'i', s: 'unpaid', c: 'c-red' }, { l: 'ITC to reverse', v: sum(rows, 'itc'), t: 'rs', s: 'GST on unpaid part', c: 'c-amb' }, { l: 'Interest', v: sum(rows, 'interest'), t: 'rs', s: '18% a year after 180 days', c: 'c-org' }],
+  note: 'The rule: ITC on a purchase must be reversed if the supplier is not paid within 180 days. Reversal is by the 180-day rule; the interest is 18% a year on the ITC (Section 50).' });
 
 // ===== TDS =====
 D('tds-sec', 'TDS', 'Deducted section-wise', { roles: FIN, money: true, filters: ['party_id'], totals: ['base', 'tds'],
@@ -619,10 +624,11 @@ D('cashflow', 'MIS', 'Cash-flow next 30 days', { asOn: true, roles: FIN, money: 
     const rec = await outstanding(x.db, { side: 'R', asOn: x.asOn }), pay = await outstanding(x.db, { side: 'P', asOn: x.asOn });
     const ch = await all(x.db, "SELECT direction, cheque_date, amount, status FROM yj_cheques WHERE status IN ('in_hand','deposited') AND cheque_date<=?", calc.addDays(x.asOn, 30));
     const cash = await first(x.db, "SELECT COALESCE(SUM(g.dr),0)-COALESCE(SUM(g.cr),0)+COALESCE((SELECT SUM(opening_dr-opening_cr) FROM yj_ledgers WHERE kind IN ('cash','bank')),0) AS b FROM yj_gl g JOIN yj_ledgers l ON l.id=g.ledger_id WHERE l.kind IN ('cash','bank') AND g.date<=?", x.asOn);
-    const wk = d => { const n = days(x.asOn, d); return n <= 0 ? 0 : Math.min(5, Math.ceil(n / 7)); };
+    // Overdue (0), Week 1..5 = days 1-35 after the as-on date; later dates are outside the window (-1) and are left out
+    const wk = d => { const n = days(x.asOn, d); return n <= 0 ? 0 : n > 35 ? -1 : Math.ceil(n / 7); };
     const rows = [0, 1, 2, 3, 4, 5].map(i => ({ week: i === 0 ? 'Overdue' : 'Week ' + i, recv: 0, pdcIn: 0, pay: 0, pdcOut: 0 }));
-    for (const b of rec) if (b.pending > 0) rows[wk(b.due_date)].recv += b.pending;
-    for (const b of pay) if (b.pending > 0) rows[wk(b.due_date)].pay += b.pending;
+    for (const b of rec) if (b.pending > 0 && wk(b.due_date) >= 0) rows[wk(b.due_date)].recv += b.pending;
+    for (const b of pay) if (b.pending > 0 && wk(b.due_date) >= 0) rows[wk(b.due_date)].pay += b.pending;
     for (const c of ch) {
       // a cheque dated before the as-on date: still in hand = overdue; already deposited = in the bank already
       const past = c.cheque_date < x.asOn;

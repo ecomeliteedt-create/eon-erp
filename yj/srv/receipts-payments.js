@@ -134,6 +134,9 @@ async function plan(c, vt, b, ex) {
   let oldCheque = null;
   if (ex) {
     if (!LIVE.includes(ex.status)) throw err(409, 'This ' + LABEL[vt].toLowerCase() + ' is ' + ex.status + ' and cannot be changed');
+    // money adjusted later from the on-account part (Adjust) is dated on the day it was made: an edit would wipe it, so refuse
+    const later = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS s FROM yj_allocs WHERE src_type='voucher' AND src_id=? AND kind='payment' AND date<>?", ex.id, ex.date);
+    if (later.s > 0) throw err(409, 'Rs ' + fmt(later.s) + ' of this ' + LABEL[vt].toLowerCase() + ' was adjusted to bills later. It cannot be edited: enter a new ' + LABEL[vt].toLowerCase() + ' instead');
     oldCheque = await first(c.db, 'SELECT * FROM yj_cheques WHERE voucher_id=?', ex.id);
     if ((ex.mode === 'cheque') !== (mode === 'cheque')) throw err(400, 'The mode cannot change to or from cheque. Cancel this entry and enter a new one');
     if (oldCheque && !(oldCheque.status === 'in_hand' || (oldCheque.status === 'deposited' && oldCheque.deposit_date === ex.date)))
