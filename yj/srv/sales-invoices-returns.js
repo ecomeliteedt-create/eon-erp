@@ -90,6 +90,9 @@ async function prepareInvoice(c, b) {
   if (missing.length) throw err(409, 'Some challan is already billed or cancelled: reload the list');
   const custs = new Set(chs.map(x => x.customer_id));
   if (custs.size !== 1) throw err(400, 'All challans of one invoice must be for the same customer');
+  // YJS-017: an invoice can not be dated before any challan it covers (same day is fine)
+  const early = chs.find(ch => date < ch.date);
+  if (early) throw err(400, 'Invoice date can not be before challan ' + early.challan_no + ' (' + calc.dmy(early.date) + ')');
   const cu = await party(c.db, chs[0].customer_id);
   if (!cu) throw err(404, 'Customer not found');
   const co = await company(c.db), chById = new Map(chs.map(x => [x.id, x]));
