@@ -128,17 +128,21 @@
   const KNOWN = {}, RECENT = [];
   const me = () => { try { return typeof op !== 'undefined' && op ? String(op.id) : ''; } catch (e) { return ''; } };
   try { const k = JSON.parse(localStorage.getItem('yjAsk') || 'null'); if (k && k.who === me() && k.ver === YJ.ver && k.map) Object.assign(KNOWN, k.map); } catch (e) {}
+  // another person signs in on this device: what was remembered for the one before is dropped
+  let knownWho = me();
+  const mine = () => { const w = me(); if (w !== knownWho) { knownWho = w; Object.keys(KNOWN).forEach(k => delete KNOWN[k]); RECENT.length = 0; } };
   const perNow = () => { const [a, b] = perRange(); return [a, b, YJ.today()]; };
   const keyOf = hash => { const raw = String(hash || '').replace(/^#yamuna\/?/, ''), cut = raw.indexOf('?'), path = (cut < 0 ? raw : raw.slice(0, cut)).replace(/\/+$/, '') || 'dashboard';
     const q = new URLSearchParams(cut < 0 ? '' : raw.slice(cut + 1)); if ([...q.keys()].some(k => k !== 'f' && k !== 'tab')) return null; q.sort(); const t = q.toString(); return path + (t ? '?' + t : ''); };
   function learn(hash, used) {
-    const k = keyOf(hash), urls = [...new Set(used.map(u => u[0]))]; if (!k || !urls.length || urls.length > 12) return;
+    mine(); const k = keyOf(hash), urls = [...new Set(used.map(u => u[0]))]; if (!k || !urls.length || urls.length > 12) return;
     KNOWN[k] = { p: perNow(), u: urls }; const i = RECENT.indexOf(k); if (i >= 0) RECENT.splice(i, 1); RECENT.unshift(k); RECENT.length = Math.min(RECENT.length, 6);
     const ks = Object.keys(KNOWN); if (ks.length > 80) delete KNOWN[ks[0]];
     try { localStorage.setItem('yjAsk', JSON.stringify({ who: me(), ver: YJ.ver, map: KNOWN })); } catch (e) {}
   }
   // the addresses a screen will ask for now: the remembered ones, with the dates of the period moved to today's period
   function asksOf(k) {
+    mine();
     const e = KNOWN[k] || (SEED[k] ? { p: ['{F}', '{T}', '{T}'], u: SEED[k] } : null); if (!e) return [];
     const now = perNow(); if (e.p.join() === now.join()) return e.u;
     return e.u.map(u => { const cut = u.indexOf('?'); if (cut < 0) return u; const q = new URLSearchParams(u.slice(cut + 1)), out = new URLSearchParams();
@@ -147,7 +151,7 @@
   const mayOpen = k => { const hit = findScreen(k.split('?')[0]); return !!hit && allowed(PREFIX[k.split('/')[0]] || 'Dashboard', hit.scr); };
   YJ.ahead = function (hash) { if (!YJ.boot || !YJ.sameUser()) return; const k = keyOf(hash); if (k && mayOpen(k) && '#yamuna/' + k !== location.hash.replace(/\/+$/, '')) YJ.warm(asksOf(k)); };
   let warmT = 0;
-  YJ.afterSave = () => { clearTimeout(warmT); warmT = setTimeout(() => { const here = keyOf(location.hash); RECENT.filter(k => k !== here && mayOpen(k)).slice(0, 4).forEach(k => YJ.warm(asksOf(k))); }, 700); };
+  YJ.afterSave = () => { clearTimeout(warmT); warmT = setTimeout(() => { const here = keyOf(location.hash); mine(); RECENT.filter(k => k !== here && mayOpen(k)).slice(0, 4).forEach(k => YJ.warm(asksOf(k))); }, 700); };
   const linkOf = t => { const a = t.closest && t.closest('#yjbar a[href^="#yamuna"], #v-yamuna a[href^="#yamuna"], #yjbar [data-go], #v-yamuna [data-go]'); if (!a) return null; return a.dataset.go != null ? '#yamuna/' + a.dataset.go : a.getAttribute('href'); };
   let overT = 0, overH = '';
   document.addEventListener('pointerover', e => { if (e.pointerType && e.pointerType !== 'mouse') return; const h = linkOf(e.target); if (h === overH) return; overH = h; clearTimeout(overT); if (h) overT = setTimeout(() => YJ.ahead(h), 90); }, { passive: true });
