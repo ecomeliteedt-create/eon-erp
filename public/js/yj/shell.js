@@ -110,8 +110,15 @@
     return H;
   };
 
+  // grey bars in the shape of a screen, shown at once while the first answer is on its way
+  const SKELETON = '<div class="yjload" role="status" aria-label="Loading"><span class="yjsk-n">Loading…</span><div class="yjsk-k">' + '<i class="card"></i>'.repeat(6) + '</div><div class="card pad">' + '<i class="yjsk-r"></i>'.repeat(7) + '</div></div>';
+  YJ.css('skeleton', '.yjsk-n{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.yjsk-k{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:8px}.yjsk-k i{display:block;height:64px}.yjsk-r{display:block;height:14px;margin:12px 0;border-radius:6px;background:currentColor;opacity:.08}.yjsk-k i,.yjsk-r{animation:yjsk 1s ease-in-out infinite alternate}@keyframes yjsk{to{opacity:.45}}@media(prefers-reduced-motion:reduce){.yjsk-k i,.yjsk-r{animation:none}}');
+  // saved answers are not used on the Settings forms (what is typed there must start from the latest), nor for links that open a popup
+  const mayUseSaved = (key, query) => !key.startsWith('settings') && Object.keys(query).every(k => k === 'f' || k === 'tab');
+  let shownHash = null, touched = false;
+
   /* ---------- route: called by EON's VIEWS.yamuna on every hash change while the company is open ---------- */
-  function route_() {
+  function route_(fresh) {
     if (!YJ.boot) return;
     if (!built) build();
     P.open = false; P.cust = false;
@@ -137,6 +144,7 @@
     const on2 = $('#yjSub a.on'); if (on2 && on2.scrollIntoView) on2.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
     const view = $('#yjview'), el = document.createElement('div'); el.className = 'yjscreen';
+    const f = fresh && document.activeElement, focus = f && f.id && view.contains(f) ? { id: f.id, at: f.selectionStart } : null; // a redraw with newer data keeps the cursor in the search box
     const keepY = cur && cur.key === key ? window.scrollY : null;
     view.replaceChildren(el);
     const my = ++token, title = hit ? hit.scr.title || key : 'Yamuna Ji';
@@ -149,11 +157,39 @@
       // ctx.actions({ view(id, btn, ev) {...} }) : handlers for <button data-act="view" data-id="..."> inside the screen
       actions(map) { Object.assign(ctx._acts, map); },
       reload() { route_(); } };
-    cur = { key, ctx, token: my };
-    el.innerHTML = '<div class="card yjload note">Loading…</div>';
-    Promise.resolve().then(() => hit.scr.render(el, ctx)).then(() => { if (my === token && keepY != null) window.scrollTo(0, keepY); })
+    cur = { key, ctx, token: my, at: Date.now(), swr: { used: [] } };
+    el.innerHTML = SKELETON;
+    YJ.sameUser();
+    const swr = { stale: mayUseSaved(key, query), used: [] };
+    shownHash = location.hash; touched = false; cur.swr = swr;
+    YJ._swr = swr;
+    Promise.resolve().then(() => hit.scr.render(el, ctx)).then(() => { if (my === token && keepY != null) window.scrollTo(0, keepY);
+      if (my === token && focus) { const x = document.getElementById(focus.id); if (x) { x.focus(); try { x.setSelectionRange(focus.at, focus.at); } catch (e) { /* type=search in some browsers */ } } }
+      if (YJ._swr === swr) YJ._swr = null; if (my === token && swr.old && !fresh) revalidate(my, swr.used); })
+      .finally(() => { if (YJ._swr === swr) YJ._swr = null; })
       .catch(e => { console.error(e); if (my !== token) return; el.innerHTML = `<div class="card pad"><h3>${esc(title)}</h3><p class="yjerr">${esc((e && e.message) || 'This screen could not be shown.')}</p><div class="acts" style="margin-top:12px"><button class="b-ind" data-yjretry>Try again</button></div></div>`; });
   }
+  // saved data is on the screen: ask again behind it, and draw again only when something is different
+  async function revalidate(my, used) {
+    let changed = false;
+    try { changed = (await Promise.all(used.map(([url, text]) => YJ.refetch(url, text)))).some(Boolean); }
+    catch (e) { if (my !== token) return; if (e.status === 0) { YJ.toast('No connection: showing the last saved figures.'); return; } YJ.forget(); changed = true; } // refused or failed: never leave old figures up
+    if (my !== token || !changed) return;
+    const apply = () => {
+      if (my !== token) return;
+      if (document.querySelector('dialog[open]')) { setTimeout(apply, 500); return; } // never pull the screen from under a popup
+      if (touched) { YJ.toast('Newer data is here. Open the screen again to see it.'); return; }
+      route_(true);
+    };
+    apply();
+  }
+  // EON draws the open tab again after each of its own syncs: keep the Yamuna Ji screen as it is and only check its data
+  YJ.show = function () {
+    if (!built || !cur || shownHash !== location.hash || !YJ.sameUser() || !cur.ctx.el.isConnected) return route_();
+    if (!YJ._swr && cur.swr.used.length) revalidate(cur.token, cur.swr.used);
+  };
+  YJ.rightsChanged = () => { if (YJ.boot) YJ.reboot().catch(() => {}); };
+
   // draw the current screen again from the data it already has (keeps the cursor in a search box)
   function redraw() {
     if (!cur || !cur.ctx._draw) return;
@@ -161,7 +197,7 @@
     try { cur.ctx._draw(); } catch (e) { YJ.error(e); }
     if (fid) { const el = document.getElementById(fid); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) { /* type=search in some browsers */ } } }
   }
-  YJ.route = route_; YJ.redraw = redraw; YJ.refresh = route_;
+  YJ.route = () => route_(); YJ.redraw = redraw; YJ.refresh = () => route_();
   // YJ.reboot(): read the masters again (after a party / quality / ... was added or changed), then draw the screen again
   YJ.reboot = async function (quiet) { YJ.boot = await YJ.get('boot'); if (!quiet) route_(); return YJ.boot; };
 
@@ -196,6 +232,9 @@
     const tr = t.closest('tr[data-row]');
     if (tr && !t.closest('button,a,input,select,label,textarea')) { const tb = YJ._tables[tr.dataset.tbl], r = tb && tb.rows[+tr.dataset.row]; if (r && tb.opts.onRow) Promise.resolve().then(() => tb.opts.onRow(r.id, r)).catch(YJ.error); }
   });
+  // something typed or chosen on the screen itself (not in a search box): newer data must not wipe it
+  const mark = e => { if (cur && cur.ctx.el.contains(e.target) && !(e.target.matches && e.target.matches('[data-search]'))) touched = true; };
+  document.addEventListener('input', mark, true); document.addEventListener('change', mark, true);
   document.addEventListener('input', e => { const s = e.target.closest && e.target.closest('#v-yamuna [data-search]'); if (s && cur) { cur.ctx.state[s.dataset.search] = s.value; redraw(); } });
   document.addEventListener('keydown', e => {
     if (!inYj(e.target)) return;

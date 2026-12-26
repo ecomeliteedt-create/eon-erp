@@ -22,15 +22,45 @@
   YJ.inVal = n => n == null || n === '' ? '' : C.plain2(n);  // integer -> "1234.50" for an <input value>
 
   /* ---------- server ---------- */
+  /* ---------- saved answers (shown at once, then refreshed) ----------
+     The text of every GET is kept in memory only (never on the device). It is used only while a screen is being drawn by the
+     shell (YJ._swr is set); popups, pickers and buttons always ask the server. Everything saved is dropped after any save, when
+     the signed-in person or their rights change (the server's x-yj-stamp, or EON's own user / role), and on a refusal. */
+  const CACHE = new Map(), MAX_AGE = 10 * 60 * 1000, MAX_ITEMS = 80;
+  let epoch = 0, stamp = '', who = '', heard = 0; // heard: when the server last confirmed the stamp
+  YJ.trustMs = 30000; // saved screens are shown only while that confirmation is this recent (a role can be changed from another device)
+  YJ.forget = () => { epoch++; CACHE.clear(); };
+  const identity = () => { try { return JSON.stringify([typeof op !== 'undefined' && op ? op.id : '', typeof myRole !== 'undefined' ? myRole : '', typeof myR !== 'undefined' ? myR : null]); } catch (e) { return ''; } };
+  YJ.sameUser = () => { const w = identity(); if (w !== who) { if (who) YJ.forget(); who = w; return false; } return true; };
+  const keep = (url, text) => { CACHE.delete(url); CACHE.set(url, { text, at: Date.now() }); if (CACHE.size > MAX_ITEMS) CACHE.delete(CACHE.keys().next().value); };
+  async function ask(method, path, body) {
+    let r;
+    const early = method === 'GET' && path === 'boot' ? YJ.early : null; if (early) YJ.early = null;
+    try { r = await (early || fetch('/api/yj/' + path, { method, credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body || {}) })); }
+    catch (e) { const x = new Error('No connection. Check the internet and try again.'); x.status = 0; throw x; }
+    if (r.status === 401) { YJ.forget(); YJ.toast('Sign in again'); setTimeout(() => location.reload(), 900); const x = new Error('Sign in again'); x.status = 401; throw x; }
+    let text = ''; try { text = await r.text(); } catch (e) {}
+    let j = null; try { j = JSON.parse(text); } catch (e) {}
+    const st = r.headers.get('x-yj-stamp');
+    if (st) heard = Date.now();
+    if (st && st !== stamp) { const had = stamp; stamp = st; if (had) { YJ.forget(); if (YJ.rightsChanged) setTimeout(YJ.rightsChanged, 0); } }
+    if (!r.ok) { if (r.status === 403) YJ.forget(); const x = new Error((j && j.error && j.error.message) || 'Server error (' + r.status + ')'); x.status = r.status; x.data = j && j.error; throw x; }
+    return { j, text };
+  }
+  // ask the server for a GET again and keep the answer: true when it is not what was shown
+  YJ.refetch = async (url, shown) => { const at = epoch, a = await ask('GET', url); if (at === epoch) keep(url, a.text); return a.text !== shown; };
   // YJ.api('POST', 'parties', { name }) -> the answer object. Errors: throws Error with .status and the server's message.
   YJ.api = async function (method, path, body) {
-    let r;
-    try { r = await fetch('/api/yj/' + path, { method, credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body || {}) }); }
-    catch (e) { const x = new Error('No connection. Check the internet and try again.'); x.status = 0; throw x; }
-    if (r.status === 401) { YJ.toast('Sign in again'); setTimeout(() => location.reload(), 900); const x = new Error('Sign in again'); x.status = 401; throw x; }
-    let j = null; try { j = await r.json(); } catch (e) {}
-    if (!r.ok) { const x = new Error((j && j.error && j.error.message) || 'Server error (' + r.status + ')'); x.status = r.status; x.data = j && j.error; throw x; }
-    return j;
+    if (method !== 'GET') { // a save (done or failed): nothing saved earlier is shown again
+      YJ.forget();
+      try { return (await ask(method, path, body)).j; } finally { YJ.forget(); }
+    }
+    YJ.sameUser();
+    const swr = YJ._swr, hit = CACHE.get(path);
+    if (swr && swr.stale && hit && Date.now() - hit.at < MAX_AGE && Date.now() - heard < YJ.trustMs) { swr.old = true; swr.used.push([path, hit.text]); return JSON.parse(hit.text); }
+    const at = epoch, a = await ask(method, path, body);
+    if (at === epoch && path !== 'boot' && !path.startsWith('search')) { keep(path, a.text); if (swr) swr.used.push([path, a.text]); }
+    return a.j;
   };
   const qs = o => { const p = new URLSearchParams(); Object.entries(o || {}).forEach(([k, v]) => { if (v != null && v !== '') p.set(k, v); }); const s = p.toString(); return s ? '?' + s : ''; };
   YJ.get = (path, params) => YJ.api('GET', path + qs(params));
