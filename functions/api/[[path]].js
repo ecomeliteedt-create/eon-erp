@@ -529,10 +529,12 @@ function rightsClash(u, ops, old, allOps) {
 
 // Same stock rule as the app (js/core.js eff): what one line does to the stock at each place.
 const liveT = t => t && (!t.status || t.status === 'ok');
+// R168: a damaged sales return is not sellable: it sits in Damaged, whatever loc was saved (js/core.js stockLoc; the guard SQL below has the same rule).
+const stockLoc = (t, l) => t.type === 'sret' && l.cond === 'Damaged' ? DMG : l.loc;
 function eff(t, l) {
   if (!liveT(t)) return []; const q = +l.qty || 0;
   switch (t.type) {
-    case 'in': case 'sret': case 'adj': return [[l.loc, q]];
+    case 'in': case 'sret': case 'adj': return [[stockLoc(t, l), q]];
     case 'out': case 'pret': return [[l.loc, -q]];
     case 'tr': case 'dmg': return [[l.loc, -q], [l.to || DMG, q]];
     case 'conv': return [[l.loc, -q], [l.loc, q, l.tpid + '|' + l.tsize]]; // SKU change: the same pieces leave one SKU and join another, same place
@@ -1096,7 +1098,7 @@ async function write(u, env, request) {
   }
   const post = [];
   if (!bulk && ops.guard && ops.guard.length) post.push(guardStmt(`WITH k(pid, size, loc, b) AS (SELECT json_extract(value,'$[0]'), CAST(json_extract(value,'$[1]') AS TEXT), json_extract(value,'$[2]'), json_extract(value,'$[3]') FROM json_each(?1)),
-    l AS MATERIALIZED (SELECT json_extract(d.data,'$.type') AS t, json_extract(j.value,'$.pid') AS pid, CAST(json_extract(j.value,'$.size') AS TEXT) AS size, json_extract(j.value,'$.loc') AS loc, json_extract(j.value,'$.to') AS too, CAST(json_extract(j.value,'$.qty') AS INTEGER) AS q, json_extract(j.value,'$.tpid') AS tpid, CAST(json_extract(j.value,'$.tsize') AS TEXT) AS tsize
+    l AS MATERIALIZED (SELECT json_extract(d.data,'$.type') AS t, json_extract(j.value,'$.pid') AS pid, CAST(json_extract(j.value,'$.size') AS TEXT) AS size, CASE WHEN json_extract(d.data,'$.type')='sret' AND json_extract(j.value,'$.cond')='Damaged' THEN '${DMG}' ELSE json_extract(j.value,'$.loc') END AS loc /* R168: stockLoc */, json_extract(j.value,'$.to') AS too, CAST(json_extract(j.value,'$.qty') AS INTEGER) AS q, json_extract(j.value,'$.tpid') AS tpid, CAST(json_extract(j.value,'$.tsize') AS TEXT) AS tsize
       FROM docs d, json_each(d.data,'$.lines') j WHERE d.col='txns' AND d.deleted=0 AND COALESCE(NULLIF(json_extract(d.data,'$.status'),''),'ok')='ok' AND (json_extract(j.value,'$.pid') IN (SELECT pid FROM k) OR json_extract(j.value,'$.tpid') IN (SELECT pid FROM k))),
     m AS (SELECT pid, size, loc, CASE WHEN t IN ('in','sret','adj') THEN q WHEN t IN ('out','pret','tr','dmg','conv') THEN -q ELSE 0 END AS v FROM l
       UNION ALL SELECT pid, size, COALESCE(NULLIF(too,''),'${DMG}'), q FROM l WHERE t IN ('tr','dmg')
