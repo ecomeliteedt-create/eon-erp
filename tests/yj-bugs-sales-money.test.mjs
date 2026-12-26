@@ -75,4 +75,21 @@ await test('YJS-008 e-way valid-till before the e-way date is refused', async ()
   eq(good.status, 200, JSON.stringify(good.body));
 });
 
+// ---- YJS-014: a returned roll goes to a godown and rack that exist ----
+await test('YJS-014 a sales return refuses a godown or rack that does not exist', async () => {
+  const [r] = await yj.fx.rolls({ count: 1, mtr: 10000, cost_rate: 4444 });
+  const ch = await challan(S.custX, 8400);
+  const r2 = await api('POST', 'invoices', { challan_ids: [ch], date: TODAY }, 'acc');
+  eq(r2.status, 200, JSON.stringify(r2.body));
+  // the roll on the challan is the one made by challan(): read it from the invoice items
+  const item = yj.q1('SELECT roll_id FROM yj_invoice_items WHERE invoice_id=?', r2.body.id);
+  const bad = await api('POST', 'credit-notes/preview', { invoice_id: r2.body.id, date: TODAY, kind: 'return', reason: 'x', lines: [{ roll_id: item.roll_id, grade: 'fresh', godown_id: 'NO_GODOWN' }] }, 'acc');
+  eq(bad.status, 400, 'unknown godown must be refused: ' + JSON.stringify(bad.body));
+  const badRack = await api('POST', 'credit-notes/preview', { invoice_id: r2.body.id, date: TODAY, kind: 'return', reason: 'x', lines: [{ roll_id: item.roll_id, grade: 'fresh', godown_id: S.godown, rack_id: 'NO_RACK' }] }, 'acc');
+  eq(badRack.status, 400, 'unknown rack must be refused: ' + JSON.stringify(badRack.body));
+  const good = await api('POST', 'credit-notes', { invoice_id: r2.body.id, date: TODAY, kind: 'return', reason: 'x', lines: [{ roll_id: item.roll_id, grade: 'second', godown_id: S.godown, rack_id: S.rackA2 }] }, 'acc');
+  eq(good.status, 200, JSON.stringify(good.body));
+  eq(yj.q1('SELECT godown_id, rack_id FROM yj_rolls WHERE id=?', item.roll_id).rack_id, S.rackA2);
+});
+
 done();

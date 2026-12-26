@@ -349,6 +349,15 @@ async function prepareCredit(c, b) {
         mtr: it.mtr, rate: it.rate, amount: it.amount, gst_bp: it.gst_bp, grade,
         godown_id: V.id(x, 'godown_id') || roll.godown_id || null, rack_id: V.id(x, 'rack_id') || roll.rack_id || null });
     });
+    // where the roll goes back: the godown and rack must exist, and the rack must be in that godown
+    for (const l of out) {
+      if (l.godown_id && !(await first(c.db, 'SELECT id FROM yj_godowns WHERE id=?', l.godown_id))) throw err(400, 'Godown not found for roll ' + l.roll.roll_no);
+      if (l.rack_id) {
+        const rk = await first(c.db, 'SELECT godown_id FROM yj_racks WHERE id=?', l.rack_id);
+        if (!rk) throw err(400, 'Rack not found for roll ' + l.roll.roll_no);
+        if (l.godown_id && rk.godown_id !== l.godown_id) throw err(400, 'Rack is not in the godown chosen for roll ' + l.roll.roll_no);
+      }
+    }
   } else {
     for (const x of lines) {
       const amount = V.int(x, 'amount', { req: true, min: 1, label: 'Amount' });
