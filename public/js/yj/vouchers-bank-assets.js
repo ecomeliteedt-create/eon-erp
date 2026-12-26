@@ -438,7 +438,7 @@
         ${YJ.field('Received in (Bank / Cash)', `<select name="bank_ledger_id">${YJ.opts(banks, null, l => l.name, 'Choose account')}</select>`)}
       </div>
       <div class="yjva-prev" style="margin-top:8px">Written down value now <b>${YJ.rs(wdv)}</b></div>
-      <p class="note">Sold: the difference from the written-down value goes to Depreciation (loss) or Suspense (gain, CA to confirm). Scrapped: the whole written-down value goes to Depreciation.</p>
+      <p class="note">Sold: the difference from the written-down value goes to Loss on Sale of Assets (loss) or Profit on Sale of Assets (gain). Scrapped: the whole written-down value goes to Loss on Sale of Assets.</p>
       <p class="yjerr" data-err></p><div class="foot acts"><button data-close>Cancel</button><button class="b-red" data-act="save">Sell / Scrap</button></div></div>`,
       { actions: { save: (b, d) => YJ.busy(b, async () => {
         const f = YJ.formData(d);

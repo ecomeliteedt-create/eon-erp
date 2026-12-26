@@ -279,6 +279,7 @@ async function ledgerIn(c, old) {
   const b = c.body, sys = old && old.system;
   const name = clean(V.str(b, 'name', { req: true, max: 100, label: 'Ledger name' }));
   await unique(c.db, 'yj_ledgers', 'name', name, old && old.id, 'Ledger');
+  if (sys && name !== old.name) throw err(409, 'The name of a system ledger cannot be changed');
   const group_id = V.id(b, 'group_id', { req: true, label: 'Group' }), group = await mustGet(c.db, 'yj_ledger_groups', group_id, 'Group');
   if (!group.parent_id) throw err(400, 'Choose a group under ' + group.name + ', not ' + group.name + ' itself');
   if (sys && group_id !== old.group_id) throw err(409, 'The group of a system ledger cannot be changed');

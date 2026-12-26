@@ -10,7 +10,8 @@ import { err, all, first, allIn, getSettings, outstanding, millSummary, jobSumma
 
 const FIN = ['owner', 'accountant'];
 const FILTER_KEYS = ['party_id', 'quality_id', 'broker_id', 'mill_id'];
-const yb = d => (Number(d.slice(0, 4)) - 1) + d.slice(4);          // same date one year back
+const ITC_INTEREST_BP = 1800;   // interest on ITC reversed after 180 days: 18% a year (statutory), not the GST-on-interest setting
+const yb = d => { const s0 = (Number(d.slice(0, 4)) - 1) + d.slice(4); return calc.isDate(s0) ? s0 : s0.slice(0, 8) + '28'; }; // same date one year back (29 Feb -> 28 Feb)
 const days = (a, b) => calc.daysBetween(a, b);
 const sum = (rows, f) => rows.reduce((s, r) => s + (Number(typeof f === 'function' ? f(r) : r[f]) || 0), 0);
 const ph = list => list.map(() => '?').join(',') || 'NULL';
@@ -108,7 +109,7 @@ D('rotation', 'Stock', 'Stock rotation', { filters: ['quality_id'], totals: ['op
     const keys = new Set([...ob.keys(), ...oo.keys(), ...pin.keys(), ...pout.keys()]);
     return [...keys].map(q => {
       const opening = (ob.get(q) || 0) - (oo.get(q) || 0), inward = pin.get(q) || 0, out = pout.get(q) || 0, closing = opening + inward - out, s2 = so.get(q) || 0, avg = (opening + closing) / 2;
-      return { quality: x.L.qn(q), quality_id: q || null, opening, inward, out, sold: s2, closing, rot: avg > 0 ? Math.round((s2 * 10000) / avg) : 0, dos: s2 > 0 && avg > 0 ? Math.round(days(x.from, x.to) * avg / s2) : 0 };
+      return { quality: x.L.qn(q), quality_id: q || null, opening, inward, out, sold: s2, closing, rot: avg > 0 ? Math.round((s2 * 100) / avg) : 0, dos: s2 > 0 && avg > 0 ? Math.round(days(x.from, x.to) * avg / s2) : 0 };
     }).filter(r => r.opening || r.inward || r.out || r.closing);
   },
   cards: rows => [{ l: 'Sold Mtr', v: sum(rows, 'sold'), t: 'm', s: 'in the period', c: 'c-grn' }, { l: 'Average Stock Mtr', v: Math.round(sum(rows, r => (r.opening + r.closing) / 2)), t: 'm', s: 'opening and closing', c: 'c-blu' }, { l: 'Rotation (times)', v: rows.length ? Math.round(sum(rows, 'rot') / rows.length) : 0, t: 'x', s: 'average by quality', c: 'c-ind' }] });
@@ -292,7 +293,8 @@ D('profit-lot', 'Sales', 'Profit per lot', { roles: FIN, money: true, totals: ['
 
 // ===== Outstanding =====
 const ageCols = [{ k: 'b0', l: '0-30', t: 'rs' }, { k: 'b1', l: '31-60', t: 'rs' }, { k: 'b2', l: '61-90', t: 'rs' }, { k: 'b3', l: '90+', t: 'rs', red: true }];
-const billRows = async (x, side, extra) => (await outstanding(x.db, { side, asOn: x.asOn, ...extra })).map(b => ({ ...b, balance: b.pending, age: days(b.doc_date, x.asOn) }));
+// an interest debit note is a receivable but never an overdue bill (same rule as the Outstanding list)
+const billRows = async (x, side, extra) => (await outstanding(x.db, { side, asOn: x.asOn, ...extra })).filter(b => !(extra && extra.overdueOnly && b.doc_type === 'interest_note')).map(b => ({ ...b, balance: b.pending, age: days(b.doc_date, x.asOn) }));
 const withBuckets = rows => rows.map(r => ({ ...r, b0: r.age <= 30 ? r.balance : 0, b1: r.age > 30 && r.age <= 60 ? r.balance : 0, b2: r.age > 60 && r.age <= 90 ? r.balance : 0, b3: r.age > 90 ? r.balance : 0 }));
 const recvCards = rows => { const od = rows.filter(r => r.over_days > 0); return [{ l: 'Total Receivable', v: sum(rows, 'balance'), t: 'rs', s: rows.length + ' bills', c: 'c-ind' }, { l: 'Overdue beyond धारा', v: sum(od, 'balance'), t: 'rs', s: od.length + ' bills past due date', c: 'c-red' }, { l: 'Not Due Yet', v: sum(rows.filter(r => !(r.over_days > 0)), 'balance'), t: 'rs', s: 'inside credit days', c: 'c-grn' }, { l: '90+ days', v: sum(rows, 'b3'), t: 'rs', s: 'age from invoice date', c: 'c-org' }]; };
 D('recv-bill', 'Outstanding', 'Receivable bill-wise with ageing', { asOn: true, filters: ['party_id', 'broker_id'], totals: ['balance', 'b0', 'b1', 'b2', 'b3'],
@@ -320,10 +322,16 @@ D('overdue', 'Outstanding', 'Overdue beyond धारा', { asOn: true, filters
   cards: rows => [{ l: 'Overdue Amount', v: sum(rows, 'balance'), t: 'rs', s: rows.length + ' bills', c: 'c-red' }, { l: 'Parties Overdue', v: new Set(rows.map(r => r.party_id)).size, t: 'i', s: 'with overdue bills', c: 'c-amb' }, { l: 'Oldest Overdue', v: Math.max(0, ...rows.map(r => r.over_days)), t: 'i', s: 'days after due date', c: 'c-org' }] });
 
 D('interest', 'Outstanding', 'Interest statement', { asOn: true, filters: ['party_id'], totals: ['balance', 'interest'],
-  cols: [{ k: 'invoice_no', l: 'Invoice No', t: 't', link: true }, { k: 'customer', l: 'Customer', t: 't' }, { k: 'due_date', l: 'Due Date', t: 'd' }, { k: 'balance', l: 'Overdue Rs', t: 'rs' }, { k: 'over_days', l: 'Days late', t: 'i' }, { k: 'rate', l: 'Rate % per month', t: 'p' }, { k: 'interest', l: 'Interest Rs', t: 'rs' }],
-  rows: async x => (await billRows(x, 'R', { overdueOnly: true })).map(b => ({ invoice_no: b.doc_no, customer: b.party_name, party_id: b.party_id, due_date: b.due_date, balance: b.balance, over_days: b.over_days, rate: b.interest_bp, interest: b.interest, _doc: { type: b.doc_type, id: b.doc_id } })),
-  cards: rows => [{ l: 'Interest Due', v: sum(rows, 'interest'), t: 'rs', s: 'bill-wise, up to the date', c: 'c-org' }, { l: 'Overdue Amount', v: sum(rows, 'balance'), t: 'rs', s: rows.length + ' bills', c: 'c-red' }, { l: 'Bills with interest', v: rows.filter(r => r.rate > 0).length, t: 'i', s: 'interest rate set', c: 'c-blu' }],
-  note: 'Interest = overdue amount x (monthly % / 30) x days after the due date, bill-wise.' });
+  cols: [{ k: 'invoice_no', l: 'Invoice No', t: 't', link: true }, { k: 'customer', l: 'Customer', t: 't' }, { k: 'due_date', l: 'Due Date', t: 'd' }, { k: 'balance', l: 'Overdue Rs', t: 'rs' }, { k: 'over_days', l: 'Days late', t: 'i' }, { k: 'rate', l: 'Rate % per month', t: 'p' }, { k: 'interest', l: 'Interest due Rs', t: 'rs' }, { k: 'charged', l: 'Already billed Rs', t: 'rs' }],
+  rows: async x => {
+    const bills = await billRows(x, 'R', { overdueOnly: true }), ids = bills.map(b => b.id);
+    const billed = ids.length ? await allIn(x.db, `SELECT l.bill_id, SUM(l.interest) AS t FROM yj_interest_note_lines l JOIN yj_interest_notes n ON n.id=l.note_id
+      WHERE n.status IN ('posted','waived') AND n.date<=? AND l.bill_id IN (??) GROUP BY l.bill_id`, ids, x.to) : [];
+    const bm = new Map(billed.map(r => [r.bill_id, r.t || 0]));
+    return bills.map(b => { const charged = bm.get(b.id) || 0; return { invoice_no: b.doc_no, customer: b.party_name, party_id: b.party_id, due_date: b.due_date, balance: b.balance, over_days: b.over_days, rate: b.interest_bp, interest: Math.max(0, b.interest - charged), charged, _doc: { type: b.doc_type, id: b.doc_id } }; });
+  },
+  cards: rows => [{ l: 'Interest Due', v: sum(rows, 'interest'), t: 'rs', s: 'not yet billed (after debit notes)', c: 'c-org' }, { l: 'Overdue Amount', v: sum(rows, 'balance'), t: 'rs', s: rows.length + ' bills', c: 'c-red' }, { l: 'Bills with interest', v: rows.filter(r => r.rate > 0).length, t: 'i', s: 'interest rate set', c: 'c-blu' }],
+  note: 'Interest = overdue amount x (monthly % / 30) x days after the due date, bill-wise. Interest already billed on an interest debit note is shown separately and not due again.' });
 
 D('broker-ugh', 'Outstanding', 'Broker-wise उघराणी', { asOn: true, filters: ['broker_id'], totals: ['n', 'balance', 'od'],
   cmp: { key: 'broker_id', val: 'balance', t: 'rs', l: 'Outstanding Rs last year', bad: true },
@@ -380,7 +388,12 @@ D('ledger', 'Accounts', 'Ledger', { roles: FIN, money: true, filters: ['party_id
     const lines = await all(x.db, 'SELECT date, vtype, vno, narration, dr, cr, src_type, src_id FROM yj_gl WHERE party_id=? AND date>=? AND date<=? ORDER BY date, vno, entry_id', pid, x.from, x.to);
     return lines.map(g => { run += g.dr - g.cr; return { date: g.date, vtype: g.vtype, vno: g.vno, narration: g.narration || '', dr: g.dr, cr: g.cr, bal: run, _doc: { type: g.src_type, id: g.src_id } }; });
   },
-  cards: rows => [{ l: 'Debit', v: sum(rows, 'dr'), t: 'rs', s: 'in the period', c: 'c-ind' }, { l: 'Credit', v: sum(rows, 'cr'), t: 'rs', s: 'in the period', c: 'c-grn' }, { l: 'Closing', v: rows.length ? rows[rows.length - 1].bal : 0, t: 'rs', s: 'plus = debit (party owes us)', c: 'c-org' }],
+  cards: rows => [{ l: 'Debit', v: sum(rows, 'dr'), t: 'rs', s: 'in the period', c: 'c-ind' }, { l: 'Credit', v: sum(rows, 'cr'), t: 'rs', s: 'in the period', c: 'c-grn' }, { l: 'Closing', v: 0, t: 'rs', s: 'plus = debit (party owes us)', c: 'c-org' }],
+  asyncCards: x => async rows => {
+    const pid = x.f.party_id, pr = pid ? await first(x.db, 'SELECT COALESCE(SUM(dr),0)-COALESCE(SUM(cr),0) AS b FROM yj_gl WHERE party_id=? AND date<?', pid, x.from) : null;
+    const closing = rows.length ? rows[rows.length - 1].bal : (pr ? pr.b : 0);   // no entry in the period: the balance brought forward
+    return [{ l: 'Debit', v: sum(rows, 'dr'), t: 'rs', s: 'in the period', c: 'c-ind' }, { l: 'Credit', v: sum(rows, 'cr'), t: 'rs', s: 'in the period', c: 'c-grn' }, { l: 'Closing', v: closing, t: 'rs', s: 'plus = debit (party owes us)', c: 'c-org' }];
+  },
   note: 'Choose a party in the Party filter to see its ledger.' });
 
 D('trial', 'Accounts', 'Trial balance', { roles: FIN, money: true, totals: ['open', 'dr', 'cr', 'close'],
@@ -427,8 +440,8 @@ function sumNature(x, tot, nat, rows, sec) {
 D('bsheet', 'Accounts', 'Balance sheet', { asOn: true, roles: FIN, money: true, totals: ['amount'],
   cols: [{ k: 'side', l: 'Side', t: 't' }, { k: 'ledger', l: 'Ledger', t: 't' }, { k: 'amount', l: 'Amount Rs', t: 'rs' }],
   rows: async x => {
-    const tot = await ledgerTotals(x, '0000-01-01', x.asOn), fy = calc.fyRange(x.asOn)[0];
-    const pl = await ledgerTotals(x, fy, x.asOn);
+    const tot = await ledgerTotals(x, '0000-01-01', x.asOn);
+    const pl = tot;   // all years to date: earlier years' profit is not moved to capital by year closing
     const out = [];
     let liab = 0, asset = 0;
     for (const l of x.L.L.values()) {
@@ -439,7 +452,7 @@ D('bsheet', 'Accounts', 'Balance sheet', { asOn: true, roles: FIN, money: true, 
       else { out.push({ side: 'Liabilities', ledger: l.name, amount: -bal }); liab += -bal; }
     }
     let pAmt = 0; for (const l of x.L.L.values()) { const t = pl.get(l.id); if (!t) continue; if (l.nature === 'income') pAmt += t.cr - t.dr; if (l.nature === 'expense') pAmt -= t.dr - t.cr; }
-    out.push({ side: 'Liabilities', ledger: 'Profit for the year (income minus expense)', amount: pAmt }); liab += pAmt;
+    out.push({ side: 'Liabilities', ledger: 'Profit to date, all years (income minus expense)', amount: pAmt }); liab += pAmt;
     out.push({ side: 'Check', ledger: 'Assets minus liabilities (must be zero)', amount: asset - liab, _bold: true });
     return out;
   },
@@ -452,7 +465,7 @@ D('expense', 'Accounts', 'Expense report', { roles: FIN, money: true, totals: ['
     const tot = sum(rs, 'amount');
     return rs.map(r => ({ ledger: (x.L.L.get(r.ledger_id) || {}).name || r.ledger_id, vouchers: r.vouchers, amount: r.amount, share: tot ? Math.round((r.amount * 10000) / tot) : 0 })).sort((a, b) => b.amount - a.amount);
   },
-  cards: rows => [{ l: 'Total Expense', v: sum(rows, 'amount'), t: 'rs', s: 'in the period', c: 'c-org' }, { l: 'Biggest Head', v: rows.length ? rows[0].ledger : '-', t: 't', s: rows.length ? calc.plain2(rows[0].amount / 100) : '', c: 'c-ind' }, { l: 'Vouchers', v: sum(rows, 'vouchers'), t: 'i', s: 'expense vouchers', c: 'c-blu' }] });
+  cards: rows => [{ l: 'Total Expense', v: sum(rows, 'amount'), t: 'rs', s: 'in the period', c: 'c-org' }, { l: 'Biggest Head', v: rows.length ? rows[0].ledger : '-', t: 't', s: rows.length ? calc.plain2(rows[0].amount) : '', c: 'c-ind' }, { l: 'Vouchers', v: sum(rows, 'vouchers'), t: 'i', s: 'expense vouchers', c: 'c-blu' }] });
 
 D('brs', 'Accounts', 'Bank reconciliation', { roles: FIN, money: true, filters: [], totals: ['withdrawal', 'deposit'],
   cols: [{ k: 'date', l: 'Date', t: 'd' }, { k: 'narration', l: 'Particulars', t: 't' }, { k: 'ref_no', l: 'Cheque / UTR', t: 't' }, { k: 'withdrawal', l: 'Withdrawal Rs', t: 'rs' }, { k: 'deposit', l: 'Deposit Rs', t: 'rs' }, { k: 'balance', l: 'Bank Balance Rs', t: 'rs' }, { k: 'status', l: 'Status', t: 'chip' }],
@@ -466,18 +479,33 @@ D('gstr1', 'GST', 'GSTR-1', { roles: FIN, money: true, totals: ['n', 'taxable', 
   cols: [{ k: 'section', l: 'Section', t: 't' }, { k: 'n', l: 'Invoices', t: 'i' }, { k: 'taxable', l: 'Taxable Rs', t: 'rs' }, { k: 'igst', l: 'IGST Rs', t: 'rs' }, { k: 'cgst', l: 'CGST Rs', t: 'rs' }, { k: 'sgst', l: 'SGST Rs', t: 'rs' }, { k: 'tax', l: 'Total Tax Rs', t: 'rs' }],
   rows: async x => {
     const inv = await gstSec(x, x.from, x.to), cn = await all(x.db, `SELECT c.taxable, c.cgst, c.sgst, c.igst FROM yj_credit_notes c WHERE c.cancelled=0 AND c.date>=? AND c.date<=?`, x.from, x.to);
+    // interest debit notes: tax split by the company and customer states (same split as the GST screen)
+    const s = await getSettings(x.db), co = await first(x.db, "SELECT state_code FROM yj_company WHERE id='YJ'") || {};
+    const nrows = await all(x.db, `SELECT n.amount, p.state_code, p.gstin FROM yj_interest_notes n LEFT JOIN yj_parties p ON p.id=n.party_id WHERE n.status='posted' AND n.date>=? AND n.date<=?`, x.from, x.to);
+    const notes = nrows.map(n => {
+      const t = calc.gstSplit({ taxable: n.amount, gstBp: s.interest_gst_bp | 0, fromState: co.state_code || '24', toState: n.state_code || calc.stateOfGstin(n.gstin) || co.state_code || '24' });
+      return { taxable: n.amount, cgst: t.cgst, sgst: t.sgst, igst: t.igst };
+    });
     const mk = (label, list, sign) => ({ section: label, n: list.length, taxable: sign * sum(list, 'taxable'), igst: sign * sum(list, 'igst'), cgst: sign * sum(list, 'cgst'), sgst: sign * sum(list, 'sgst'), tax: sign * (sum(list, 'igst') + sum(list, 'cgst') + sum(list, 'sgst')) });
-    return [mk('B2B (customer with GSTIN)', inv.filter(i => i.gstin), 1), mk('B2C (no GSTIN)', inv.filter(i => !i.gstin), 1), mk('Credit notes (B2B and B2C)', cn, -1)];
+    return [mk('B2B (customer with GSTIN)', inv.filter(i => i.gstin), 1), mk('B2C (no GSTIN)', inv.filter(i => !i.gstin), 1), mk('Interest debit notes', notes, 1), mk('Credit notes (B2B and B2C)', cn, -1)];
   },
-  cards: rows => [{ l: 'Invoices', v: sum(rows.slice(0, 2), 'n'), t: 'i', s: 'sales invoices', c: 'c-ind' }, { l: 'Taxable', v: sum(rows.slice(0, 2), 'taxable'), t: 'rs', s: 'invoices', c: 'c-blu' }, { l: 'Output GST', v: sum(rows, 'tax'), t: 'rs', s: 'after credit notes', c: 'c-amb' }] });
+  cards: rows => [{ l: 'Invoices', v: sum(rows.slice(0, 2), 'n'), t: 'i', s: 'sales invoices', c: 'c-ind' }, { l: 'Taxable', v: sum(rows.slice(0, 3), 'taxable'), t: 'rs', s: 'invoices and interest notes', c: 'c-blu' }, { l: 'Output GST', v: sum(rows, 'tax'), t: 'rs', s: 'after credit notes', c: 'c-amb' }] });
 
 D('gstr3b', 'GST', 'GSTR-3B', { roles: FIN, money: true, totals: [],
   cols: [{ k: 'table', l: 'Table', t: 't' }, { k: 'particulars', l: 'Particulars', t: 't' }, { k: 'taxable', l: 'Taxable Rs', t: 'rs' }, { k: 'igst', l: 'IGST Rs', t: 'rs' }, { k: 'cgst', l: 'CGST Rs', t: 'rs' }, { k: 'sgst', l: 'SGST Rs', t: 'rs' }],
   rows: async x => {
     const inv = await gstSec(x, x.from, x.to);
+    const cn = await all(x.db, 'SELECT taxable, cgst, sgst, igst FROM yj_credit_notes WHERE cancelled=0 AND date>=? AND date<=?', x.from, x.to);
     const pb = await all(x.db, "SELECT taxable, cgst, sgst, igst FROM yj_purchase_bills WHERE cancelled=0 AND type IN ('grey','mill','jobber','expense','rm') AND bill_date>=? AND bill_date<=?", x.from, x.to);
-    const o = { taxable: sum(inv, 'taxable'), igst: sum(inv, 'igst'), cgst: sum(inv, 'cgst'), sgst: sum(inv, 'sgst') }, itc = { taxable: sum(pb, 'taxable'), igst: sum(pb, 'igst'), cgst: sum(pb, 'cgst'), sgst: sum(pb, 'sgst') };
-    return [{ table: '3.1', particulars: 'Outward taxable supplies', ...o }, { table: '4', particulars: 'Input tax credit (purchase bills)', ...itc },
+    // outward supplies are net of sales returns (credit notes), as on the GST screen
+    // interest debit notes are outward supplies too (same split as the GST screen and GSTR-1)
+    const s3 = await getSettings(x.db), co3 = await first(x.db, "SELECT state_code FROM yj_company WHERE id='YJ'") || {};
+    const inotes = await all(x.db, `SELECT n.amount, p.state_code, p.gstin FROM yj_interest_notes n LEFT JOIN yj_parties p ON p.id=n.party_id WHERE n.status='posted' AND n.date>=? AND n.date<=?`, x.from, x.to);
+    const nt = inotes.map(n => calc.gstSplit({ taxable: n.amount, gstBp: s3.interest_gst_bp | 0, fromState: co3.state_code || '24', toState: n.state_code || calc.stateOfGstin(n.gstin) || co3.state_code || '24' }));
+    const ev = await all(x.db, "SELECT taxable, cgst, sgst, igst FROM yj_vouchers WHERE vtype='expense' AND status='posted' AND date>=? AND date<=?", x.from, x.to);   // GST on expense vouchers is ITC too
+    const pbAll = pb.concat(ev);
+    const o = { taxable: sum(inv, 'taxable') - sum(cn, 'taxable') + sum(inotes, 'amount'), igst: sum(inv, 'igst') - sum(cn, 'igst') + sum(nt, 'igst'), cgst: sum(inv, 'cgst') - sum(cn, 'cgst') + sum(nt, 'cgst'), sgst: sum(inv, 'sgst') - sum(cn, 'sgst') + sum(nt, 'sgst') }, itc = { taxable: sum(pbAll, 'taxable'), igst: sum(pbAll, 'igst'), cgst: sum(pbAll, 'cgst'), sgst: sum(pbAll, 'sgst') };
+    return [{ table: '3.1', particulars: 'Outward taxable supplies (net of sales returns)', ...o }, { table: '4', particulars: 'Input tax credit (purchase bills)', ...itc },
       { table: '6', particulars: 'Net GST payable (output minus ITC)', taxable: 0, igst: o.igst - itc.igst, cgst: o.cgst - itc.cgst, sgst: o.sgst - itc.sgst }];
   },
   cards: rows => [{ l: 'Output GST', v: rows[0].igst + rows[0].cgst + rows[0].sgst, t: 'rs', s: 'table 3.1', c: 'c-amb' }, { l: 'ITC', v: rows[1].igst + rows[1].cgst + rows[1].sgst, t: 'rs', s: 'table 4', c: 'c-blu' }, { l: 'Net payable', v: rows[2].igst + rows[2].cgst + rows[2].sgst, t: 'rs', s: 'table 6', c: 'c-red' }] });
@@ -486,8 +514,20 @@ D('hsn', 'GST', 'HSN summary', { roles: FIN, money: true, totals: ['qty', 'taxab
   cols: [{ k: 'hsn', l: 'HSN', t: 't' }, { k: 'description', l: 'Description', t: 't' }, { k: 'uqc', l: 'UQC', t: 't' }, { k: 'qty', l: 'Qty Mtr', t: 'm' }, { k: 'taxable', l: 'Taxable Rs', t: 'rs' }, { k: 'rate', l: 'Rate %', t: 'p' }, { k: 'igst', l: 'IGST Rs', t: 'rs' }, { k: 'cgst', l: 'CGST Rs', t: 'rs' }, { k: 'sgst', l: 'SGST Rs', t: 'rs' }],
   rows: async x => {
     const rs = await all(x.db, `SELECT l.hsn, l.gst_bp, l.mtr, l.amount, l.cgst, l.sgst, l.igst, h.description FROM yj_invoice_lines l JOIN yj_invoices i ON i.id=l.invoice_id LEFT JOIN yj_hsn h ON h.hsn=l.hsn WHERE i.status<>'cancelled' AND i.date>=? AND i.date<=?`, x.from, x.to);
-    return groupBy(rs, r => (r.hsn || '') + '|' + r.gst_bp, r => ({ hsn: r.hsn || '', description: r.description || '', uqc: 'MTR', rate: r.gst_bp, qty: 0, taxable: 0, igst: 0, cgst: 0, sgst: 0 }),
-      (g, r) => { g.qty += r.mtr; g.taxable += r.amount; g.igst += r.igst || 0; g.cgst += r.cgst || 0; g.sgst += r.sgst || 0; });
+    // sales returns come off the HSN lines: each credit note's tax is shared over its lines by amount (as on the GST screen)
+    const cnl = await all(x.db, `SELECT cn.id AS cn_id, cn.taxable, cn.cgst, cn.sgst, cn.igst, l.hsn, l.gst_bp, l.mtr, l.amount FROM yj_credit_note_lines l JOIN yj_credit_notes cn ON cn.id=l.cn_id
+      WHERE cn.cancelled=0 AND cn.date>=? AND cn.date<=? ORDER BY cn.id, l.rowid`, x.from, x.to);
+    const hdesc = new Map((await all(x.db, 'SELECT hsn, description FROM yj_hsn')).map(h => [h.hsn, h.description]));
+    const share = (total, ws) => { const W = ws.reduce((t, w) => t + w, 0); let used = 0; return ws.map((w, i) => { if (i === ws.length - 1) return total - used; const v = W ? calc.mulDiv(total, w, W) : 0; used += v; return v; }); };
+    const cnGroups = new Map(); for (const l of cnl) { if (!cnGroups.has(l.cn_id)) cnGroups.set(l.cn_id, []); cnGroups.get(l.cn_id).push(l); }
+    const negs = [];
+    for (const ls of cnGroups.values()) {
+      const w = ls.map(l => l.amount), cg = share(ls[0].cgst, w), sg = share(ls[0].sgst, w), ig = share(ls[0].igst, w);
+      ls.forEach((l, k) => negs.push({ hsn: l.hsn, gst_bp: l.gst_bp, mtr: l.mtr, amount: l.amount, cgst: cg[k], sgst: sg[k], igst: ig[k], sign: -1 }));
+    }
+    const all_ = rs.map(r => ({ ...r, sign: 1 })).concat(negs);
+    return groupBy(all_, r => (r.hsn || '') + '|' + r.gst_bp, r => ({ hsn: r.hsn || '', description: hdesc.get(r.hsn) || r.description || '', uqc: 'MTR', rate: r.gst_bp, qty: 0, taxable: 0, igst: 0, cgst: 0, sgst: 0 }),
+      (g, r) => { g.qty += r.sign * r.mtr; g.taxable += r.sign * r.amount; g.igst += r.sign * (r.igst || 0); g.cgst += r.sign * (r.cgst || 0); g.sgst += r.sign * (r.sgst || 0); });
   },
   cards: rows => [{ l: 'HSN Codes', v: rows.length, t: 'i', s: 'in the period', c: 'c-ind' }, { l: 'Taxable', v: sum(rows, 'taxable'), t: 'rs', s: 'sales', c: 'c-blu' }, { l: 'Total Tax', v: sum(rows, r => r.igst + r.cgst + r.sgst), t: 'rs', s: 'IGST + CGST + SGST', c: 'c-amb' }] });
 
@@ -518,11 +558,11 @@ D('rev180', 'GST', '180-day reversal', { asOn: true, roles: FIN, money: true, to
     const ids = bills.map(b => b.doc_id);
     const pbs = ids.length ? await allIn(x.db, 'SELECT id, cgst, sgst, igst FROM yj_purchase_bills WHERE id IN (??)', ids) : [];
     const pm = new Map(pbs.map(p => [p.id, p]));
-    return bills.map(b => { const p = pm.get(b.doc_id) || { cgst: 0, sgst: 0, igst: 0 }, gst = cgstOf(p), itc = b.amount ? calc.mulDiv(gst, b.balance, b.amount) : 0, dd = b.age - 180;
-      return { supplier: b.party_name, doc_no: b.doc_no, doc_date: b.doc_date, unpaid: b.balance, age: b.age, itc, interest: calc.mulDiv(itc, (s.interest_gst_bp || 0) * dd, 10000 * 365), _doc: { type: b.doc_type, id: b.doc_id } }; });
+    return bills.map(b => { const p = pm.get(b.doc_id) || { cgst: 0, sgst: 0, igst: 0 }, gst = b.doc_type === 'expense' ? (b.itc || 0) : cgstOf(p), itc = b.amount ? calc.mulDiv(gst, b.balance, b.amount) : 0, dd = b.age - 180;
+      return { supplier: b.party_name, doc_no: b.doc_no, doc_date: b.doc_date, unpaid: b.balance, age: b.age, itc, interest: calc.mulDiv(itc, ITC_INTEREST_BP * dd, 10000 * 365), _doc: { type: b.doc_type, id: b.doc_id } }; });
   },
-  cards: rows => [{ l: 'Bills over 180 days', v: rows.length, t: 'i', s: 'unpaid', c: 'c-red' }, { l: 'ITC to reverse', v: sum(rows, 'itc'), t: 'rs', s: 'GST on unpaid part', c: 'c-amb' }, { l: 'Interest', v: sum(rows, 'interest'), t: 'rs', s: 'at the GST interest rate in Settings', c: 'c-org' }],
-  note: 'The rule: ITC on a purchase must be reversed if the supplier is not paid within 180 days. Interest rate and reversal are in Settings.' });
+  cards: rows => [{ l: 'Bills over 180 days', v: rows.length, t: 'i', s: 'unpaid', c: 'c-red' }, { l: 'ITC to reverse', v: sum(rows, 'itc'), t: 'rs', s: 'GST on unpaid part', c: 'c-amb' }, { l: 'Interest', v: sum(rows, 'interest'), t: 'rs', s: '18% a year after 180 days', c: 'c-org' }],
+  note: 'The rule: ITC on a purchase must be reversed if the supplier is not paid within 180 days. Reversal is by the 180-day rule; the interest is 18% a year on the ITC (Section 50).' });
 
 // ===== TDS =====
 D('tds-sec', 'TDS', 'Deducted section-wise', { roles: FIN, money: true, filters: ['party_id'], totals: ['base', 'tds'],
@@ -585,13 +625,21 @@ D('cashflow', 'MIS', 'Cash-flow next 30 days', { asOn: true, roles: FIN, money: 
   cols: [{ k: 'week', l: 'Week', t: 't' }, { k: 'recv', l: 'Receivable due Rs', t: 'rs' }, { k: 'pdcIn', l: 'PDC in Rs', t: 'rs' }, { k: 'pay', l: 'Payable due Rs', t: 'rs' }, { k: 'pdcOut', l: 'PDC out Rs', t: 'rs' }, { k: 'net', l: 'Net Rs', t: 'rs' }, { k: 'run', l: 'Running Balance Rs', t: 'rs' }],
   rows: async x => {
     const rec = await outstanding(x.db, { side: 'R', asOn: x.asOn }), pay = await outstanding(x.db, { side: 'P', asOn: x.asOn });
-    const ch = await all(x.db, "SELECT direction, cheque_date, amount FROM yj_cheques WHERE status IN ('in_hand','deposited') AND cheque_date<=?", calc.addDays(x.asOn, 30));
+    const ch = await all(x.db, "SELECT direction, cheque_date, amount, status FROM yj_cheques WHERE status IN ('in_hand','deposited') AND cheque_date<=?", calc.addDays(x.asOn, 30));
     const cash = await first(x.db, "SELECT COALESCE(SUM(g.dr),0)-COALESCE(SUM(g.cr),0)+COALESCE((SELECT SUM(opening_dr-opening_cr) FROM yj_ledgers WHERE kind IN ('cash','bank')),0) AS b FROM yj_gl g JOIN yj_ledgers l ON l.id=g.ledger_id WHERE l.kind IN ('cash','bank') AND g.date<=?", x.asOn);
-    const wk = d => { const n = days(x.asOn, d); return n <= 0 ? 0 : Math.min(5, Math.ceil(n / 7)); };
+    // Overdue (0), Week 1..5 = days 1-35 after the as-on date; later dates are outside the window (-1) and are left out
+    const wk = d => { const n = days(x.asOn, d); return n <= 0 ? 0 : n > 35 ? -1 : Math.ceil(n / 7); };
     const rows = [0, 1, 2, 3, 4, 5].map(i => ({ week: i === 0 ? 'Overdue' : 'Week ' + i, recv: 0, pdcIn: 0, pay: 0, pdcOut: 0 }));
-    for (const b of rec) if (b.pending > 0) rows[wk(b.due_date)].recv += b.pending;
-    for (const b of pay) if (b.pending > 0) rows[wk(b.due_date)].pay += b.pending;
-    for (const c of ch) { if (c.cheque_date < x.asOn) continue; const i = wk(c.cheque_date); if (c.direction === 'received') rows[i].pdcIn += c.amount; else rows[i].pdcOut += c.amount; }
+    for (const b of rec) if (b.pending > 0 && wk(b.due_date) >= 0) rows[wk(b.due_date)].recv += b.pending;
+    for (const b of pay) if (b.pending > 0 && wk(b.due_date) >= 0) rows[wk(b.due_date)].pay += b.pending;
+    for (const c of ch) {
+      // a cheque dated before the as-on date: still in hand = overdue; already deposited = in the bank already
+      const past = c.cheque_date < x.asOn;
+      if (past && c.status !== 'in_hand') continue;
+      const i = past ? 0 : wk(c.cheque_date);
+      // an issued cheque is already credited to the bank in the books (the running balance starts from it): not taken out again
+      if (c.direction === 'received') rows[i].pdcIn += c.amount;
+    }
     let run = cash ? cash.b : 0;
     return rows.map(r => { const net = r.recv + r.pdcIn - r.pay - r.pdcOut; run += net; return { ...r, net, run }; });
   },
@@ -605,7 +653,7 @@ D('brokerage', 'MIS', 'Broker commission', { roles: FIN, money: true, totals: ['
       SELECT i.broker_id AS broker_id, COUNT(*) AS n, SUM(i.taxable) AS sale, SUM(i.brokerage - COALESCE(rv.rev, 0)) AS comm FROM yj_invoices i LEFT JOIN rv ON rv.invoice_id=i.id
       WHERE i.status<>'cancelled' AND i.broker_id IS NOT NULL AND i.date>=? AND i.date<=? GROUP BY i.broker_id`, x.from, x.to);
     const out = [];
-    for (const r of rs) {
+    for (const r of byB.values()) {
       const t = await tdsFor(x.c, { party_id: r.broker_id, section: '194H', base: r.comm, date: x.to }).catch(() => ({ amount: 0 }));
       const tds = t && t.amount ? t.amount : 0;
       out.push({ broker: x.L.pn(r.broker_id), party_id: r.broker_id, invoices: r.n, sale: r.sale, comm: r.comm, tds, net: r.comm - tds });
@@ -694,7 +742,9 @@ async function tally(c) {
     msgs.push(`<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER REMOTEID="" VCHTYPE="${xesc(TALLY_VTYPE[v.vtype] || 'Journal')}" ACTION="Create" OBJVIEW="Accounting Voucher View"><DATE>${tallyDate(v.date)}</DATE><VOUCHERTYPENAME>${xesc(TALLY_VTYPE[v.vtype] || 'Journal')}</VOUCHERTYPENAME><VOUCHERNUMBER>${xesc(v.vno)}</VOUCHERNUMBER><NARRATION>${xesc(v.narration)}</NARRATION>${ents}</VOUCHER></TALLYMESSAGE>`);
   }
   for (const l of L.L.values()) msgs.push(`<TALLYMESSAGE xmlns:UDF="TallyUDF"><LEDGER NAME="${xesc(l.name)}" ACTION="Create"><PARENT>${xesc(l.grp || 'Primary')}</PARENT></LEDGER></TALLYMESSAGE>`);
-  for (const pt of L.P.values()) msgs.push(`<TALLYMESSAGE xmlns:UDF="TallyUDF"><LEDGER NAME="${xesc(pt.name)}" ACTION="Create"><PARENT>Sundry Debtors</PARENT></LEDGER></TALLYMESSAGE>`);
+  const roles = await all(c.db, 'SELECT id, is_customer FROM yj_parties');
+  const isCust = new Map(roles.map(r => [r.id, !!r.is_customer]));
+  for (const pt of L.P.values()) msgs.push(`<TALLYMESSAGE xmlns:UDF="TallyUDF"><LEDGER NAME="${xesc(pt.name)}" ACTION="Create"><PARENT>${isCust.get(pt.id) ? 'Sundry Debtors' : 'Sundry Creditors'}</PARENT></LEDGER></TALLYMESSAGE>`);
   const text = `<?xml version="1.0" encoding="UTF-8"?><ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME></REQUESTDESC><REQUESTDATA>${msgs.join('')}</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
   return { filename: `yj-tally-${p.from}-${p.to}.xml`, mime: 'application/xml', text };
 }

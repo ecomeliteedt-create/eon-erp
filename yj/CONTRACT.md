@@ -218,7 +218,7 @@ Rules:
 
 `LED`: CASH, BANK, DEBTORS, CREDITORS, SALES, SALES_RETURN, GREY_PURCHASE, PURCHASE_RETURN, RM_PURCHASE, PROCESS, JOB, FREIGHT, SHORTAGE_REC,
 CGST_IN, SGST_IN, IGST_IN, CGST_OUT, SGST_OUT, IGST_OUT, TDS_PAYABLE, TDS_RECEIVABLE, INTEREST_INCOME, BROKERAGE, DISCOUNT, RATE_DIFF,
-ROUND_OFF, BANK_CHARGES, DEPRECIATION, FIXED_ASSETS, STOCK_ADJ, CAPITAL, SUSPENSE, PDC_IN_HAND. The id is `'L_' + name`. Cash / bank ledgers are
+ROUND_OFF, BANK_CHARGES, DEPRECIATION, FIXED_ASSETS, STOCK_ADJ, CAPITAL, SUSPENSE, PDC_IN_HAND, GAIN_SALE, LOSS_SALE. The id is `'L_' + name`. Cash / bank ledgers are
 `yj_ledgers` rows with `kind` `cash` / `bank` (each `yj_banks` row points at its ledger with `ledger_id`). A party never has its own
 `yj_ledgers` row: its account is every `yj_gl` line with its `party_id`.
 

@@ -99,6 +99,10 @@ async function purchaseBooks(db, from, to) {
   return all(db, `SELECT b.id, b.type, b.party_id, b.bill_no, b.bill_date, b.taxable, b.cgst, b.sgst, b.igst, b.total, b.hsn, p.name AS party_name, p.gstin AS gstin
     FROM yj_purchase_bills b LEFT JOIN yj_parties p ON p.id=b.party_id WHERE b.cancelled=0 AND b.bill_date>=? AND b.bill_date<=? ORDER BY b.bill_date, b.bill_no`, from, to);
 }
+// GST paid on expense vouchers (freight, transport, ...) is input tax credit too
+async function expenseBooks(db, from, to) {
+  return all(db, "SELECT taxable, cgst, sgst, igst FROM yj_vouchers WHERE vtype='expense' AND status='posted' AND date>=? AND date<=?", from, to);
+}
 // matches books against 2B rows of the same period: key = supplier GSTIN + invoice no (letters and digits only)
 async function twoBCompare(db, from, to) {
   const [books, rows] = await Promise.all([
@@ -144,8 +148,8 @@ async function reversalRows(c, asOn) {
   const rows = await outstanding(c.db, { side: 'P', asOn });
   const ids = rows.map(r => r.doc_id).filter(Boolean);
   const pb = new Map(); if (ids.length) for (const x of await all(c.db, 'SELECT id, cgst, sgst, igst FROM yj_purchase_bills WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids))) pb.set(x.id, x);
-  return rows.filter(r => r.pending > 0 && r.days >= s.itc_reversal_days && r.doc_id && pb.has(r.doc_id)).map(r => {
-    const g = pb.get(r.doc_id), gst = g.cgst + g.sgst + g.igst, p = pm.get(r.party_id) || {};
+  return rows.filter(r => r.pending > 0 && r.days >= s.itc_reversal_days && r.doc_id && (pb.has(r.doc_id) || r.doc_type === 'expense')).map(r => {
+    const g = pb.get(r.doc_id) || {}, gst = r.doc_type === 'expense' ? (r.itc || 0) : (g.cgst || 0) + (g.sgst || 0) + (g.igst || 0), p = pm.get(r.party_id) || {};
     const itc = r.amount > 0 ? calc.mulDiv(gst, r.pending, r.amount) : 0;
     return { id: r.id, bill_id: r.id, party_id: r.party_id, party_name: r.party_name || p.name || '', gstin: p.gstin || '', bill_no: r.doc_no, bill_date: r.doc_date, amount: r.amount, pending: r.pending, days: r.days, itc, doc_type: r.doc_type };
   });
@@ -155,7 +159,7 @@ async function reversalRows(c, asOn) {
 async function gstSummary(c) {
   const { from, to } = range(c);
   const { docs, s } = await salesDocs(c, from, to), out = outTotals(docs);
-  const books = await purchaseBooks(c.db, from, to);
+  const books = (await purchaseBooks(c.db, from, to)).concat(await expenseBooks(c.db, from, to));
   const itc = { taxable: sumBy(books, r => r.taxable), cgst: sumBy(books, r => r.cgst), sgst: sumBy(books, r => r.sgst), igst: sumBy(books, r => r.igst) };
   itc.gst = itc.cgst + itc.sgst + itc.igst;
   const cmp = await twoBCompare(c.db, from, to);
@@ -198,11 +202,23 @@ async function gstr1Json(c) {
   for (const d of g.b2b) { if (!byCtin.has(d.gstin)) byCtin.set(d.gstin, []); byCtin.get(d.gstin).push({ inum: d.no, idt: dmy(d.date), val: rup(d.total), pos: d.state || co.state_code || '24', rchrg: 'N', inv_typ: 'R', itms: itmsOf(d) }); }
   const cdn = new Map();
   for (const d of g.notes.filter(x => x.kind === 'Credit Note' && x.gstin)) { if (!cdn.has(d.gstin)) cdn.set(d.gstin, []); cdn.get(d.gstin).push({ nt_num: d.no, nt_dt: dmy(d.date), ntty: 'C', val: rup(d.total), inum: d.ref || '', itms: itmsOf(d) }); }
+  // B2C (no GSTIN): invoices summed by place of supply and rate; credit notes to B2C listed one by one
+  const posOf = d => d.state || co.state_code || '24';
+  const b2csMap = new Map();
+  for (const d of g.b2c) {
+    const pos = posOf(d), rt = d.gst && d.taxable ? Math.round((d.gst * 10000) / d.taxable) / 100 : 0, k = pos + '|' + rt;
+    const e = b2csMap.get(k) || { sply_ty: pos === (co.state_code || '24') ? 'INTRA' : 'INTER', typ: 'OE', pos, rt, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
+    e.txval += d.taxable; e.iamt += d.igst; e.camt += d.cgst; e.samt += d.sgst; b2csMap.set(k, e);
+  }
+  const b2cs = [...b2csMap.values()].map(e => ({ ...e, txval: rup(e.txval), iamt: rup(e.iamt), camt: rup(e.camt), samt: rup(e.samt) }));
+  const cdnur = g.notes.filter(x => x.kind === 'Credit Note' && !x.gstin).map(d => ({ typ: 'B2CS', ntty: 'C', nt_num: d.no, nt_dt: dmy(d.date), val: rup(d.total), pos: posOf(d), rt: d.gst && d.taxable ? Math.round((d.gst * 10000) / d.taxable) / 100 : 0, txval: rup(d.taxable), iamt: rup(d.igst), camt: rup(d.cgst), samt: rup(d.sgst) }));
   return {
     gstin: co.gstin || '', period: g.to.slice(5, 7) + g.to.slice(0, 4), note: 'Upload layout for manual filing. Check on the GST portal before you file.',
     gstr1: {
       b2b: [...byCtin].map(([ctin, inv]) => ({ ctin, inv })),
+      b2cs,
       cdnr: [...cdn].map(([ctin, nt]) => ({ ctin, nt })),
+      cdnur,
       hsn: { data: g.hsn.map((h, i) => ({ num: i + 1, hsn_sc: h.hsn, desc: h.description, uqc: 'MTRS', qty: Number(calc.plain2(h.mtr)), rt: h.gst_bp / 100, txval: rup(h.taxable), iamt: rup(h.igst), camt: rup(h.cgst), samt: rup(h.sgst) })) }
     }
   };
@@ -210,7 +226,7 @@ async function gstr1Json(c) {
 async function gstr3b(c) {
   const { from, to } = range(c);
   const { docs } = await salesDocs(c, from, to), out = outTotals(docs);
-  const books = await purchaseBooks(c.db, from, to);
+  const books = (await purchaseBooks(c.db, from, to)).concat(await expenseBooks(c.db, from, to));
   const itc = { taxable: sumBy(books, r => r.taxable), cgst: sumBy(books, r => r.cgst), sgst: sumBy(books, r => r.sgst), igst: sumBy(books, r => r.igst) };
   itc.gst = itc.cgst + itc.sgst + itc.igst;
   return { from, to, out, itc, payable: { cgst: out.cgst - itc.cgst, sgst: out.sgst - itc.sgst, igst: out.igst - itc.igst, gst: out.gst - itc.gst } };

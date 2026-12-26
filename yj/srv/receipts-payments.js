@@ -59,7 +59,8 @@ async function checkTds(c, rows, party, section, date) {
       if (pb && pb.tds > 0) throw err(400, 'TDS was already deducted on bill ' + bl.doc_no + ' when it was entered. Enter 0 here');
     }
     const base0 = (r.amt.pay || 0) + (r.amt.dn || 0) + (r.amt.disc || 0);
-    const tr = await tdsFor(c, { party_id: party.id, section, base: base0 + t, date });
+    // the year base is the other bills of the party: the bill being paid is not counted twice
+    const tr = await tdsFor(c, { party_id: party.id, section, base: base0 + t, date, exclude_src_id: bl.doc_id || '' });
     if (!tr.applies) throw err(400, 'TDS section ' + section + ' does not apply to this party for bill ' + bl.doc_no + '. Enter 0');
     const exp = Math.round(base0 * tr.bp / (10000 - tr.bp));
     if (Math.abs(exp - t) > 1) throw err(400, 'TDS on bill ' + bl.doc_no + ' should be Rs ' + fmt(exp) + ' at ' + calc.fmtPct(tr.bp) + ' (on the amount paid plus deductions)');
@@ -134,6 +135,9 @@ async function plan(c, vt, b, ex) {
   let oldCheque = null;
   if (ex) {
     if (!LIVE.includes(ex.status)) throw err(409, 'This ' + LABEL[vt].toLowerCase() + ' is ' + ex.status + ' and cannot be changed');
+    // money adjusted later from the on-account part (Adjust) is dated on the day it was made: an edit would wipe it, so refuse
+    const later = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS s FROM yj_allocs WHERE src_type='voucher' AND src_id=? AND kind='payment' AND date<>?", ex.id, ex.date);
+    if (later.s > 0) throw err(409, 'Rs ' + fmt(later.s) + ' of this ' + LABEL[vt].toLowerCase() + ' was adjusted to bills later. It cannot be edited: enter a new ' + LABEL[vt].toLowerCase() + ' instead');
     oldCheque = await first(c.db, 'SELECT * FROM yj_cheques WHERE voucher_id=?', ex.id);
     if ((ex.mode === 'cheque') !== (mode === 'cheque')) throw err(400, 'The mode cannot change to or from cheque. Cancel this entry and enter a new one');
     if (oldCheque && !(oldCheque.status === 'in_hand' || (oldCheque.status === 'deposited' && oldCheque.deposit_date === ex.date)))
@@ -221,6 +225,7 @@ async function cancel(c, vt) {
   const reason = V.str(c.body, 'reason', { req: true, max: 200, label: 'Reason' });
   const ch = await first(c.db, 'SELECT * FROM yj_cheques WHERE voucher_id=?', v.id);
   if (ch && ch.status === 'cleared') throw err(409, 'The cheque is already cleared. Use Cheque Return instead');
+  if (ch && ch.deposit_date) await checkLock(c, ch.deposit_date);
   const st = reverse(c, v, ch);
   st.push(upd(c, 'yj_vouchers', v.id, { status: 'cancelled', on_account: 0 }));
   if (ch) st.push(upd(c, 'yj_cheques', ch.id, { status: 'returned', return_date: c.today, return_reason: 'Voucher cancelled: ' + reason }));
@@ -236,10 +241,13 @@ async function adjust(c, vt) {
   if (!LIVE.includes(v.status)) throw err(409, LABEL[vt] + ' is ' + v.status);
   const rem = await onAccountOf(c.db, v);
   const date = V.date(c.body, 'date', { def: c.today });
+  if (date < v.date) throw err(400, 'The adjustment cannot be dated before the ' + LABEL[vt].toLowerCase() + ' of ' + calc.dmy(v.date));
   await checkLock(c, date);
   const req = V.arr(c.body, 'bills', { req: true, max: 300, label: 'Bills' }).map(r => ({ bill_id: V.id(r, 'bill_id', { req: true, label: 'Bill' }), amount: V.int(r, 'amount', { req: true, min: 1, label: 'Amount' }) }));
   const total = req.reduce((t, r) => t + r.amount, 0);
   if (total > rem) throw err(400, 'Only Rs ' + fmt(rem) + ' is on account. Adjust no more than that');
+  // each bill once: two rows for one bill would each pass the pending check and over-allocate it
+  if (new Set(req.map(r => r.bill_id)).size !== req.length) throw err(400, 'A bill is listed twice');
   const rows = await checkRows(c, req.map(r => ({ bill_id: r.bill_id, amt: { adj: r.amount }, total: r.amount })), v.vtype === 'receipt' ? 'R' : 'P', v.party_id, null);
   const st = rows.map(r => alloc(c, { bill_id: r.bill_id, date, kind: 'payment', amount: r.total, src_type: 'voucher', src_id: v.id, src_no: v.voucher_no }));
   st.push(audit(c, { action: 'adjust', screen: LABEL[vt] + 's', tbl: 'yj_allocs', row_id: v.id, doc_no: v.voucher_no, new: { adjusted: total, bills: rows.length } }));
@@ -257,6 +265,7 @@ async function deposit(c) {
   if (ch.direction !== 'received' || ch.status !== 'in_hand') throw err(409, 'Only a PDC in hand can be deposited');
   const b = c.body, date = V.date(b, 'date', { def: c.today });
   const bank = await mustGet(c.db, 'yj_banks', V.id(b, 'bank_id', { req: true, label: 'Bank account' }), 'Bank account');
+  if (!bank.active) throw err(400, bank.bank_name + ' is not active');
   if (date < ch.cheque_date) throw err(400, 'The cheque is dated ' + calc.dmy(ch.cheque_date) + '. Deposit it on or after that date');
   await checkLock(c, date);
   const v = await mustGet(c.db, 'yj_vouchers', ch.voucher_id, 'Receipt');
@@ -276,6 +285,7 @@ async function clearCheque(c) {
   const ok = ch.direction === 'received' ? ch.status === 'deposited' : ['in_hand', 'deposited'].includes(ch.status);
   if (!ok) throw err(409, ch.status === 'cleared' ? 'The cheque is already cleared' : 'This cheque cannot be marked cleared now');
   const date = V.date(c.body, 'date', { def: c.today });
+  if (ch.deposit_date && date < ch.deposit_date) throw err(400, 'The cheque was deposited on ' + calc.dmy(ch.deposit_date) + '. It cannot clear before that day');
   await batch(c.db, [upd(c, 'yj_cheques', ch.id, { status: 'cleared', clear_date: date }),
     audit(c, { action: 'clear', screen: 'PDC / Cheque Register', tbl: 'yj_cheques', row_id: ch.id, doc_no: ch.cheque_no, new: { clear_date: date } })]);
   return { ok: true };
@@ -290,7 +300,11 @@ async function returnCheque(c) {
   const v = await mustGet(c.db, 'yj_vouchers', ch.voucher_id, 'Voucher');
   if (!LIVE.includes(v.status)) throw err(409, 'This entry is ' + v.status);
   const b = c.body, date = V.date(b, 'return_date', { req: true, label: 'Return date' });
+  if (ch.deposit_date && date < ch.deposit_date) throw err(400, 'The cheque was deposited on ' + calc.dmy(ch.deposit_date) + '. It cannot be returned before that day');
   await checkLock(c, date);
+  // the reversal takes the receipt's own postings back: its date and the deposit date must be open too
+  await checkLock(c, v.date);
+  if (ch.deposit_date) await checkLock(c, ch.deposit_date);
   const reason = V.str(b, 'reason', { req: true, max: 200, label: 'Reason' });
   const charges = V.int(b, 'bank_charges', { min: 0, label: 'Bank charges' });
   const st = reverse(c, v, ch);
@@ -310,12 +324,14 @@ async function cheqList(c) {
     FROM yj_cheques ch LEFT JOIN yj_vouchers v ON v.id=ch.voucher_id LEFT JOIN yj_parties p ON p.id=ch.party_id LEFT JOIN yj_banks bk ON bk.ledger_id=ch.deposit_ledger_id
     WHERE ch.direction=? ORDER BY ch.cheque_date, ch.created_at`, direction);
   const t = c.today, week = calc.addDays(t, 6);
+  // a cancelled entry also parks its cheque as 'returned' (reason 'Voucher cancelled'): that is not a bounced cheque
+  const bounced = rows.filter(r => r.status === 'returned' && !String(r.return_reason || '').startsWith('Voucher cancelled'));
   const inHand = rows.filter(r => r.status === 'in_hand');
   const kpi = {
     in_hand: inHand.reduce((s, r) => s + r.amount, 0), in_hand_n: inHand.length,
     due_today: inHand.filter(r => r.cheque_date === t).reduce((s, r) => s + r.amount, 0), due_today_n: inHand.filter(r => r.cheque_date === t).length,
     due_week: inHand.filter(r => r.cheque_date >= t && r.cheque_date <= week).reduce((s, r) => s + r.amount, 0), due_week_n: inHand.filter(r => r.cheque_date >= t && r.cheque_date <= week).length,
-    returned_n: rows.filter(r => r.status === 'returned').length, returned: rows.filter(r => r.status === 'returned').reduce((s, r) => s + r.amount, 0)
+    returned_n: bounced.length, returned: bounced.reduce((s, r) => s + r.amount, 0)
   };
   return { rows, kpi };
 }
@@ -327,6 +343,7 @@ function roleText(r) { return Object.keys(ROLE_WORD).filter(k => r['p_' + k]).ma
 async function listV(c, vt) {
   need(c, ...READ);
   const from = V.date(c.q, 'from', { req: true }), to = V.date(c.q, 'to', { req: true });
+  if (from > to) throw err(400, 'The From date is after the To date');
   const party = V.id(c.q, 'party_id');
   const args = [vt, from, to]; if (party) args.push(party);
   const rows = await all(c.db, `SELECT v.*, p.name AS party_name, ${ROLE_SQL}, br.name AS broker_name, bk.bank_name AS bank_name,
@@ -348,7 +365,7 @@ async function listV(c, vt) {
   const kpi = { today: k.today, month: k.month, on_account: acc.reduce((s, x) => s + Math.max(0, x.rem), 0) };
   if (vt === 'receipt') {
     const pdc = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM yj_cheques WHERE direction='received' AND status='in_hand'");
-    const ret = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM yj_cheques WHERE direction='received' AND status='returned' AND return_date BETWEEN ? AND ?", from, to);
+    const ret = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM yj_cheques WHERE direction='received' AND status='returned' AND return_date BETWEEN ? AND ? AND NOT (return_reason LIKE 'Voucher cancelled%')", from, to);
     Object.assign(kpi, { pdc_in_hand: pdc.s, pdc_n: pdc.n, returned: ret.s, returned_n: ret.n });
   } else {
     const open = await outstanding(c.db, { side: 'P', asOn: c.today }), s = await getSettings(c.db), week = calc.addDays(c.today, 6);
@@ -372,14 +389,23 @@ async function openBills(c, side) {
   const party_id = V.id(c.q, 'party_id', { req: true, label: 'Party' });
   const asOn = V.date(c.q, 'as_on', { def: c.today });
   const rows = await outstanding(c.db, { side, party_id, asOn });
+  // editing an entry: its own uses of each bill (payment, discount, TDS, debit note, rate difference) go back to the bill
+  const own = V.id(c.q, 'voucher_id');
+  if (own) {
+    const mine = await all(c.db, "SELECT bill_id, SUM(amount) AS s FROM yj_allocs WHERE src_type='voucher' AND src_id=? GROUP BY bill_id", own);
+    const m = new Map(mine.map(x => [x.bill_id, x.s]));
+    for (const r of rows) r.pending += m.get(r.id) || 0;
+  }
   return { rows: rows.map(billRow) };
 }
 
 async function debitNotes(c) {
   need(c, ...READ);
   const party_id = V.id(c.q, 'party_id', { req: true, label: 'Party' });
-  const rows = await all(c.db, `SELECT d.id, d.dn_no, d.date, d.total, d.total - COALESCE((SELECT SUM(a.amount) FROM yj_allocs a WHERE a.kind='debit_note' AND a.src_no=d.dn_no),0) AS left
-    FROM yj_debit_notes d WHERE d.party_id=? AND d.cancelled=0 ORDER BY d.date DESC, d.dn_no DESC`, party_id);
+  // the payment being edited gives back its own use of a note, so that note can be picked again
+  const own = V.id(c.q, 'voucher_id') || '';
+  const rows = await all(c.db, `SELECT d.id, d.dn_no, d.date, d.total, d.total - COALESCE((SELECT SUM(a.amount) FROM yj_allocs a WHERE a.kind='debit_note' AND a.src_no=d.dn_no AND NOT (a.src_type='voucher' AND a.src_id=?)),0) AS left
+    FROM yj_debit_notes d WHERE d.party_id=? AND d.cancelled=0 ORDER BY d.date DESC, d.dn_no DESC`, own, party_id);
   return { rows: rows.filter(r => r.left > 0) };
 }
 
