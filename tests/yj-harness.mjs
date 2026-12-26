@@ -170,7 +170,7 @@ export async function serveYj(yj) {
         const h = {}; for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string' && !HOP.has(k)) h[k] = v;
         h.origin = 'http://localhost';
         const r = await yj.app.mod.onRequest({ request: new Request('http://localhost' + u.pathname + u.search, { method: req.method, headers: h, body: ['GET', 'HEAD'].includes(req.method) ? undefined : body || '{}' }), env: yj.env, waitUntil: () => {} });
-        res.writeHead(r.status, { 'content-type': r.headers.get('content-type') || 'application/json' }); res.end(Buffer.from(await r.arrayBuffer())); return;
+        res.writeHead(r.status, { 'content-type': r.headers.get('content-type') || 'application/json', ...(r.headers.get('x-yj-stamp') ? { 'x-yj-stamp': r.headers.get('x-yj-stamp') } : {}) }); res.end(Buffer.from(await r.arrayBuffer())); return;
       }
       let p = decodeURIComponent(u.pathname); if (p.endsWith('/')) p += 'index.html';
       const file = path.join(PUB, p); if (!file.startsWith(PUB)) { res.writeHead(403); res.end(); return; }

@@ -46,10 +46,21 @@ async function dashboard(c) {
     first(db, "SELECT COALESCE(SUM(amount),0) AS a FROM yj_cheques WHERE direction='issued' AND status='in_hand' AND cheque_date<=?", end30),
     first(db, "SELECT COALESCE(SUM(amount),0) AS a FROM yj_cheques WHERE direction='received' AND status='in_hand' AND cheque_date<=?", end30)
   ]);
+  // the reads that depend on the first set, and the alert lists, all together (one trip to the database, not one each)
+  const [rolls, cashBank, pendLotRows, mills, closedAll, jobs, pdcDue, unbOld, lim] = await Promise.all([
+    finRows.length ? all(db, 'SELECT id, cost_rate FROM yj_rolls WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(finRows.map(r => r.item_id))) : [],
+    Promise.all(cashLeds.map(l => ledgerBalance(db, l.id, { upto: to }))),
+    all(db, "SELECT g.lot_no, g.date, g.total_mtr, p.name AS weaver FROM yj_grey_lots g LEFT JOIN yj_parties p ON p.id=g.weaver_id WHERE g.cancelled=0 AND g.bill_status='pending' AND g.date<=? ORDER BY g.date LIMIT 10", to),
+    millSummary(db, { open: true }),
+    millSummary(db, { status: 'closed', from, to }),
+    jobSummary(db, { open: true }),
+    all(db, "SELECT q.cheque_no, q.cheque_date, q.amount, q.party_id, p.name AS party_name FROM yj_cheques q LEFT JOIN yj_parties p ON p.id=q.party_id WHERE q.direction='received' AND q.status='in_hand' AND q.cheque_date<=? ORDER BY q.cheque_date LIMIT 10", t),
+    all(db, "SELECT challan_no, date, amount, customer_id FROM yj_sale_challans WHERE cancelled=0 AND status='unbilled' AND date<=? ORDER BY date LIMIT 10", addDays(t, -s.unbilled_alert_days)),
+    all(db, 'SELECT id, name, credit_limit FROM yj_parties WHERE credit_limit > 0 AND active=1')
+  ]);
   // finish stock value: balance metres x the roll's cost per metre (paise)
   let finVal = 0;
-  if (finRows.length) { const ids = finRows.map(r => r.item_id); const rolls = await all(db, 'SELECT id, cost_rate FROM yj_rolls WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids)); const cr = new Map(rolls.map(r => [r.id, r.cost_rate])); for (const r of finRows) finVal += calc.amt(r.bal, cr.get(r.item_id) || 0); }
-  const cashBank = await Promise.all(cashLeds.map(l => ledgerBalance(db, l.id, { upto: to })));
+  { const cr = new Map(rolls.map(r => [r.id, r.cost_rate])); for (const r of finRows) finVal += calc.amt(r.bal, cr.get(r.item_id) || 0); }
   const cashTotal = sum(cashBank, x => x.bal);
   const recDue30 = sum(recToday.filter(r => r.due_date <= end30), r => r.pending);
   const payDue30 = sum(payToday.filter(r => r.due_date <= end30), r => r.pending);
@@ -80,23 +91,18 @@ async function dashboard(c) {
   const top = [...byParty.values()].sort((a, b) => b.amount - a.amount).slice(0, 10).map(p => ({ ...p, amount: money ? p.amount : null }));
   // Alerts
   const alerts = [];
-  const pendLotRows = await all(db, "SELECT g.lot_no, g.date, g.total_mtr, p.name AS weaver FROM yj_grey_lots g LEFT JOIN yj_parties p ON p.id=g.weaver_id WHERE g.cancelled=0 AND g.bill_status='pending' AND g.date<=? ORDER BY g.date LIMIT 10", to);
   for (const r of pendLotRows) alerts.push({ t: 'Bill pending', p: r.lot_no + ' · ' + (r.weaver || ''), a: calc.fmtMtr(r.total_mtr) + ' mtr', d: calc.daysBetween(r.date, t) + ' days', go: 'purchase/bills', sort: calc.daysBetween(r.date, t) });
-  const mills = await millSummary(db, { open: true });
   for (const m of mills) {
     if (m.expected_date && m.expected_date < t) alerts.push({ t: 'Challan past expected date', p: m.challan_no + ' · ' + (m.mill_name || ''), a: calc.fmtMtr(m.balance_mtr) + ' mtr', d: calc.daysBetween(m.expected_date, t) + ' days over', go: 'fabric/mill', sort: 999 });
     else if (m.balance_mtr > 0) alerts.push({ t: 'Balance at mill', p: m.challan_no + ' · ' + (m.mill_name || '') + (m.status === 'part' ? ' (part)' : ''), a: calc.fmtMtr(m.balance_mtr) + ' mtr', d: m.days + ' days', go: 'fabric/mill', sort: m.days });
   }
-  const closed = (await millSummary(db, { status: 'closed', from, to })).filter(m => m.over);
+  const closed = closedAll.filter(m => m.over);
   for (const m of closed.slice(0, 10)) alerts.push({ t: 'Shortage above allowed', p: m.challan_no + ' · ' + (m.mill_name || '') + ' (closed)', a: calc.fmtMtr(m.short_mtr) + ' mtr · ' + calc.fmtPct(m.short_bp), d: money ? 'DN Rs ' + calc.fmtRs(m.dn_amount) : 'DN raised', go: 'fabric/rfd', sort: 0 });
-  for (const j of (await jobSummary(db, { open: true })).filter(j => j.days >= s.jobwork_alert_days)) alerts.push({ t: 'Job work ' + s.jobwork_alert_days + ' days', p: j.challan_no + ' · ' + (j.jobber_name || ''), a: calc.fmtMtr(j.balance_mtr) + ' mtr', d: j.days + ' days', go: 'job/out', sort: j.days });
+  for (const j of jobs.filter(j => j.days >= s.jobwork_alert_days)) alerts.push({ t: 'Job work ' + s.jobwork_alert_days + ' days', p: j.challan_no + ' · ' + (j.jobber_name || ''), a: calc.fmtMtr(j.balance_mtr) + ' mtr', d: j.days + ' days', go: 'job/out', sort: j.days });
   const msmeAll = payAll.filter(r => r.msme && r.pending > 0 && r.days >= (r.msme_agreement ? s.msme_days : s.msme_days_no_agreement) - s.msme_alert_before);
   for (const r of msmeAll.slice(0, 15)) alerts.push({ t: 'MSME ' + (r.msme_agreement ? s.msme_days : s.msme_days_no_agreement) + ' days', p: r.doc_no + ' · ' + (r.party_name || ''), a: money ? 'Rs ' + calc.fmtRs(r.pending) : 'pending', d: r.days + ' days', go: 'finance/msme', sort: r.days });
-  const pdcDue = await all(db, "SELECT cheque_no, cheque_date, amount, party_id FROM yj_cheques WHERE direction='received' AND status='in_hand' AND cheque_date<=? ORDER BY cheque_date LIMIT 10", t);
-  for (const q of pdcDue) alerts.push({ t: 'PDC to deposit', p: 'Cheque ' + (q.cheque_no || '') + ' · ' + (await first(db, 'SELECT name FROM yj_parties WHERE id=?', q.party_id) || {}).name, a: money ? 'Rs ' + calc.fmtRs(q.amount) : 'cheque', d: calc.daysBetween(q.cheque_date, t) + ' days', go: 'finance/cheques', sort: 0 });
-  const unbOld = await all(db, "SELECT challan_no, date, amount, customer_id FROM yj_sale_challans WHERE cancelled=0 AND status='unbilled' AND date<=? ORDER BY date LIMIT 10", addDays(t, -s.unbilled_alert_days));
+  for (const q of pdcDue) alerts.push({ t: 'PDC to deposit', p: 'Cheque ' + (q.cheque_no || '') + ' · ' + (q.party_name || ''), a: money ? 'Rs ' + calc.fmtRs(q.amount) : 'cheque', d: calc.daysBetween(q.cheque_date, t) + ' days', go: 'finance/cheques', sort: 0 });
   for (const u of unbOld) alerts.push({ t: 'Unbilled challan', p: u.challan_no, a: money ? 'Rs ' + calc.fmtRs(u.amount) : 'challan', d: calc.daysBetween(u.date, t) + ' days', go: 'sales/challans', sort: calc.daysBetween(u.date, t) });
-  const lim = await all(db, 'SELECT id, name, credit_limit FROM yj_parties WHERE credit_limit > 0 AND active=1');
   for (const p of lim) { const used = sum(recAll.filter(r => r.party_id === p.id), r => r.pending); if (used > p.credit_limit) alerts.push({ t: 'Credit limit crossed', p: p.name, a: money ? 'Rs ' + calc.fmtRs(used) : 'over limit', d: money ? 'limit Rs ' + calc.fmtRs(p.credit_limit) : 'limit crossed', go: 'finance/outstanding', sort: 0 }); }
   if (s.lock_date) alerts.push({ t: 'Period lock', p: 'Entries locked up to ' + calc.dmy(s.lock_date), a: '', d: '', go: 'settings/admin', sort: 0 });
   let shown = alerts, tops = top;
