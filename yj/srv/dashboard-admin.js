@@ -161,6 +161,8 @@ async function rulesAddTds(c) {
     rate_ind_bp: V.int(b, 'rate_ind_bp', { max: 10000, label: 'Rate for individual / HUF' }), rate_other_bp: V.int(b, 'rate_other_bp', { max: 10000, label: 'Rate for others' }),
     threshold_single: V.int(b, 'threshold_single', { max: 1e12, label: 'Single bill threshold' }), threshold_year: V.int(b, 'threshold_year', { max: 1e12, label: 'Yearly threshold' }),
     from_date: V.date(b, 'from_date', { req: true, label: 'Applies from' }), active: 1 };
+  // one rate per section per start date (two rates from the same day would be ambiguous)
+  if (await first(c.db, "SELECT id FROM yj_tax_rules WHERE kind='tds' AND code=? AND from_date=?", code, row.from_date)) throw err(409, 'A ' + code + ' rate already starts on ' + calc.dmy(row.from_date) + '. Use another date.');
   const stmt = ins(c, 'yj_tax_rules', row);
   await checkLock(c, row.from_date);
   await batch(c.db, [stmt, audit(c, { action: 'add', screen: 'Tax & Rules', tbl: 'yj_tax_rules', row_id: row.id, doc_no: code, new: row, note: 'New TDS rate from ' + row.from_date })]);
