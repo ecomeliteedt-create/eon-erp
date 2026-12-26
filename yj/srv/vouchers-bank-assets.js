@@ -464,10 +464,19 @@ async function deleteRule(c) {
 
 /* ---------- fixed assets ---------- */
 const METHODS = ['wdv', 'slm'];
+/* YM17: an asset put to use for less than 180 days in the year it was bought gets half the normal rate in that year
+   (Income-tax Act, second proviso to Sec 32(1)). It applies to the written down value method (the income-tax block method);
+   straight line assets are left as they were. Put to use = the purchase date. Days = purchase date to 31 March, both counted. */
+const HALF_DAYS = 180;
+function depFirstYear(a, fy) {
+  const end = fyEnd(fy), start = calc.fyRange(end)[0], first = a.purchase_date >= start && a.purchase_date <= end;
+  const days_used = first ? calc.daysBetween(a.purchase_date, end) + 1 : null;
+  return { days_used, half: a.method !== 'slm' && first && days_used < HALF_DAYS };
+}
 async function listAssets(c) {
   const to = V.date(c.q, 'to', { def: c.today }), fy = calc.fyOf(to);
   const rows = await all(c.db, `SELECT a.*, COALESCE((SELECT SUM(d.amount) FROM yj_asset_dep d WHERE d.asset_id=a.id AND d.fy=?),0) AS dep_this_year FROM yj_assets a ORDER BY a.purchase_date, a.name`, fy);
-  const out = rows.map(r => ({ ...r, wdv: r.status === 'active' ? r.cost - r.dep_total : 0 }));
+  const out = rows.map(r => { const f = depFirstYear(r, fy); return { ...r, wdv: r.status === 'active' ? r.cost - r.dep_total : 0, days_used: f.days_used, half_year: f.half }; });
   const act = out.filter(r => r.status === 'active');
   const kpi = { total: act.reduce((s, r) => s + r.cost, 0), dep_year: out.reduce((s, r) => s + r.dep_this_year, 0), net: act.reduce((s, r) => s + r.wdv, 0), fy };
   return { rows: out, kpi };
@@ -514,8 +523,9 @@ async function runDepreciation(c) {
   for (const a of assets) {
     if (done.has(a.id)) continue;
     const rem = a.cost - a.dep_total; if (rem <= 0 || a.dep_bp <= 0) continue;
-    const amt = Math.min(rem, a.method === 'slm' ? calc.pctOf(a.cost, a.dep_bp) : calc.pctOf(rem, a.dep_bp));
-    if (amt > 0) items.push({ a, amt });
+    const half = depFirstYear(a, fy).half, bp = half ? Math.round(a.dep_bp / 2) : a.dep_bp;
+    const amt = Math.min(rem, a.method === 'slm' ? calc.pctOf(a.cost, bp) : calc.pctOf(rem, bp));
+    if (amt > 0) items.push({ a, amt, half });
   }
   if (!items.length) throw err(400, 'Nothing to depreciate for ' + fy + ': every asset is done or has no rate');
   const total = items.reduce((s, x) => s + x.amt, 0), vid = newId('vc'), d = { date: end, narration: 'Depreciation FY ' + fy };
@@ -524,9 +534,9 @@ async function runDepreciation(c) {
     voucherBody(c, vid, no, 'depreciation', d, {}, [{ ledger_id: LED.DEPRECIATION, dr: total, cr: 0 }, { ledger_id: LED.FIXED_ASSETS, dr: 0, cr: total }], [
       ...items.flatMap(({ a, amt }) => [ins(c, 'yj_asset_dep', { id: newId('ad'), asset_id: a.id, fy, amount: amt, voucher_id: vid }),
         upd(c, 'yj_assets', a.id, { dep_total: a.dep_total + amt }), ins(c, 'yj_asset_links', { id: newId('al2'), asset_id: a.id, voucher_id: vid, kind: 'depreciation' })]),
-      audit(c, { action: 'add', screen: SCREEN_A, tbl: 'yj_asset_dep', row_id: vid, doc_no: no, new: { fy, total, assets: items.length } })])
+      audit(c, { action: 'add', screen: SCREEN_A, tbl: 'yj_asset_dep', row_id: vid, doc_no: no, new: { fy, total, assets: items.length, half_rate: items.filter(x => x.half).map(x => x.a.name) } })])
   ].flat());
-  return { voucher_no: r.no, total, assets: items.length };
+  return { voucher_no: r.no, total, assets: items.length, half_rate: items.filter(x => x.half).length };
 }
 async function disposeAsset(c) {
   need(c, ...WRITE);
