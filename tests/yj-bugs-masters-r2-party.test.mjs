@@ -44,4 +44,46 @@ await test('YJM2-013 a later line of the same party that only adds an opening bi
   eq(r.body.openings, 1);
 });
 
+
+// ---- switched-off masters (added after the first batch) ----
+const T = (await import('./yj-harness.mjs'));
+const yj2 = await makeYj();
+const S2 = yj2.S;
+
+await T.test('YJM2-020 a switched-off broker cannot be set as a party default broker', async () => {
+  eq((await yj2.api('POST', 'parties/' + S2.brokerP + '/active', { active: 0 }, 'acc')).status, 200);
+  const made = await yj2.api('POST', 'parties', { name: 'Sample Cust IB', roles: ['customer'], broker_id: S2.brokerP }, 'acc');
+  eq(made.status, 400, 'a new party cannot take a switched-off broker');
+  const edit = await yj2.api('PUT', 'parties/' + S2.custY, { name: 'Sample Customer Y', roles: ['customer'], state_code: '27', broker_id: S2.brokerP }, 'acc');
+  eq(edit.status, 400, 'an edit cannot take it either');
+});
+
+await T.test('YJM2-020 a party that already has a broker, now switched off, can still be saved without changing the broker', async () => {
+  const ok2 = await yj2.api('PUT', 'parties/' + S2.custX, { name: 'Sample Customer X', roles: ['customer'], state_code: '24', gstin: '24AAAAA0007A1Z5', credit_days: 90, interest_on: true, interest_bp: 150, credit_limit: 25000000, broker_id: S2.brokerP }, 'acc');
+  eq(ok2.status, 200);
+});
+
+await T.test('YJM2-020 an Excel line with a switched-off broker name is refused', async () => {
+  const r = await yj2.api('POST', 'parties/import', { rows: [{ 'Party Name': 'Sample Imp Off Broker', Roles: 'Customer', 'Default Broker': 'Sample Broker P' }], dry: 1 }, 'acc');
+  eq(r.body.errors.length, 1);
+});
+
+await T.test('YJM2-021 a switched-off process cannot get a new party rate', async () => {
+  const pr = await yj2.api('POST', 'processes', { name: 'Sample Proc Off', for_type: 'mill', rate: 100 }, 'acc');
+  eq((await yj2.api('POST', 'processes/' + pr.body.id + '/active', { active: 0 }, 'acc')).status, 200);
+  const r = await yj2.api('PUT', 'party-rates/' + S2.millM1, { rates: [{ process_id: pr.body.id, rate: 500 }] }, 'acc');
+  eq(r.status, 400);
+});
+
+await T.test('YJM2-022 opening balances do not take a switched-off quality or colour', async () => {
+  const q = await yj2.api('POST', 'qualities', { name: 'Sample Quality Off' }, 'acc');
+  await yj2.api('POST', 'qualities/' + q.body.id + '/active', { active: 0 }, 'acc');
+  const g = await yj2.api('POST', 'admin/opening/grey', { rows: [{ weaver_id: S2.weaverA, quality_id: q.body.id, rate: 1000, tps: [100] }] }, 'owner');
+  eq(g.status, 400);
+  const col = await yj2.api('POST', 'colours', { name: 'Sample Colour Off' }, 'acc');
+  await yj2.api('POST', 'colours/' + col.body.id + '/active', { active: 0 }, 'acc');
+  const f = await yj2.api('POST', 'admin/opening/finish', { rows: [{ quality_id: S2.q1, colour_id: col.body.id, mtr: 100, cost_rate: 10 }] }, 'owner');
+  eq(f.status, 400);
+});
+
 done();

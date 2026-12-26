@@ -170,7 +170,7 @@ function cleanParty(c, b, old, ctx) {
   if (r.interest_on && !r.interest_bp) throw err(400, 'Interest % per month is needed when interest is on');
   r.credit_limit = V.int(b, 'credit_limit', { max: 1e13, label: 'Credit limit' });
   r.broker_id = V.id(b, 'broker_id', { label: 'Default broker' });
-  if (r.broker_id) { const br = ctx.list.find(p => p.id === r.broker_id); if (!br || !br.is_broker) throw err(400, 'Default broker must be a party with the Broker role'); if (r.broker_id === id) throw err(400, 'A party cannot be its own broker'); }
+  if (r.broker_id) { const br = ctx.list.find(p => p.id === r.broker_id); if (!br || !br.is_broker) throw err(400, 'Default broker must be a party with the Broker role'); if (!br.active && r.broker_id !== (old && old.broker_id)) throw err(400, 'Default broker ' + br.name + ' is switched off. Choose an active broker'); if (r.broker_id === id) throw err(400, 'A party cannot be its own broker'); }
   r.brokerage_bp = V.int(b, 'brokerage_bp', { max: 2000, label: 'Brokerage %' });
   // tax
   r.msme = V.bool(b, 'msme'); r.udyam_no = up(V.str(b, 'udyam_no', { max: 24, label: 'Udyam no' }));
@@ -188,14 +188,14 @@ function cleanParty(c, b, old, ctx) {
   r.bank_ifsc = up(V.str(b, 'bank_ifsc', { max: 11, label: 'IFSC' }));
   if (r.bank_ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(r.bank_ifsc)) throw err(400, 'IFSC is not in the right format (11 characters, like SAMP0000000)');
   r.transporter_id = V.id(b, 'transporter_id', { label: 'Default transport' });
-  if (r.transporter_id) { const t = ctx.list.find(p => p.id === r.transporter_id); if (!t || !t.is_transport) throw err(400, 'Default transport must be a party with the Transport role'); if (r.transporter_id === id) throw err(400, 'A party cannot be its own transport'); }
+  if (r.transporter_id) { const t = ctx.list.find(p => p.id === r.transporter_id); if (!t || !t.is_transport) throw err(400, 'Default transport must be a party with the Transport role'); if (!t.active && r.transporter_id !== (old && old.transporter_id)) throw err(400, 'Default transport ' + t.name + ' is switched off. Choose an active transport'); if (r.transporter_id === id) throw err(400, 'A party cannot be its own transport'); }
   r.notes = V.str(b, 'notes', { max: 500, label: 'Notes' });
   r.active = b.active === undefined || b.active === null || b.active === '' ? (old ? old.active : 1) : V.bool(b, 'active');
   for (const k of ['gstin', 'pan', 'udyam_no', 'tds_section']) if (!r[k]) r[k] = null;   // empty GSTIN must be NULL (unique index)
   return r;
 }
 async function saveCtx(c) {
-  const [list, rules, company, settings] = await Promise.all([all(c.db, 'SELECT id, name, gstin, is_broker, is_transport FROM yj_parties'), all(c.db, "SELECT code FROM yj_tax_rules WHERE kind='tds'"), first(c.db, "SELECT state_code FROM yj_company WHERE id='YJ'"), c.settings()]);
+  const [list, rules, company, settings] = await Promise.all([all(c.db, 'SELECT id, name, gstin, is_broker, is_transport, active FROM yj_parties'), all(c.db, "SELECT code FROM yj_tax_rules WHERE kind='tds'"), first(c.db, "SELECT state_code FROM yj_company WHERE id='YJ'"), c.settings()]);
   return { list, sections: new Set(rules.map(r => String(r.code).toUpperCase())), company, settings };
 }
 
@@ -203,10 +203,12 @@ async function saveCtx(c) {
 async function rateStmts(c, partyId, list, row) {
   if (!Array.isArray(list)) throw err(400, 'Process rates must be a list');
   if (list.length && !(row.is_mill || row.is_jobber)) throw err(400, 'Process rates are only for a Mill or a Jobber');
-  const procs = new Map((await all(c.db, 'SELECT id, name FROM yj_processes')).map(p => [p.id, p])), seen = new Set(), rows = [];
+  const procs = new Map((await all(c.db, 'SELECT id, name, active FROM yj_processes')).map(p => [p.id, p])), seen = new Set(), rows = [];
+  const had = new Set((await all(c.db, 'SELECT process_id FROM yj_party_rates WHERE party_id=?', partyId)).map(x => x.process_id));
   for (const x of list) {
     const process_id = V.id(x, 'process_id', { req: true, label: 'Process' });
     if (!procs.has(process_id)) throw err(400, 'Process not found');
+    if (!procs.get(process_id).active && !had.has(process_id)) throw err(400, 'Process ' + procs.get(process_id).name + ' is switched off. Choose an active process');
     if (seen.has(process_id)) throw err(400, 'Process ' + procs.get(process_id).name + ' is twice in the rates');
     seen.add(process_id);
     const rate = V.int(x, 'rate', { req: true, max: 100000000, label: 'Rate of ' + procs.get(process_id).name });
@@ -404,14 +406,14 @@ async function partyImport(c) {
         if (x.msme !== undefined) b.msme = isY(x.msme) ? 1 : 0;
         if (x.msme_agreement !== undefined) b.msme_agreement = isY(x.msme_agreement) ? 1 : 0;
         if (x.active !== undefined) b.active = isY(x.active) ? 1 : 0;
-        if (x.broker !== undefined) { const bn = cell(x.broker).toLowerCase(), br = ctx.list.find(p => p.is_broker && p.name.trim().toLowerCase() === bn); if (!br) throw err(400, 'Default broker "' + cell(x.broker) + '" is not in the party master as a Broker (put the broker above this line)'); b.broker_id = br.id; }
+        if (x.broker !== undefined) { const bn = cell(x.broker).toLowerCase(), br = ctx.list.find(p => p.is_broker && p.active && p.name.trim().toLowerCase() === bn); if (!br) throw err(400, 'Default broker "' + cell(x.broker) + '" is not in the party master as a Broker (put the broker above this line)'); b.broker_id = br.id; }
         if (x.pan !== undefined || gst) delete b.tds_kind;
         const r = cleanParty(c, b, prev, ctx);
         row = { ...r, id };
         work.push({ kind: prev ? 'upd' : 'ins', id, r, name, rowNo, st: [prev ? upd(c, 'yj_parties', id, r) : ins(c, 'yj_parties', row)] });
         if (prev) updated++; else added++;
         // later lines of the same file see this party (broker names, repeated GSTIN / name)
-        const lite = { id, name: r.name, gstin: r.gstin, is_broker: r.is_broker, is_transport: r.is_transport };
+        const lite = { id, name: r.name, gstin: r.gstin, is_broker: r.is_broker, is_transport: r.is_transport, active: r.active };
         const at = ctx.list.findIndex(p => p.id === id); if (at >= 0) ctx.list[at] = lite; else ctx.list.push(lite);
         touched.set(id, row); full.set(id, { ...(prev || {}), ...row });
       }

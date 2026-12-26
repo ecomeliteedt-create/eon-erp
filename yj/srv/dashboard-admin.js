@@ -149,6 +149,10 @@ async function rulesSetSettings(c) {
     const v = checkSetting(k, b[k]);
     if (JSON.stringify(s[k]) !== JSON.stringify(v)) { set.push(setSetting(c, k, v)); oldv[k] = s[k]; newv[k] = v; }
   }
+  // the alert days must fit inside their limits (checked with the values the settings will have after this save)
+  const eff = k => (k in newv ? newv[k] : s[k]);
+  if (eff('jobwork_alert_days') > eff('jobwork_limit_days')) throw err(400, 'Job-work alert from day cannot be after the job-work limit (' + eff('jobwork_limit_days') + ' days)');
+  if (eff('msme_alert_before') >= Math.min(eff('msme_days'), eff('msme_days_no_agreement'))) throw err(400, 'MSME alert days before must be less than both MSME day counts');
   if (!set.length) return { ok: true, changed: 0 };
   await batch(c.db, [set, audit(c, { action: 'setting', screen: 'Tax & Rules', tbl: 'yj_settings', row_id: Object.keys(newv).join(','), old: oldv, new: newv, note: 'Tax & Rules changed' })]);
   return { ok: true, changed: set.length };
@@ -237,7 +241,8 @@ async function yearClose(c) {
   if (r.start > fyEnd(calc.fyOf(s.books_start)).start && !(await first(c.db, 'SELECT fy FROM yj_year_close WHERE fy=?', prev))) throw err(409, 'Close the earlier year first');
   const note = V.str(c.body, 'note', { max: 200 });
   const lock = r.end > (s.lock_date || '') ? r.end : s.lock_date || '';
-  const stmts = [ins(c, 'yj_year_close', { fy, closed_at: c.now, closed_by: c.u.name || c.u.id, note: note || null })];
+  // (the year-close table has no audit columns: its row is written as it is)
+  const stmts = [c.db.prepare('INSERT INTO yj_year_close (fy, closed_at, closed_by, note) VALUES (?,?,?,?)').bind(fy, c.now, c.u.name || c.u.id, note || null)];
   if (lock !== (s.lock_date || '')) stmts.push(setSetting(c, 'lock_date', lock));
   stmts.push(audit(c, { action: 'lock', screen: 'Admin Panel', tbl: 'yj_year_close', row_id: fy, doc_no: fy, old: { lock_date: s.lock_date || '' }, new: { lock_date: lock }, note: 'Year closed ' + calc.dmy(r.start) + ' to ' + calc.dmy(r.end) + (note ? '. ' + note : '') }));
   await batch(c.db, stmts);
@@ -301,7 +306,7 @@ async function openingImport(c) {
       count++; amount += amountP;
     }
   } else if (kind === 'grey') {
-    const quals = new Set((await all(c.db, 'SELECT id FROM yj_qualities')).map(r => r.id)), weav = new Set((await all(c.db, 'SELECT id FROM yj_parties WHERE is_weaver=1')).map(r => r.id));
+    const quals = new Set((await all(c.db, 'SELECT id FROM yj_qualities WHERE active=1')).map(r => r.id)), weav = new Set((await all(c.db, 'SELECT id FROM yj_parties WHERE is_weaver=1')).map(r => r.id));
     const lots = rows.map((r, i) => {
       const weaver_id = V.id(r, 'weaver_id', { req: true, label: 'Weaver (row ' + (i + 1) + ')' }), quality_id = V.id(r, 'quality_id', { req: true, label: 'Quality (row ' + (i + 1) + ')' });
       if (!weav.has(weaver_id)) throw err(400, 'Row ' + (i + 1) + ': weaver not found'); if (!quals.has(quality_id)) throw err(400, 'Row ' + (i + 1) + ': quality not found');
@@ -324,7 +329,7 @@ async function openingImport(c) {
   } else if (kind === 'finish') {
     const main = await first(c.db, 'SELECT name, active FROM yj_godowns WHERE id = ?', 'GD_MAIN');
     if (!main || !main.active) throw err(409, (main ? main.name : 'Main Godown') + ' is switched off. Switch it on before importing opening finish stock.');
-    const quals = new Set((await all(c.db, 'SELECT id FROM yj_qualities')).map(r => r.id)), cols = new Set((await all(c.db, 'SELECT id FROM yj_colours')).map(r => r.id)), dess = new Set((await all(c.db, 'SELECT id FROM yj_designs')).map(r => r.id));
+    const quals = new Set((await all(c.db, 'SELECT id FROM yj_qualities WHERE active=1')).map(r => r.id)), cols = new Set((await all(c.db, 'SELECT id FROM yj_colours WHERE active=1')).map(r => r.id)), dess = new Set((await all(c.db, 'SELECT id FROM yj_designs WHERE active=1')).map(r => r.id));
     const items = rows.map((r, i) => {
       const quality_id = V.id(r, 'quality_id', { req: true, label: 'Quality (row ' + (i + 1) + ')' }), colour_id = V.id(r, 'colour_id', { label: 'Colour' }), design_id = V.id(r, 'design_id', { label: 'Design' });
       if (!quals.has(quality_id)) throw err(400, 'Row ' + (i + 1) + ': quality not found'); if (colour_id && !cols.has(colour_id)) throw err(400, 'Row ' + (i + 1) + ': colour not found'); if (design_id && !dess.has(design_id)) throw err(400, 'Row ' + (i + 1) + ': design not found');
