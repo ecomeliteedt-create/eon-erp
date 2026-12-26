@@ -65,7 +65,7 @@
   } });
 
   /* ================= Party Master ================= */
-  const ROLE_TABS = [['all', 'All'], ['customer', 'Customers'], ['weaver', 'Weavers'], ['mill', 'Mills'], ['jobber', 'Jobbers'], ['broker', 'Brokers'], ['transport', 'Transport']];
+  const ROLE_TABS = [['all', 'All'], ['customer', 'Customers'], ['weaver', 'Weavers'], ['mill', 'Mills'], ['jobber', 'Jobbers'], ['broker', 'Brokers'], ['transport', 'Transport'], ['supplier', 'Supplier']];
 
   YJ.screen('settings/parties', { title: 'Party Master', async render(el, ctx) {
     const st = ctx.state; st.role = st.role || 'all'; st.q = st.q || ''; st.inactive = !!st.inactive;
@@ -106,7 +106,7 @@
         { l: 'Customers', v: String(k.customers || 0), s: 'sales', c: 'c-grn', go: 'sales/invoices' },
         { l: 'Brokers', v: String(k.brokers || 0), s: 'commission', c: 'c-org' },
         { l: 'GSTIN missing', v: String(k.gstin_missing || 0), s: 'add before the bill', c: k.gstin_missing ? 'c-red' : 'c-grn' }
-      ]) + `<div class="tool card">${YJ.search('q', st.q, 'Search name, GSTIN, city, phone')}
+      ]) + `<div class="tool card ptool">${YJ.search('q', st.q, 'Search name, GSTIN, city, phone')}
           ${YJ.seg('role', ROLE_TABS.map(([v, l]) => [v, l, count(v)]), st.role)}
           <div class="acts"><button class="chip ${st.inactive ? 'on' : ''}" data-act="inact">${st.inactive ? 'Showing inactive' : 'Show inactive'}</button><button data-act="xls">Export Excel</button>${EDIT() ? '<button data-act="imp">Import from Excel</button><button class="b-ind" data-act="new">+ New Party</button>' : ''}</div></div>`
         + YJ.table('parties', cols, list, { onRow: id => openParty(id, { onSaved: () => ctx.reload() }), empty: 'No parties match. Clear the search or pick another role.', max: '66vh' });

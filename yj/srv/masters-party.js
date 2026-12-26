@@ -77,7 +77,7 @@ async function partyList(c) {
   const out = rows.map(p => shape(c, { ...p, balance: bal.get(p.id) || 0, opening: op.get(p.id) || 0 }));
   const act = rows.filter(p => p.active);
   const kpi = { total: act.length, inactive: rows.length - act.length, customers: act.filter(p => p.is_customer).length, weavers: act.filter(p => p.is_weaver).length, mills: act.filter(p => p.is_mill).length,
-    jobbers: act.filter(p => p.is_jobber).length, brokers: act.filter(p => p.is_broker).length, transports: act.filter(p => p.is_transport).length, msme: act.filter(p => p.msme).length,
+    jobbers: act.filter(p => p.is_jobber).length, brokers: act.filter(p => p.is_broker).length, transports: act.filter(p => p.is_transport).length, suppliers: act.filter(p => p.is_supplier).length, msme: act.filter(p => p.msme).length,
     gstin_missing: act.filter(p => !p.gstin && !(p.is_broker && !p.is_customer && !p.is_weaver && !p.is_mill && !p.is_jobber) && !(p.is_transport && rolesOf(p).length === 1)).length };
   return { rows: out, kpi };
 }
@@ -135,7 +135,7 @@ function cleanParty(c, b, old, ctx) {
   let roles = Array.isArray(b.roles) ? b.roles.map(String) : ROLES.filter(k => V.bool(b, ROLE_COL[k]));
   roles = [...new Set(roles)];
   for (const k of roles) if (!ROLE_COL[k]) throw err(400, 'Role must be one of: ' + ROLES.join(', '));
-  if (!roles.length) throw err(400, 'Choose at least one role (Customer, Weaver, Mill, Jobber, Broker or Transport)');
+  if (!roles.length) throw err(400, 'Choose at least one role (Customer, Weaver, Mill, Jobber, Broker, Transport or Supplier)');
   for (const k of ROLES) r[ROLE_COL[k]] = roles.includes(k) ? 1 : 0;
   r.gstin = up(V.str(b, 'gstin', { max: 20, label: 'GSTIN' })); r.pan = up(V.str(b, 'pan', { max: 12, label: 'PAN' }));
   r.state_code = V.str(b, 'state_code', { max: 2, label: 'State' });

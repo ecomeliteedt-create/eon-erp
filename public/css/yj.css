@@ -46,6 +46,12 @@ td .lnk{white-space:nowrap}
 .chips .chip{cursor:pointer;border:1px solid var(--line);background:var(--solid);font:inherit;font-size:13px;min-height:30px;padding:4px 12px;border-radius:999px;color:var(--ink)}
 .chips .chip.on{background:var(--ink);color:var(--solid);border-color:transparent}
 .tool .seg{flex-wrap:wrap}
+/* Party Master toolbar: search narrower, pills and buttons on one line (phone: wraps, search full width) */
+.ptool{flex-wrap:nowrap;gap:8px}
+.ptool .search{flex:0 0 190px;width:190px;max-width:190px;min-width:190px;font-size:14px;min-height:36px}
+.ptool .seg{flex:none;flex-wrap:nowrap}.ptool .seg button{padding:5px 8px;min-height:34px;font-size:13px;white-space:nowrap}
+.ptool .acts{flex:none;flex-wrap:nowrap}.ptool .acts button{white-space:nowrap;padding:5px 9px}
+@media (max-width:700px){.ptool{flex-wrap:wrap}.ptool .search{flex:1 1 100%;width:auto;max-width:none;min-width:0}.ptool .seg{flex-wrap:wrap}.ptool .acts{flex-wrap:wrap}}
 
 /* sub-bar groups use EON .tabs; second row uses EON .stknav */
 #yjtabs a{white-space:nowrap}
