@@ -305,7 +305,7 @@
     if (!ids.length) throw new Error('Tick at least one challan');
     const body = { challan_ids: ids, date: txt(d, '[name=date]'), broker_id: txt(d, '[name=broker_id]') || null, bank_id: txt(d, '[name=bank_id]') || null,
       terms: txt(d, '[name=terms]'), lr_no: txt(d, '[name=lr_no]'), vehicle: txt(d, '[name=vehicle]') };
-    const cd = txt(d, '[name=credit_days]'); if (cd !== '') body.credit_days = parseInt(cd, 10);
+    const cd = txt(d, '[name=credit_days]'); if (cd !== '') { if (!/^\d+$/.test(cd)) throw new Error('Credit days must be a whole number'); body.credit_days = parseInt(cd, 10); }
     const ip = num(txt(d, '[name=interest_pct]'), 'Interest %', 'bp'); if (ip !== null) body.interest_bp = ip;
     const bp = num(txt(d, '[name=brokerage_pct]'), 'Brokerage %', 'bp'); if (bp !== null) body.brokerage_bp = bp;
     body.groups = [...d.querySelectorAll('[data-line]')].map(tr => {

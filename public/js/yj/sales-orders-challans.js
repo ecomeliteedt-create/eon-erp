@@ -102,7 +102,7 @@
       async save(b, dd) {
         const f = YJ.formData(dd);
         const body = { date: f.date, customer_id: f.customer_id, broker_id: f.broker_id || null, delivery_date: f.delivery_date || null, remarks: f.remarks || '' };
-        if (!locked) { readLines(dd); body.lines = lines.filter(l => l.quality_id || l.qty || l.rate).map(l => ({ quality_id: l.quality_id, colour_id: l.colour_id || null, design_id: l.design_id || null, qty_mtr: l.qty, rate: l.rate })); }
+        if (!locked) { readLines(dd); if (lines.some(l => Number.isNaN(l.qty) || Number.isNaN(l.rate))) throw new Error('Qty and rate must be numbers, 0 or more'); body.lines = lines.filter(l => l.quality_id || l.qty || l.rate).map(l => ({ quality_id: l.quality_id, colour_id: l.colour_id || null, design_id: l.design_id || null, qty_mtr: l.qty, rate: l.rate })); }
         if (!isEdit && !body.customer_id) throw new Error('Choose a customer');
         await YJ.busy(b, async () => {
           const r = isEdit ? await YJ.put('sales-orders/' + o.id, body) : await YJ.post('sales-orders', body);
@@ -409,6 +409,7 @@
       const f = YJ.formData(dd);
       if (!f.customer_id) throw new Error('Choose a customer');
       if (!items.length) throw new Error('Pick at least one roll');
+      if (items.some(i => Number.isNaN(i.rate))) throw new Error('Rate must be a number, 0 or more');
       if (!orderId) { const bad = items.find(i => i.rate !== undefined && !i.rate); if (bad) throw new Error('Rate is needed for roll ' + bad.roll_no); }
       const body = { date: f.date, customer_id: f.customer_id, order_id: f.order_id || null, ship_to: f.ship_to || '', transport_id: f.transport_id || null, lr_no: f.lr_no || '', vehicle: f.vehicle || '', broker_id: f.broker_id || null, eway_no: f.eway_no || '', remarks: f.remarks || '',
         items: items.map(i => ({ roll_id: i.roll_id, ...(orderId ? { rate: 0 } : i.rate !== undefined ? { rate: i.rate } : {}) })), sample_id: sampleId || null };

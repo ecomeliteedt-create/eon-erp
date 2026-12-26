@@ -44,4 +44,41 @@ await test('YJS2-010 editing an order keeps the colour of a line whose colour is
   } finally { await b.close(); }
 });
 
+// ---- YJS2-011: a rate typed as a negative number is reported as the number being wrong, not as missing ----
+await test('YJS2-011 a negative rate on a new order is reported as a bad number', async () => {
+  const b = await openYj(yj, { route: 'sales/orders' });
+  try {
+    await b.page.click('[data-act="neworder"]');
+    await b.page.waitForSelector('dialog.yjdlg[open]');
+    await b.page.evaluate(id => { const h = document.querySelector('dialog[open] input[name=customer_id]'); h.value = id; h.dispatchEvent(new Event('change', { bubbles: true })); }, S.custX);
+    await b.page.selectOption('dialog[open] tbody[data-n="lines"] select[name=q]', S.q1);
+    await b.page.fill('dialog[open] tbody[data-n="lines"] input[name=m]', '100');
+    await b.page.fill('dialog[open] tbody[data-n="lines"] input[name=r]', '-5');
+    await b.page.click('dialog[open] [data-act="save"]');
+    await b.page.waitForTimeout(400);
+    const msg = await b.page.evaluate(() => (document.querySelector('dialog[open] [data-err]') || {}).textContent || '');
+    ok(!/is needed/.test(msg), 'the message must not say the rate is missing when a number was typed: "' + msg + '"');
+    ok(/number|0 or more|negative/i.test(msg), 'the message must say the rate is not a valid number: "' + msg + '"');
+    eq(yj.q1("SELECT COUNT(*) AS n FROM yj_sales_orders WHERE customer_id=? AND date=? AND amount=0", S.custX, D).n, 0, 'nothing is saved');
+  } finally { await b.close(); }
+});
+
+// ---- YJS2-012: credit days typed with a decimal or text is refused, not cut to a whole number or replaced by the default ----
+await test('YJS2-012 invoice refuses credit days that are not a whole number', async () => {
+  const before = yj.q1('SELECT COUNT(*) AS n FROM yj_invoices').n;
+  const b = await openYj(yj, { route: 'sales/invoices' });
+  try {
+    await b.page.click('[data-act="new"]');
+    await b.page.waitForSelector('dialog.yjdlg[open]');
+    await b.page.evaluate(id => { const h = document.querySelector('dialog[open] input[name=customer_id]'); h.value = id; h.dispatchEvent(new Event('change', { bubbles: true })); }, S.custY);
+    await b.page.waitForTimeout(500);
+    await b.page.fill('dialog[open] [name=credit_days]', '1.5');
+    await b.page.click('dialog[open] [data-act="save"]');
+    await b.page.waitForTimeout(500);
+    const msg = await b.page.evaluate(() => (document.querySelector('dialog[open] [data-err]') || {}).textContent || '');
+    ok(/whole number/i.test(msg), 'the form must say credit days must be a whole number: "' + msg + '"');
+    eq(yj.q1('SELECT COUNT(*) AS n FROM yj_invoices').n, before, 'no invoice is saved');
+  } finally { await b.close(); }
+});
+
 done();
