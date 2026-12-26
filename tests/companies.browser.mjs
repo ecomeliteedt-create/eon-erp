@@ -111,8 +111,8 @@ try {
     await pm.click(`#topRow a[data-t="${k}"]`); await pm.waitForTimeout(300);
     const shown = await pm.evaluate(() => { const s = document.querySelector('section[id^=v-]:not([hidden])'); return s ? [s.id, s.textContent.replace(/\s+/g, ' ').trim()] : null; });
     // Yamuna Ji is a real module now (js/yj-boot.js loads it when opened): its own menu is shown; Elite Edition is still a placeholder
-    if (k === 'yamuna') { await pm.waitForFunction(() => window.YJ && window.YJ.boot && document.querySelector('#yjview .yjscreen'), null, { timeout: 30000 }).catch(() => {}); const y = await pm.evaluate(() => [document.querySelector('section[id^=v-]:not([hidden])')?.id, document.querySelector('#yjCoPill')?.textContent || '', [...document.querySelectorAll('#yjtabs a')].map(a => a.textContent).join('|')]);
-      check('yamuna opens the Yamuna Ji module with its own menu', y[0] === 'v-yamuna' && y[1].includes('YAMUNAJI CREATION') && y[2] === 'Dashboard|Sales|Purchase|Fabric Process|Job Work|Inventory|Finance|Reports', y); continue; }
+    if (k === 'yamuna') { await pm.waitForFunction(() => window.YJ && window.YJ.boot && document.querySelector('#yjview .yjscreen'), null, { timeout: 30000 }).catch(() => {}); const y = await pm.evaluate(() => [document.querySelector('section[id^=v-]:not([hidden])')?.id, document.querySelector('#yjPerLbl')?.textContent || '', [...document.querySelectorAll('#yjtabs a')].map(a => a.textContent).join('|')]);
+      check('yamuna opens the Yamuna Ji module with its own menu', y[0] === 'v-yamuna' && y[1].includes(' to ') && y[2] === 'Dashboard|Sales|Purchase|Fabric Process|Job Work|Inventory|Finance|Reports', y); continue; }
     check(`${k} opens its placeholder with Coming soon`, !!shown && shown[0] === 'v-' + k && shown[1].includes('Coming soon'), shown);
   }
   check('member of new companies: no page errors', pm.errs.length === 0, pm.errs);

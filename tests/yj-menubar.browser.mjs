@@ -24,10 +24,19 @@ for (const width of [1890, 1440, 1100]) {
   check(width + ': Search, bell, Sign out are exactly where EDP has them', JSON.stringify(yjBtn.map(x => [x.x, x.w, x.h])) === JSON.stringify(edpBtn.map(x => [x.x, x.w, x.h])) && Math.abs(yjBtn[0].y - edpBtn[0].y) <= 2, { yjBtn, edpBtn });
   check(width + ': the Yamuna menu is in the EDP second row, beside the buttons', yjBar.x === edpBar.x && yjBar.y === edpBar.y && Math.abs(yjBar.h - edpBar.h) <= 2 && yjBar.r < yjBtn[0].x && Math.abs(yjBar.cy - yjBtn[0].cy) <= 2, { yjBar, edpBar });
   check(width + ': on EDP the Yamuna bar is gone', (await box(p, '#yjbar')) === null);
+  if (width >= 1440) {
+    await p.evaluate(() => { location.hash = '#yamuna/fabric/grey'; }); await p.waitForTimeout(400);
+    const lb = await box(p, '#yjPerLbl'), sb = await box(p, '#searchBtn'), t = await p.$eval('#yjtabs', e => [e.clientWidth, e.scrollWidth]);
+    check(width + ': the period dates are in the Search row, left of Search, and the menu still fits', lb && lb.r <= sb.x && Math.abs(lb.cy - sb.cy) <= 4 && t[1] <= t[0], { lb, sb, t });
+    await p.evaluate(() => { location.hash = '#edp'; }); await p.waitForTimeout(400);
+    check(width + ': no period dates on EDP', (await box(p, '#yjPerLbl')) === null);
+    await p.evaluate(() => { location.hash = '#yamuna/dashboard'; }); await p.waitForTimeout(400);
+  }
   if (width === 1440) {
     await b.go('dashboard');
     await p.click('#yjPerBtn'); check('period dropdown opens in the bar', !(await p.$eval('#yjPerPop', e => e.hidden)));
     await p.click('[data-per="Week"]'); check('period changes', (await p.textContent('#yjPerBtn')).startsWith('Week'));
+    check('the dates beside Search follow the dropdown', await p.evaluate(() => { const q = YJ.period(), t = document.getElementById('yjPerLbl').textContent; return t.endsWith(YJ.dmy(q.to)) && t.startsWith(YJ.dmy(q.from).slice(0, 5)); }));
     await p.click('#yjtools [data-go]'); await p.waitForTimeout(300); check('Settings button opens Yamuna settings', p.url().includes('#yamuna/settings/company'), p.url());
     let l = await pal(p, ''); check('search (empty) lists Yamuna screens only', l.length > 5 && l.some(t => t.includes('Sales Orders')) && !l.some(t => /inward challan|Report:|Purchase Order|Complaint/i.test(t)), l);
     l = await pal(p, 'Sample Customer X'); check('search finds a party', l.some(t => t.includes('Sample Customer X') && t.includes('Party')), l);
@@ -65,6 +74,8 @@ for (const width of [1890, 1440, 1100]) {
 { const b = await openYj(yj, { route: 'fabric/grey', who: 'yjonly', phone: true }), p = b.page;
   const s = await box(p, '#searchBtn'), m = await box(p, '#yjbar');
   check('phone: the buttons are on top, the menu under them', s && m && s.y < 30 && m.y >= s.y + s.h, { s, m });
+  const l2 = await box(p, '#yjPerLbl');
+  check('phone: the period dates share the Search row', l2 && l2.r <= s.x && Math.abs(l2.cy - s.cy) <= 4 && l2.x >= 0, { l2, s });
   check('phone: menu bar fits the screen', m.x >= 0 && m.r <= 390 && (await p.evaluate(() => document.documentElement.scrollWidth)) <= 390, m);
   check('phone: bottom bar has Yamuna Ji, Chat, More', JSON.stringify(await p.$$eval('#bnav a', a => a.filter(x => x.getClientRects().length).map(x => x.id))) === '["bnYj","bnChat","bnMore"]', await p.$$eval('#bnav a', a => a.filter(x => x.getClientRects().length).map(x => x.id || x.dataset.t)));
   await p.click('#bnMore'); check('phone: More has Search', (await p.textContent('#mnGrid')).includes('Search'));
