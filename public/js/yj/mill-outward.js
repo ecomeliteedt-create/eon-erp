@@ -156,7 +156,8 @@
     const allowed0 = cur ? cur.allowed_shortage_bp : (f.mills.find(m => m.id === mill0) || {}).allowed_shortage_bp || f.default_allowed_bp;
     const rate0 = cur ? cur.rate : mRate ? mRate.rate : ((procs()[0] || {}).rate || 0);
     const curIds = cur ? new Set(f.tps.filter(t => t.mill_challan_id === cur.id).map(t => t.id).concat(f.rolls.filter(r => r.mill_challan_id === cur.id || r.status === 'reprocess').map(r => r.id))) : new Set();
-    const lotFilter = lotNo || '';
+    // the grey inward "Send to Mill" passes the lot id; the filter and the pre-tick work on the lot number
+    const lotFilter = lotNo ? ((f.tps.find(t => t.lot_id === lotNo) || {}).lot_no || lotNo) : '';
     const rowsFresh = f.tps.map(t => `<tr data-lotrow="${esc(t.lot_no)}" data-tid="${esc(t.id)}" ${lotFilter && t.lot_no !== lotFilter ? 'hidden' : ''}>
         <td class="c"><input type="checkbox" data-tpchk value="${esc(t.id)}" data-mtr="${t.mtr}" data-rate="${money ? t.rate || 0 : 0}" ${curIds.has(t.id) || (!cur && lotFilter && t.lot_no === lotFilter) ? 'checked' : ''}></td>
         <td>${esc(t.lot_no)}</td><td>TP ${esc(t.tp_no)}</td><td class="n">${mt(t.mtr)}</td><td><span class="rack">${esc(t.rack_name || '')}</span></td></tr>`).join('');
