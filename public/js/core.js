@@ -85,8 +85,8 @@ function eff(t, l) {
 }
 
 /* ---------- data ---------- */
-const COLS_ADMIN = ['products', 'costs', 'txns', 'txnprice', 'settings', 'team', 'seen', 'log', 'ops', 'po', 'so', 'pay', 'tags', 'roles', 'store', 'storemv', 'inv', 'returns', 'edp'];
-const COLS_STAFF = ['products', 'txns', 'settings', 'team', 'ops', 'so', 'tags', 'roles', 'costs', 'txnprice', 'po', 'pay', 'store', 'storemv', 'inv', 'returns', 'edp']; // the server sends only what the role may read (edp: only with the EDP right)
+const COLS_ADMIN = ['products', 'costs', 'txns', 'txnprice', 'settings', 'team', 'seen', 'log', 'ops', 'po', 'so', 'pay', 'tags', 'roles', 'store', 'storemv', 'inv', 'returns', 'repack', 'edp'];
+const COLS_STAFF = ['products', 'txns', 'settings', 'team', 'ops', 'so', 'tags', 'roles', 'costs', 'txnprice', 'po', 'pay', 'store', 'storemv', 'inv', 'returns', 'repack', 'edp']; // the server sends only what the role may read (edp: only with the EDP right)
 const D = {}; COLS_ADMIN.forEach(c => D[c] = {});
 // Stock, value and piece IDs are worked out again only when one of these changes (not for log, users, store ...).
 const STOCK_COLS = new Set(['products', 'costs', 'txns', 'txnprice', 'settings', 'po', 'so', 'tags']);
