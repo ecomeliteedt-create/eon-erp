@@ -96,7 +96,7 @@ await test('YJS-014 a sales return refuses a godown or rack that does not exist'
 await test('YJS-015 an invoice refuses an e-way Bill number that is not 12 digits', async () => {
   const r = await api('POST', 'invoices', { challan_ids: [await challan(S.custY)], date: TODAY, eway_no: 'ABC-not-a-number' }, 'acc');
   eq(r.status, 400, 'text e-way number must be refused: ' + JSON.stringify(r.body));
-  const good = await api('POST', 'invoices', { challan_ids: [await challan(S.custY)], date: TODAY, eway_no: '123456789012' }, 'acc');
+  const good = await api('POST', 'invoices', { challan_ids: [await challan(S.custY)], date: TODAY, eway_no: '123456789019' }, 'acc');
   eq(good.status, 200, JSON.stringify(good.body));
 });
 
