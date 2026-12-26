@@ -18,6 +18,11 @@ const MONEY_CHALLAN = ['amount', 'rate', 'cost_rate'];
 const MONEY_ROLL = ['cost_rate'];
 const OPEN_ORDER = ['open', 'part'];
 const stmt = (db, sql, ...a) => db.prepare(sql).bind(...a);
+// cost is for owner, accountant and viewer. A sales user never sees it (as on the invoices); a godown user sees no money at all.
+const seesCost = c => c.u.role !== 'sales' && canMoney(c.u);
+const hideCost = (c, rows, keys) => { if (seesCost(c)) return rows; const one = r => { const o = { ...r }; for (const k of keys) delete o[k]; return o; }; return Array.isArray(rows) ? rows.map(one) : one(rows); };
+// a roll fits an order line when quality matches and colour / design match if the line names them
+const lineFits = (l, r) => l.quality_id === r.quality_id && (!l.colour_id || l.colour_id === r.colour_id) && (!l.design_id || l.design_id === r.design_id);
 const ROLL_SQL = `SELECT r.*, q.name AS quality_name, cl.name AS colour_name, d.design_no AS design_no, g.name AS godown_name, rk.name AS rack_name
   FROM yj_rolls r LEFT JOIN yj_qualities q ON q.id=r.quality_id LEFT JOIN yj_colours cl ON cl.id=r.colour_id LEFT JOIN yj_designs d ON d.id=r.design_id
   LEFT JOIN yj_godowns g ON g.id=r.godown_id LEFT JOIN yj_racks rk ON rk.id=r.rack_id`;
@@ -70,7 +75,9 @@ async function orderDetail(c) {
     WHERE l.order_id=? ORDER BY l.created_at, l.id`, o.id, o.id);
   const booked = await all(c.db, ROLL_SQL + " WHERE r.booked_order_id=? AND r.status='booked' ORDER BY r.roll_no", o.id);
   const challans = await all(c.db, `SELECT sc.id, sc.challan_no, sc.date, sc.mtr, sc.roll_count, sc.status, sc.cancelled FROM yj_sale_challans sc WHERE sc.order_id=? ORDER BY sc.date, sc.challan_no`, o.id);
-  return stripMoney(c, { order: { ...head, balance_mtr: o.qty_mtr - o.delivered_mtr }, lines: lines.map(l => ({ ...l, balance_mtr: l.qty_mtr - l.delivered_mtr, line_amount: calc.amt(l.qty_mtr, l.rate) })), booked_rolls: booked, challans }, MONEY_ORDER.concat(MONEY_ROLL));
+  const res = stripMoney(c, { order: { ...head, balance_mtr: o.qty_mtr - o.delivered_mtr }, lines: lines.map(l => ({ ...l, balance_mtr: l.qty_mtr - l.delivered_mtr, line_amount: calc.amt(l.qty_mtr, l.rate) })), booked_rolls: booked, challans }, MONEY_ORDER.concat(MONEY_ROLL));
+  res.booked_rolls = hideCost(c, res.booked_rolls, ['cost_rate']);
+  return res;
 }
 
 // GET sale-challans/rolls?customer_id=&order_id=&sample_id=  -> the roll picker: finish rolls free or booked to this customer (or the sample's rolls)
@@ -79,7 +86,7 @@ async function pickRolls(c) {
   let rows;
   if (sample) rows = await all(c.db, ROLL_SQL + " WHERE r.status='sample' AND r.id IN (SELECT roll_id FROM yj_sample_items WHERE sample_id=? AND status='out') ORDER BY r.roll_no LIMIT 2000", sample);
   else rows = await all(c.db, ROLL_SQL + " WHERE r.status IN ('free','booked') AND (r.booked_party_id IS NULL OR r.booked_party_id=?) ORDER BY r.roll_no LIMIT 2000", cust || '');
-  return { rows: stripMoney(c, rows.map(r => ({ ...r, age: r.finish_date ? calc.daysBetween(r.finish_date, c.today) : 0 })), MONEY_ROLL) };
+  return { rows: hideCost(c, stripMoney(c, rows.map(r => ({ ...r, age: r.finish_date ? calc.daysBetween(r.finish_date, c.today) : 0 })), MONEY_ROLL), ['cost_rate']) };
 }
 
 async function listChallans(c) {
@@ -113,7 +120,7 @@ async function challanDetail(c) {
   const head = { ...ch, customer_name: cust ? cust.name : '', customer_phone: cust ? cust.phone : '', customer_gstin: cust ? cust.gstin : '', customer_state: cust ? cust.state : '',
     order_no: order ? order.order_no : null, transport_name: transport ? transport.name : null, broker_name: broker ? broker.name : null, eway_needed,
     status_label: ch.cancelled ? 'Cancelled' : ch.status === 'billed' ? 'Billed' : 'Unbilled' };
-  return { challan: stripMoney(c, head, MONEY_CHALLAN), items: stripMoney(c, items, MONEY_CHALLAN.concat(['cost_rate'])) };
+  return { challan: stripMoney(c, head, MONEY_CHALLAN), items: hideCost(c, stripMoney(c, items, MONEY_CHALLAN.concat(['cost_rate'])), ['cost_rate']) };
 }
 
 /* ---------- the shared save: builds ONE batch for create and for edit ---------- */
@@ -201,7 +208,7 @@ async function saveChallan(c, mode, old, b) {
       rate = orderLine.rate;
       lineDelta.set(orderLine.id, (lineDelta.get(orderLine.id) || 0) + r.mtr);
     } else if (!rate) throw err(400, 'Rate is needed for roll ' + r.roll_no);
-    if (rate < r.cost_rate) warnings.push('Rate is below cost on roll ' + r.roll_no + ': rate Rs ' + calc.fmtRate(rate) + ', cost Rs ' + calc.fmtRate(r.cost_rate) + '. Owner to check.');
+    if (rate < r.cost_rate) warnings.push('Rate is below cost on roll ' + r.roll_no + (seesCost(c) ? ': rate Rs ' + calc.fmtRate(rate) + ', cost Rs ' + calc.fmtRate(r.cost_rate) : '') + '. Owner to check.');
     const amt = calc.amt(r.mtr, rate);
     mtr += r.mtr; amount += amt;
     saved.push({ r, rate, orderLine, from, sampleItem, amt });
@@ -284,7 +291,7 @@ async function createChallan(c) {
     const r = await withNo(c, 'sale_challan', p.date, async n => { no = n; return commit(c, p, id, n, null); });
     no = r.no;
   } catch (e) { if (/NOT NULL|constraint/i.test(String(e && e.message))) throw err(409, 'A roll on this challan was just sold or booked by someone else. Reload and pick again.'); throw e; }
-  return { id, challan_no: no, warnings: p.warnings, amount: p.amount, mtr: p.mtr };
+  return { id, challan_no: no, warnings: p.warnings, ...(canMoney(c.u) ? { amount: p.amount } : {}), mtr: p.mtr };
 }
 async function editChallan(c) {
   need(c, 'owner', 'accountant', 'sales', 'godown');
@@ -294,7 +301,7 @@ async function editChallan(c) {
   const p = await saveChallan(c, 'edit', old, c.body);
   try { await batch(c.db, await commit(c, p, old.id, old.challan_no, old)); }
   catch (e) { if (/NOT NULL|constraint/i.test(String(e && e.message))) throw err(409, 'A roll on this challan was just sold or booked by someone else. Reload and try again.'); throw e; }
-  return { id: old.id, challan_no: old.challan_no, warnings: p.warnings, amount: p.amount, mtr: p.mtr };
+  return { id: old.id, challan_no: old.challan_no, warnings: p.warnings, ...(canMoney(c.u) ? { amount: p.amount } : {}), mtr: p.mtr };
 }
 async function cancelChallan(c) {
   need(c, 'owner', 'accountant', 'sales', 'godown');
@@ -337,7 +344,8 @@ async function orderWarnings(c, lines) {  // rate below the average cost of free
   const w = [];
   for (const l of lines) {
     const r = await first(c.db, "SELECT AVG(cost_rate) AS cost FROM yj_rolls WHERE status IN ('free','booked') AND quality_id=?", l.quality_id);
-    if (r && r.cost && l.rate < r.cost) w.push('Rate Rs ' + calc.fmtRate(l.rate) + ' is below the cost of the stock (about Rs ' + calc.fmtRate(Math.round(r.cost)) + ' per mtr). Owner to check.');
+    // the figures are for the owner, accountant and viewer only; the flag itself goes to everyone who can save an order
+    if (r && r.cost && l.rate < r.cost) w.push(seesCost(c) ? 'Rate Rs ' + calc.fmtRate(l.rate) + ' is below the cost of the stock (about Rs ' + calc.fmtRate(Math.round(r.cost)) + ' per mtr). Owner to check.' : 'Rate is below the cost of the stock. Owner to check.');
   }
   return w;
 }
@@ -347,6 +355,7 @@ async function createOrder(c) {
   const customer = await customerOf(c.db, V.id(b, 'customer_id', { req: true, label: 'Customer' }));
   const broker = await roleOf(c.db, V.id(b, 'broker_id') || customer.broker_id || null, 'is_broker', 'Broker');
   const delivery = V.date(b, 'delivery_date'), remarks = V.str(b, 'remarks', { max: 300 });
+  if (delivery && delivery < date) throw err(400, 'Delivery date is before the order date');
   const lines = await orderLinesFrom(c, b);
   await checkLock(c, date);
   const amount = lines.reduce((s, l) => s + calc.amt(l.qty_mtr, l.rate), 0), qty = lines.reduce((s, l) => s + l.qty_mtr, 0);
@@ -367,11 +376,17 @@ async function editOrder(c) {
   await checkLock(c, date);
   const broker = await roleOf(c.db, V.id(b, 'broker_id') || null, 'is_broker', 'Broker');
   const delivery = V.date(b, 'delivery_date'), remarks = V.str(b, 'remarks', { max: 300 });
+  if (delivery && delivery < date) throw err(400, 'Delivery date is before the order date');
   const st = [upd(c, 'yj_sales_orders', o.id, { broker_id: broker, delivery_date: delivery || null, remarks: remarks || null })];
   let warnings = [];
   if (b.lines != null) {
     if (o.delivered_mtr > 0) throw err(409, 'Lines cannot change after a challan is made. Change the delivery date or remarks only.');
     const lines = await orderLinesFrom(c, b);
+    // rolls already booked on this order must still fit the new lines, and the new quantity must cover them
+    const bookedRolls = await all(c.db, "SELECT * FROM yj_rolls WHERE booked_order_id=? AND status='booked'", o.id);
+    for (const r of bookedRolls) if (!lines.some(l => lineFits(l, r))) throw err(409, 'Roll ' + r.roll_no + ' is booked on this order for a quality, colour or design that is no longer in it. Unbook it first');
+    const bookedMtr = bookedRolls.reduce((s, r) => s + r.mtr, 0), newQty = lines.reduce((s, l) => s + l.qty_mtr, 0);
+    if (newQty < bookedMtr) throw err(400, 'Order quantity is less than the metres already booked (' + calc.fmtMtr(bookedMtr) + ' mtr). Unbook rolls first');
     warnings = await orderWarnings(c, lines);
     st.push(stmt(c.db, 'DELETE FROM yj_sales_order_lines WHERE order_id=?', o.id));
     st.push(lines.map(l => ins(c, 'yj_sales_order_lines', { id: newId('sol'), order_id: o.id, quality_id: l.quality_id, colour_id: l.colour_id, design_id: l.design_id, qty_mtr: l.qty_mtr, rate: l.rate, delivered_mtr: 0 })));

@@ -422,7 +422,8 @@ async function createCn(c) {
         rate: l.rate, amount: l.amount, gst_bp: l.gst_bp, grade: l.grade, godown_id: l.godown_id, rack_id: l.rack_id }));
       if (p.kind === 'return') {
         stm.push(ins(c, 'yj_credit_note_prev', { id: newId('cnp'), cn_id: id, roll_id: l.roll_id, grade: l.roll.grade, godown_id: l.roll.godown_id, rack_id: l.roll.rack_id, finish_date: l.roll.finish_date }));
-        stm.push(upd(c, 'yj_rolls', l.roll_id, { status: 'free', grade: l.grade, godown_id: l.godown_id, rack_id: l.rack_id, sale_challan_id: null, finish_date: p.date }, "status='sold'"));
+        // back in finish stock with no booking: the old customer's (or order's) booking must not hide it from others
+        stm.push(upd(c, 'yj_rolls', l.roll_id, { status: 'free', grade: l.grade, godown_id: l.godown_id, rack_id: l.rack_id, sale_challan_id: null, booked_order_id: null, booked_party_id: null, finish_date: p.date }, "status='sold'"));
         stm.push(move(c, { date: p.date, item_type: 'roll', item_id: l.roll_id, from: 'sold', to: 'finish', mtr: l.mtr, quality_id: l.roll.quality_id, party_id: p.inv.customer_id,
           ref_type: 'credit_note', ref_id: id, doc_type: 'credit_note', doc_id: id, doc_no: no }));
         stm.push(upd(c, 'yj_sale_challan_items', l.challan_item_id, { returned_mtr: l.mtr }));
