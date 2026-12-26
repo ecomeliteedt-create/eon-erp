@@ -378,8 +378,10 @@ async function openBills(c, side) {
 async function debitNotes(c) {
   need(c, ...READ);
   const party_id = V.id(c.q, 'party_id', { req: true, label: 'Party' });
-  const rows = await all(c.db, `SELECT d.id, d.dn_no, d.date, d.total, d.total - COALESCE((SELECT SUM(a.amount) FROM yj_allocs a WHERE a.kind='debit_note' AND a.src_no=d.dn_no),0) AS left
-    FROM yj_debit_notes d WHERE d.party_id=? AND d.cancelled=0 ORDER BY d.date DESC, d.dn_no DESC`, party_id);
+  // the payment being edited gives back its own use of a note, so that note can be picked again
+  const own = V.id(c.q, 'voucher_id') || '';
+  const rows = await all(c.db, `SELECT d.id, d.dn_no, d.date, d.total, d.total - COALESCE((SELECT SUM(a.amount) FROM yj_allocs a WHERE a.kind='debit_note' AND a.src_no=d.dn_no AND NOT (a.src_type='voucher' AND a.src_id=?)),0) AS left
+    FROM yj_debit_notes d WHERE d.party_id=? AND d.cancelled=0 ORDER BY d.date DESC, d.dn_no DESC`, own, party_id);
   return { rows: rows.filter(r => r.left > 0) };
 }
 

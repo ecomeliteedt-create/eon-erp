@@ -34,7 +34,8 @@
     }
     const party = v ? v.party_id : pre.party_id || '';
     const bills = party ? (await YJ.get(isRec ? 'receipts/bills' : 'payments/bills', { party_id: party })).rows : [];
-    const dns = !isRec && party ? (await YJ.get('payments/debit-notes', { party_id: party })).rows : [];
+    const dns = !isRec && party ? (await YJ.get('payments/debit-notes', { party_id: party, voucher_id: id || '' })).rows : [];
+    const dnUsed = viewBills.find(b => b.kind === 'debit_note');   // the note this payment already adjusts (edit)
     const rows = bills.map(b => ({ ...b, pend: b.pending + ((own[b.id] && own[b.id].payment) || 0) }));
     viewBills.forEach(x => {
       if (!rows.some(r => r.id === x.bill_id)) rows.push({ id: x.bill_id, doc_no: x.doc_no, doc_date: x.doc_date, due_date: x.due_date, amount: x.bill_amount, pend: own[x.bill_id].payment || 0, over_days: 0, interest: 0, broker_name: '' });
@@ -65,7 +66,7 @@
         <label data-chqdate>${isRec ? 'PDC date (blank if not a PDC)' : 'Cheque date (future = issued PDC)'} <input type="date" name="cheque_date" value="${v ? v.cheque_date || '' : ''}" data-r="chqdate"></label>
         ${isRec ? `<label>Drawee bank <input name="bank_name" value="${esc(v && v.cheque ? v.cheque.bank_name || '' : '')}"></label>` : ''}
         <label>TDS section <input name="tds_section" value="${esc(v ? v.tds_section || '' : '')}" placeholder="${isRec ? 'as per customer' : 'e.g. 194C'}"></label>
-        ${!isRec ? `<label class="w2">Debit note <select name="debit_note_id"><option value="">None</option>${dns.map(d => `<option value="${esc(d.id)}">${esc(d.dn_no)} · left Rs ${rs(d.left)}</option>`).join('')}</select></label>` : ''}
+        ${!isRec ? `<label class="w2">Debit note <select name="debit_note_id"><option value="">None</option>${dns.map(d => `<option value="${esc(d.id)}" ${dnUsed && dnUsed.src_no === d.dn_no ? 'selected' : ''}>${esc(d.dn_no)} · left Rs ${rs(d.left)}</option>`).join('')}</select></label>` : ''}
         <label class="w2">Narration <input name="narration" value="${esc(v ? v.narration || '' : '')}"></label>
       </div>
       <p class="note" data-o="pdcnote"></p>`;
