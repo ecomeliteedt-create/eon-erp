@@ -595,8 +595,8 @@ function returnBad(d, was) {
   const t = (v, n) => v == null || (typeof v === 'string' && v.length <= n);
   if (typeof d.awb !== 'string' || !/^[A-Za-z0-9_\-]{4,40}$/.test(d.awb)) return 'AWB / tracking number: 4 to 40 letters or digits';
   if (!RET_CH.has(d.ch)) return 'Choose the channel';
-  if (d.type !== 'cr' && d.type !== 'rto') return 'Choose customer return or RTO';
-  if (!['good', 'dmg', 'wrong'].includes(d.cond)) return 'Choose the condition';
+  if (d.type !== 'cr' && d.type !== 'rto' && d.type !== 'wrong') return 'Choose customer return, RTO or Wrong RTO';
+  if (!['good', 'worn', 'dmg', 'wrong'].includes(d.cond)) return 'Choose the condition';
   if (typeof d.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d.date) || (!(was && was.date === d.date) && !dateOk(d.date))) return 'Wrong date';
   if (!RET_CLAIM.has(d.claim || '')) return 'Unknown claim status';
   if (d.amt != null && (typeof d.amt !== 'number' || !isFinite(d.amt) || d.amt < 0 || d.amt > 1e7)) return 'Claim amount must be 0 or more';

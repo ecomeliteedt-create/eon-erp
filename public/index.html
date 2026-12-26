@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
-<link rel="stylesheet" href="css/app.css?v=1219j">
+<link rel="stylesheet" href="css/app.css?v=1219l">
 <script type="application/json" id="claude-artifacts-manifest">{"permissions": ["notifications"]}</script>
 </head>
 <body class="boot">
@@ -295,7 +295,7 @@
 <!-- RETURNS: parcels that come back from Myntra, Shopdeck, Flipkart, Meesho -->
 <section id="v-returns" hidden>
 <div class="kpis rt5" id="rtKpi"></div>
-<div class="tool card"><div class="seg" id="rtSeg"><button type="button" data-rt="scan">Today · scan</button><button type="button" data-rt="all">All returns</button><button type="button" data-rt="claims">Claims</button><button type="button" data-rt="rep">Reports</button></div></div>
+<div class="tool card"><div class="seg" id="rtSeg"><button type="button" data-rt="scan">Today · scan</button><button type="button" data-rt="all">All returns</button><button type="button" data-rt="claims">Claims</button><button type="button" data-rt="pack">Repacking</button><button type="button" data-rt="rep">Reports</button></div></div>
 <div id="rtBody"></div>
 </section>
 
@@ -309,14 +309,14 @@
 <aside class="tk-det" id="tkDet" hidden aria-label="Task details"></aside>
 </div>
 <dialog id="tkNewDlg" class="tk-dlg" aria-label="New task"><form class="tk-form" id="tkNewForm" autocomplete="off">
-<div class="tk-dh"><h2>New task</h2><span class="tk-sp"></span><button type="button" class="tk-x" id="tkNCancelX" aria-label="Close">✕</button></div>
-<label class="tk-lb">Title<input id="tkNT" maxlength="200" placeholder="For example: Count rack 4"></label>
+<div class="tk-dh"><h2>New task</h2><span class="tk-sp"></span><label class="tk-mlang" id="tkMicLangBox" title="Language you speak in"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg><select id="tkMicLang" aria-label="Language you speak in"><option value="gu-IN">Gujarati</option><option value="hi-IN">Hindi</option><option value="en-IN">English</option></select></label><button type="button" class="tk-x" id="tkNCancelX" aria-label="Close">✕</button></div>
+<div class="tk-lb"><label for="tkNT">Title</label><div class="tk-mrow"><input id="tkNT" maxlength="200" placeholder="For example: Count rack 4"><button type="button" class="tk-mic" data-mic="tkNT" aria-label="Speak the title" title="Speak the title" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg></button></div></div>
 <div class="tk-lb">Assignees<div class="tk-fr" id="tkNAss"></div><button type="button" class="tk-btn" id="tkNAddP">+ Add person</button></div>
 <div class="tk-row2"><label class="tk-lb">Due date<input type="date" id="tkND" min="2020-01-01" max="2099-12-31"></label><label class="tk-lb">Due time<input type="time" id="tkNTm"></label></div>
 <div class="tk-lb">Priority<div class="seg tk-seg" id="tkNPri" role="group" aria-label="Priority"></div></div>
 <div class="tk-row2"><label class="tk-lb">Project<select id="tkNPj"></select></label><label class="tk-lb">Repeat<select id="tkNRep"></select></label></div>
-<label class="tk-lb">Description<textarea id="tkNDesc" rows="3" maxlength="5000"></textarea></label>
-<div class="tk-lb">Checklist<ul class="tk-items" id="tkNItems"></ul><div class="tk-fr"><input id="tkNIt" maxlength="200" placeholder="Add an item" aria-label="New checklist item"><button type="button" class="tk-btn" id="tkNAddI">Add</button></div></div>
+<div class="tk-lb"><label for="tkNDesc">Description</label><div class="tk-mrow"><textarea id="tkNDesc" rows="3" maxlength="5000"></textarea><button type="button" class="tk-mic" data-mic="tkNDesc" aria-label="Speak the description" title="Speak the description" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg></button></div></div>
+<div class="tk-lb">Checklist<ul class="tk-items" id="tkNItems"></ul><div class="tk-fr"><input id="tkNIt" maxlength="200" placeholder="Add an item" aria-label="New checklist item"><button type="button" class="tk-mic" data-mic="tkNIt" aria-label="Speak a checklist item" title="Speak a checklist item" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg></button><button type="button" class="tk-btn" id="tkNAddI">Add</button></div></div>
 <p class="err" id="tkNErr"></p>
 <div class="tk-foot"><span class="tk-sp"></span><button type="button" id="tkNCancel">Cancel</button><button type="submit" class="b-ind" id="tkNSave">Save</button></div>
 </form></dialog>
@@ -582,31 +582,31 @@
 <div class="keys" aria-hidden="true"><span><kbd>Alt+1…7</kbd>Menu · <kbd>Alt+8/9</kbd>In / Out</span><span><kbd>Alt+N</kbd>New</span><span><kbd>Ctrl+K</kbd>Search</span><span><kbd>Alt+Q</kbd>Quick scan</span><span><kbd>Enter</kbd>Next field</span><span><kbd>Ctrl+S</kbd>Save</span><span><kbd>Alt+E</kbd>Export PDF</span><span><kbd>Alt+L</kbd>Sign out</span><span><kbd>Esc</kbd>Cancel / Back</span></div>
 <div id="toast" role="status"></div>
 <div id="tip" role="tooltip" hidden></div>
-<script src="js/cf-shim.js?v=1219j"></script>
-<script src="js/core.js?v=1219j"></script>
-<script src="js/yj-rights.js?v=1219j"></script>
-<script src="js/entry.js?v=1219j"></script>
-<script src="js/views.js?v=1219j"></script>
-<script src="js/reports.js?v=1219j"></script>
-<script src="js/admin.js?v=1219j"></script>
-<script src="js/aging.js?v=1219j"></script>
-<script src="js/extras.js?v=1219j"></script>
-<script src="js/mobile.js?v=1219j"></script>
-<script src="js/autoentry.js?v=1219j"></script>
-<script src="js/store.js?v=1219j"></script>
-<script src="js/returns.js?v=1219j"></script>
-<script src="js/party-core.js?v=1219j"></script>
-<script src="js/party.js?v=1219j"></script>
-<script src="js/edp.js?v=1219j"></script>
-<script src="js/chat.js?v=1219j"></script>
-<script src="js/chat-a.js?v=1219j"></script>
-<script src="js/chat-b.js?v=1219j"></script>
-<script src="js/chat-c.js?v=1219j"></script>
-<script src="js/chat-d.js?v=1219j"></script>
-<script src="js/chat-e.js?v=1219j"></script>
-<script src="js/chat-all.js?v=1219j"></script>
-<script src="js/tasks.js?v=1219j"></script>
-<script src="js/yj-boot.js?v=1219j"></script>
-<script src="js/launcher.js?v=1219j"></script>
+<script src="js/cf-shim.js?v=1219l"></script>
+<script src="js/core.js?v=1219l"></script>
+<script src="js/yj-rights.js?v=1219l"></script>
+<script src="js/entry.js?v=1219l"></script>
+<script src="js/views.js?v=1219l"></script>
+<script src="js/reports.js?v=1219l"></script>
+<script src="js/admin.js?v=1219l"></script>
+<script src="js/aging.js?v=1219l"></script>
+<script src="js/extras.js?v=1219l"></script>
+<script src="js/mobile.js?v=1219l"></script>
+<script src="js/autoentry.js?v=1219l"></script>
+<script src="js/store.js?v=1219l"></script>
+<script src="js/returns.js?v=1219l"></script>
+<script src="js/party-core.js?v=1219l"></script>
+<script src="js/party.js?v=1219l"></script>
+<script src="js/edp.js?v=1219l"></script>
+<script src="js/chat.js?v=1219l"></script>
+<script src="js/chat-a.js?v=1219l"></script>
+<script src="js/chat-b.js?v=1219l"></script>
+<script src="js/chat-c.js?v=1219l"></script>
+<script src="js/chat-d.js?v=1219l"></script>
+<script src="js/chat-e.js?v=1219l"></script>
+<script src="js/chat-all.js?v=1219l"></script>
+<script src="js/tasks.js?v=1219l"></script>
+<script src="js/yj-boot.js?v=1219l"></script>
+<script src="js/launcher.js?v=1219l"></script>
 </body>
 </html>
