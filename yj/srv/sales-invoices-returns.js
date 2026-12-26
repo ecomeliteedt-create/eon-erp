@@ -15,6 +15,7 @@
    'unbilled' and reverses the ledger; both refuse when money has been adjusted against them.
    Broker commission: a sales return (kind return) from the release on takes back its share of the invoice's commission and TDS
    (yj_credit_note_broker; posted Dr Creditors+broker, Dr TDS payable = Cr Brokerage; the broker bill is reduced). Old notes are not changed.
+   A rate-difference note (kind rate_diff) on an invoice with a broker takes back its pro-rata share the same way (owner decision, 26-Dec-2026).
    IRN and e-way bill are manual number fields with a status: no external call is made. */
 import { err, V, all, first, batch, ins, upd, insMany, audit, checkLock, need, calc, withNo, move, unmove, post, unpost, bill, alloc, unalloc, cancelBill, tdsFor, tdsEntry, untds, company, party, creditCheck, billPending, newId, allIn, mustGet, LED } from '../core.js';
 
@@ -346,12 +347,13 @@ async function returnable(c) {
 }
 // the rack a returned roll goes to: the one given, else its old rack, but only while it stays in the same godown
 const rackFor = (x, roll) => { const g = V.id(x, 'godown_id') || roll.godown_id || null; return V.id(x, 'rack_id') || (g === (roll.godown_id || null) ? roll.rack_id : null) || null; };
-// brokerReversal: the broker commission a sales return takes back (owner decision, from the release on).
-// Only kind 'return' on an invoice that has a broker and commission. Share = returned taxable / invoice taxable x commission,
-// taken cumulatively over the returns made from the release on (so a full return gives back exactly all of it), capped at what is left.
-// The TDS on that commission is taken back in the same proportion. Old credit notes (no row in yj_credit_note_broker) are never changed.
+// brokerReversal: the broker commission a credit note takes back (owner decision, from the release on).
+// Kind 'return' and 'rate_diff' (owner decision 26-Dec-2026) on an invoice that has a broker and commission. Share = credit taxable /
+// invoice taxable x commission, taken cumulatively over the credit notes made from the release on (so a full return gives back exactly
+// all of it), capped at what is left. The TDS on that commission is taken back in the same proportion. Old credit notes (no row in
+// yj_credit_note_broker) are never changed. 'quality' is not covered.
 async function brokerReversal(c, inv, taxable, kind) {
-  if (kind !== 'return' || !inv.broker_id || !(inv.brokerage > 0) || !(inv.taxable > 0)) return null;
+  if ((kind !== 'return' && kind !== 'rate_diff') || !inv.broker_id || !(inv.brokerage > 0) || !(inv.taxable > 0)) return null;
   const B = inv.brokerage, T = inv.taxable;
   const prior = await first(c.db, `SELECT COALESCE(SUM(r.taxable),0) AS t, COALESCE(SUM(r.brokerage_rev),0) AS b, COALESCE(SUM(r.tds_rev),0) AS d
     FROM yj_credit_note_broker r JOIN yj_credit_notes n ON n.id=r.cn_id WHERE r.invoice_id=? AND n.cancelled=0`, inv.id);

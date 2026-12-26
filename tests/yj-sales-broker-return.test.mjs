@@ -94,14 +94,15 @@ await test('invoice with no broker: return posts no commission, writes no broker
   eq(yj.q1('SELECT COUNT(*) AS n FROM yj_tds_entries WHERE src_type=? AND src_id=?', 'credit_note', r.body.id).n, 0);
 });
 
-// ---- 4. cap: the reversals of one invoice never add to more than its commission; rate difference does not touch it ----
-await test('rate-difference note on an invoice with a broker takes back no commission', async () => {
+// ---- 4. rate difference takes back its pro-rata commission (owner rule 26-Dec-2026); cap: reversals never exceed the commission ----
+await test('rate-difference note on an invoice with a broker takes back its pro-rata commission (owner rule 26-Dec-2026)', async () => {
   const a = await challan(S.custX, [{ rate: 8400 }]);
   const inv = await invoice([a]);
   const rdAmt = await api('POST', 'credit-notes', { invoice_id: inv.id, date: TODAY, kind: 'rate_diff', reason: 'Sample rate', lines: [{ amount: 100000 }] }, 'acc');
   eq(rdAmt.status, 200, JSON.stringify(rdAmt.body));
-  eq(yj.q1('SELECT COUNT(*) AS n FROM yj_credit_note_broker WHERE cn_id=?', rdAmt.body.id).n, 0);
-  eq(brokerPending(inv.id), 8400 - 168, 'broker bill untouched');
+  eq(brokerRev(rdAmt.body.id).brokerage_rev, 1000); // 8400 x 100000 / 840000 = 1000 exactly
+  eq(brokerRev(rdAmt.body.id).tds_rev, 20);         // 168 x 1000 / 8400 = 20
+  eq(brokerPending(inv.id), 8400 - 168 - (1000 - 20), 'broker bill reduced by the rate-difference share');
 });
 
 await test('cap: reversals on one invoice never exceed its commission', async () => {
