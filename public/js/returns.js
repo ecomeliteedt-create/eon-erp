@@ -60,11 +60,13 @@ VIEWS.returns = () => {
   const fl = {}; back.forEach(r => fl[rtTxn(r).lines[0].loc] = 1);
   $('rtKpi').innerHTML = `<div class="kpi card"><small>Returns today</small><b>${num(t.length)}</b><span>${num(t.filter(r => r.cond === 'good').length)} good · ${num(worn)} worn or tried · ${num(bad)} damaged or wrong</span></div>
     <div class="kpi card"><small>Back in stock today</small><b class="pos">${num(back.length)}</b><span>${back.length ? 'added to ' + esc(Object.keys(fl).join(', ')) : 'scan the piece ID or SKU to add'}</span></div>
+    ${rtPendKpi(all)}
     <div class="kpi card"><small>Claims to raise</small><b class="neg">${num(n('raise'))}</b><span>damaged or wrong item</span></div>
     <div class="kpi card"><small>Claims waiting</small><b class="rtamb">${num(n('wait'))}</b><span>ticket open with channel</span></div>
     <div class="kpi card"><small>Claims paid</small><b>${seeMoney ? inr0(paid) : '—'}</b><span>${num(n('paid'))} ${n('paid') === 1 ? 'claim' : 'claims'} · ${num(all.length)} returns in all</span></div>`;
+  $('rtKpi').classList.add('rt6'); if (RT.kf) { RT.kf = 0; if ($('rtKpiP')) $('rtKpiP').focus({ preventScroll: true }); }
   $('rtSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.rt === RT.seg));
-  ({ scan: rtScanPane, all: rtAllPane, claims: rtClaimPane, rep: rtRepPane, pack: rtPackPane })[RT.seg](all, t);
+  ({ scan: rtScanPane, all: rtAllPane, claims: rtClaimPane, rep: rtRepPane, pack: rtPackPane, pend: rtPendPane })[RT.seg](all, t);
 };
 const rtMay = a => canWrite && canS('returns', a);
 const rtAct = r => !rtMay('e') ? '' : r.claim === 'raise' ? `<button class="xs" data-rtedit="${esc(r.id)}">Raise claim</button>` : `<button class="xs" data-rtedit="${esc(r.id)}">Edit</button>`;
@@ -112,6 +114,96 @@ function rtRepPane(all) {
   cardify($('tRtRep')); cardify($('tRtPanel'));
   if (aKey) { const el = aKey.startsWith('p:') ? [...$('rtBody').querySelectorAll('[data-rtpan]')].find(x => x.dataset.rtpan === aKey.slice(2)) : (aKey === 'rtRf' || aKey === 'rtRt') && $(aKey); if (el) { if (aKey.startsWith('p:')) el.value = aVal; el.focus({ preventScroll: true }); } }
 }
+
+/* ---------- Pending stock: returns that should be in stock and are not yet ----------
+   Good or Damaged parcels (not Wrong RTO, not Wrong item, not Worn or tried) with no stock entry.
+   "SKU not matched": no piece ID or SKU on the return that the catalog knows. "Ready to add": it is known, only the stock entry is missing.
+   Adding uses the same steps as the scan form and the edit window: rtItem, rtStock, then the entry's id on the return. */
+RT.pq = ''; RT.pv = {}; RT.pt = {}; RT.pfac = null;
+const rtPendVal = r => r.pc ? pcCode(r.pc) : r.sku || '';
+function rtPend(all) {
+  const nm = [], rd = [];
+  all.forEach(r => { if (r.type === 'wrong' || (r.cond !== 'good' && r.cond !== 'dmg') || rtTxn(r)) return;
+    const p = r.pc && V.pc && V.pc[r.pc]; if (p && (p.st === 'in' || p.st === 'dmg')) return; // this piece is in stock already, by another entry
+    const it = rtItem(rtPendVal(r)); (it && !it.err ? rd : nm).push(r); });
+  const by = (a, b) => cmp(b.date, a.date) || (b.at || 0) - (a.at || 0);
+  return { nm: nm.sort(by), rd: rd.sort(by) };
+}
+function rtPendKpi(all) {
+  const p = rtPend(all), n = p.nm.length + p.rd.length;
+  return `<button type="button" class="kpi card" id="rtKpiP"><small>Pending stock</small><b class="${n ? 'rtamb' : 'pos'}">${num(n)}</b><span>${num(p.nm.length)} SKU not matched · ${num(p.rd.length)} ready to add</span></button>`;
+}
+function rtPendPane(all) {
+  const ae = document.activeElement, aKey = ae && $('rtBody').contains(ae) && ae.dataset.pvin ? ae.dataset.pvin : ''; // the box being typed in keeps its place across a redraw
+  const p = rtPend(all), q = RT.pq.trim().toLowerCase(), hit = r => !q || (r.awb + ' ' + (r.order || '') + ' ' + (r.sku || '')).toLowerCase().includes(q);
+  const nm = p.nm.filter(hit), rd = p.rd.filter(hit), may = rtMay('e');
+  Object.keys(RT.pt).forEach(k => { if (!p.rd.some(r => r.id === k)) delete RT.pt[k]; }); Object.keys(RT.pv).forEach(k => { if (!p.nm.some(r => r.id === k)) delete RT.pv[k]; });
+  if (!$('rtPq')) { $('rtBody').innerHTML = `<div class="card pad"><div class="head2"><div><h3>Pending stock</h3><p class="note">Good or damaged returns that are not in stock yet. Wrong RTO, wrong item and worn or tried parcels are not listed here.</p></div></div>
+    <div class="rtfil"><label>Search<input id="rtPq" type="search" placeholder="AWB, order ID, SKU" value="${esc(RT.pq)}"></label>${may ? `<label>Stock goes to${rtFacSel('rtPfac')}</label>` : ''}</div>
+    ${may ? '' : '<p class="note">You can see returns but not add them.</p>'}
+    <h3 style="margin-top:14px" id="rtPnmH"></h3><p class="note">The SKU of these parcels is not known. Type the piece ID or SKU, then add the piece to stock.</p>
+    <div class="scroll" tabindex="0"><table id="tRtPnm"><thead><tr><th>Date</th><th>AWB / tracking</th><th>Channel</th><th>Type</th><th>Condition</th><th>Piece ID or SKU</th><th><span class="sr">Actions</span></th></tr></thead><tbody></tbody></table></div></div>
+    <div class="card pad" style="margin-top:12px"><div class="head2"><div><h3 id="rtPrdH"></h3><p class="note">The SKU is known; only the stock entry is missing. Tick the parcels, then press Add all.</p></div>${may ? '<div class="sp"><button type="button" id="rtPselB">Select all</button> <button type="button" class="b-ind" id="rtPall">Add all</button></div>' : ''}</div>
+    <div class="scroll" tabindex="0"><table id="tRtPrd"><thead><tr><th>${may ? '<input type="checkbox" id="rtPsel" aria-label="Select all">' : '<span class="sr">Select</span>'}</th><th>Date</th><th>AWB / tracking</th><th>Channel</th><th>SKU</th><th>Type</th><th>Condition</th><th><span class="sr">Actions</span></th></tr></thead><tbody></tbody></table></div></div>`;
+    if ($('rtPfac') && RT.pfac != null && [...$('rtPfac').options].some(o => o.value === RT.pfac)) $('rtPfac').value = RT.pfac; }
+  const ch = r => rtChip(r.ch, 'c' + RT_CH.indexOf(r.ch)), head = r => `<td>${esc(fD(r.date))}</td><td class="mono">${esc(r.awb)}</td><td>${ch(r)}</td>`;
+  $('rtPnmH').textContent = `SKU not matched · ${num(p.nm.length)}`; $('rtPrdH').textContent = `Ready to add · ${num(p.rd.length)}`;
+  $('tRtPnm').querySelector('tbody').innerHTML = nm.map(r => `<tr>${head(r)}<td>${rtTypeChip(r)}</td><td>${rtCondChip(r)}</td><td>${may ? `<input class="mono" data-pvin="${esc(r.id)}" autocomplete="off" maxlength="60" list="dlSku" placeholder="${esc(pcCode(0))}" value="${esc(RT.pv[r.id] != null ? RT.pv[r.id] : r.sku || '')}" aria-label="Piece ID or SKU for ${esc(r.awb)}">` : rtSku(r)}</td><td>${may ? `<button type="button" class="xs" data-padd="${esc(r.id)}">Add to stock</button>` : ''}</td></tr>`).join('')
+    || `<tr><td colspan="7" class="note">${p.nm.length ? 'Nothing matches.' : 'No parcel is waiting for a SKU.'}</td></tr>`;
+  $('tRtPrd').querySelector('tbody').innerHTML = rd.map(r => `<tr><td>${may ? `<input type="checkbox" data-ptk="${esc(r.id)}"${RT.pt[r.id] ? ' checked' : ''} aria-label="Add ${esc(r.awb)} to stock">` : ''}</td>${head(r)}<td>${esc(r.sku || rtPendVal(r))}</td><td>${rtTypeChip(r)}</td><td>${rtCondChip(r)}</td><td>${may ? `<button type="button" class="xs" data-padd="${esc(r.id)}">Add to stock</button>` : ''}</td></tr>`).join('')
+    || `<tr><td colspan="8" class="note">${p.rd.length ? 'Nothing matches.' : 'No parcel is ready to add.'}</td></tr>`;
+  const tk = rd.filter(r => RT.pt[r.id]).length;
+  if ($('rtPsel')) { $('rtPsel').checked = !!rd.length && tk === rd.length; $('rtPsel').disabled = !rd.length; }
+  if ($('rtPselB')) $('rtPselB').disabled = !rd.length;
+  if ($('rtPall')) $('rtPall').disabled = !tk || rtBusy;
+  cardify($('tRtPnm')); cardify($('tRtPrd'));
+  if (aKey) { const el = $('rtBody').querySelector(`[data-pvin="${CSS.escape(aKey)}"]`); if (el) el.focus({ preventScroll: true }); }
+}
+// One parcel into stock. { ok, msg } when the entry is made, { stop } when nothing can be added now, { err } for this parcel only.
+async function rtPendAdd(id, val, fac) {
+  const r = D.returns[id]; if (!r || rtTxn(r)) return { skip: 1 };
+  if (!rtMay('e')) return { stop: 'You do not have permission for this.' };
+  if (!canS('sret', 'a')) return { stop: 'Scanning a piece back into stock needs the Sales return: Add right. Nothing was saved.' };
+  const item = rtItem(val); if (!item) return { empty: 1 }; if (item.err) return { err: item.err, bad: 1 };
+  if (!fac) return { stop: 'Choose the facility the piece goes back to.', fac: 1 };
+  const doc = { ...strip(r), sku: item.code }; delete doc.txn; if (item.n) doc.pc = item.n; else delete doc.pc; if (item.order && !doc.order) doc.order = String(item.order).slice(0, 80);
+  if (doc.sku !== r.sku || doc.pc !== r.pc || doc.order !== r.order) await put('returns', id, doc); // the SKU that was typed is kept on the return first, as the edit window does
+  const res = await rtStock(doc, item, fac);
+  if (res.err) return { err: 'Return saved, but the piece was not added to stock: ' + res.err };
+  lsSet('erpRtFac', fac); await put('returns', id, { ...strip(D.returns[id] || doc), txn: res.id });
+  return { ok: 1, pending: !!res.pending, msg: res.pending ? 'Saved. The stock entry waits for approval.' : r.cond === 'dmg' ? 'Saved. Piece is in Damaged.' : 'Saved. Piece is back in ' + fac + '.' };
+}
+const rtPendFac = () => $('rtPfac') ? $('rtPfac').value : '';
+async function rtPendOne(id) {
+  if (rtBusy) return; const r = D.returns[id]; if (!r) return;
+  const box = $('rtBody').querySelector(`[data-pvin="${CSS.escape(id)}"]`), val = box ? box.value : rtPendVal(r);
+  rtBusy = true;
+  try { const res = await rtPendAdd(id, val, rtPendFac());
+    if (res.empty) { if (box) box.focus(); } else if (res.stop) { if (res.fac && $('rtPfac')) $('rtPfac').focus(); toast(res.stop); } else if (res.err) { if (res.bad && box) box.select(); toast(res.err); }
+    else if (res.ok) { delete RT.pv[id]; delete RT.pt[id]; toast(res.msg); }
+  } catch (x) { toast(failMsg(x)); } finally { rtBusy = false; refresh(); }
+}
+async function rtPendAll() {
+  if (rtBusy) return; const ids = rtPend(rtAll()).rd.filter(r => RT.pt[r.id]).map(r => r.id); if (!ids.length) return;
+  const fac = rtPendFac(); let ok = 0, wait = 0, fail = 0, why = '';
+  rtBusy = true; $('rtPall').disabled = true;
+  try { for (const id of ids) { const r = D.returns[id], res = await rtPendAdd(id, r ? rtPendVal(r) : '', fac);
+      if (res.stop) { if (res.fac && $('rtPfac')) $('rtPfac').focus(); if (!ok && !wait) { toast(res.stop); return; } fail += 1; why = why || res.stop; break; }
+      if (res.ok) { delete RT.pt[id]; if (res.pending) wait++; else ok++; } else if (res.err) { fail++; why = why || res.err; } }
+    toast([ok || !(wait || fail) ? `${num(ok)} added to stock` : '', wait ? `${num(wait)} wait for approval` : '', fail ? `${num(fail)} not added: ${why}` : ''].filter(Boolean).join(' · '));
+  } catch (x) { toast(failMsg(x)); } finally { rtBusy = false; refresh(); }
+}
+$('rtKpi').addEventListener('click', e => { if (!e.target.closest('#rtKpiP')) return; RT.seg = 'pend'; RT.kf = 1; $('rtBody').innerHTML = ''; refresh(); });
+$('rtBody').addEventListener('click', e => { const g = s => e.target.closest(s);
+  if (g('[data-padd]')) return rtPendOne(g('[data-padd]').dataset.padd);
+  if (g('#rtPall')) return rtPendAll();
+  if (g('#rtPselB')) { const rows = [...$('rtBody').querySelectorAll('[data-ptk]')], all = rows.length && rows.every(x => RT.pt[x.dataset.ptk]); rows.forEach(x => { if (all) delete RT.pt[x.dataset.ptk]; else RT.pt[x.dataset.ptk] = 1; }); return refresh(); } });
+$('rtBody').addEventListener('change', e => { const t = e.target;
+  if (t.dataset.ptk) { if (t.checked) RT.pt[t.dataset.ptk] = 1; else delete RT.pt[t.dataset.ptk]; return refresh(); }
+  if (t.id === 'rtPsel') { $('rtBody').querySelectorAll('[data-ptk]').forEach(x => { if (t.checked) RT.pt[x.dataset.ptk] = 1; else delete RT.pt[x.dataset.ptk]; }); return refresh(); }
+  if (t.id === 'rtPfac') RT.pfac = t.value; });
+$('rtBody').addEventListener('input', e => { const t = e.target; if (t.id === 'rtPq') { RT.pq = t.value; renderTab(); } else if (t.dataset.pvin) RT.pv[t.dataset.pvin] = t.value; });
+$('rtBody').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.pvin) { e.preventDefault(); rtPendOne(e.target.dataset.pvin); } });
 
 function rtFilterRows(all) {
   const q = RT.q.trim().toLowerCase();
