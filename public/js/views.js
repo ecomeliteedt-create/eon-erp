@@ -787,7 +787,7 @@ $('wipe').onclick = async () => { if (!(await confirm2('Delete ALL data?', 'Ever
   // in big batches (200 per request), piece IDs and bill photos too
   window.cfBulk = true;
   try { if (window.cfLoadLogs) await window.cfLoadLogs(); /* R182: the activity log is read before it is wiped (it was empty if not opened) */
-    const ops = []; for (const col of ['txnprice', 'txns', 'costs', 'products', 'po', 'so', 'pay', 'tags', 'inv', 'store', 'storemv', 'returns', 'edp', 'log']) Object.keys(D[col] || {}).forEach(id => ops.push([col, id, null]));
+    const ops = []; for (const col of ['txnprice', 'txns', 'costs', 'products', 'po', 'so', 'pay', 'tags', 'inv', 'store', 'storemv', 'repack', 'returns', 'edp', 'log']) Object.keys(D[col] || {}).forEach(id => ops.push([col, id, null]));
     Object.values(D.txns).forEach(t => { if (t.att) ops.push(['att', t.id, null]); });
     Object.entries(D.edp || {}).forEach(([k, d]) => (d && Array.isArray(d.photos) ? d.photos : []).forEach(n => ops.push(['att', 'edp-' + k + '-' + n, null]))); /* R182: EDP report photos too */
     for (let i = 0; i < ops.length; i += 400) { await putMany(ops.slice(i, i + 400)); toast(`Deleting… ${Math.min(i + 400, ops.length)} of ${ops.length}`); }

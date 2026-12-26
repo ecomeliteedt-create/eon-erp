@@ -18,7 +18,7 @@
 
 const ADMIN_ONLY = new Set(['costs', 'txnprice', 'po', 'pay', 'log', 'seen', 'edp']); // read: admin (and roles that may)
 // Staff may write only these collections, each checked again record by record in rightsClash.
-const STAFF_COLS = new Set(['txns', 'products', 'costs', 'txnprice', 'so', 'po', 'pay', 'tags', 'store', 'storemv', 'att', 'log', 'inv', 'returns', 'edp']);
+const STAFF_COLS = new Set(['txns', 'products', 'costs', 'txnprice', 'so', 'po', 'pay', 'tags', 'store', 'storemv', 'att', 'log', 'inv', 'returns', 'repack', 'edp']);
 // GST state codes (the first two digits of a GSTIN). Same list as the app (js/core.js GST_ST): keep both in step.
 const GST_ST = { 'Jammu and Kashmir': '01', 'Himachal Pradesh': '02', 'Punjab': '03', 'Chandigarh': '04', 'Uttarakhand': '05', 'Haryana': '06', 'Delhi': '07', 'Rajasthan': '08', 'Uttar Pradesh': '09', 'Bihar': '10', 'Sikkim': '11', 'Arunachal Pradesh': '12', 'Nagaland': '13', 'Manipur': '14', 'Mizoram': '15', 'Tripura': '16', 'Meghalaya': '17', 'Assam': '18', 'West Bengal': '19', 'Jharkhand': '20', 'Odisha': '21', 'Chhattisgarh': '22', 'Madhya Pradesh': '23', 'Gujarat': '24', 'Dadra and Nagar Haveli and Daman and Diu': '26', 'Maharashtra': '27', 'Karnataka': '29', 'Goa': '30', 'Lakshadweep': '31', 'Kerala': '32', 'Tamil Nadu': '33', 'Puducherry': '34', 'Andaman and Nicobar Islands': '35', 'Telangana': '36', 'Andhra Pradesh': '37', 'Ladakh': '38' };
 const DMG = 'Damaged', TXN_TYPES = new Set(['in', 'out', 'sret', 'pret', 'tr', 'dmg', 'adj', 'conv']), TXN_ST = new Set(['ok', 'pending', 'cancelled']);
@@ -143,7 +143,7 @@ function rightsOf(o, rd) {
 // before: see, add and edit when the role can enter anything at all, see only when it cannot. '' saved on a role = no access.
 // The entry is not filled into R itself, so it does not change the "can write" and company rules. Same rule in js/core.js (freeRight).
 const FREE_SCR = new Set(['store', 'returns']);
-const freeCol = col => col === 'store' || col === 'storemv' ? 'store' : col === 'returns' ? 'returns' : '';
+const freeCol = col => col === 'store' || col === 'storemv' ? 'store' : col === 'returns' || col === 'repack' /* repacking challans are part of the Returns screen */ ? 'returns' : '';
 const has = (u, k, a) => u.level === 'admin' || !!(u.R && (u.R[k] ?? (FREE_SCR.has(k) ? (u.level === 'view' ? 'v' : 'vae') : '')).includes(a));
 // ---- companies: EON, EDP, Chat, Tasks (Admin = the admin level). Same rule in js/core.js (coSet): keep both in step.
 // A user's companies: the list saved on the user record (ops.cos) when there is one; else derived from the role's rights,
@@ -504,8 +504,16 @@ function rightsClash(u, ops, old, allOps) {
     if (col === 'returns') { // add and correct by the role's rights, only an admin deletes
       if (o.del) return 'Only an admin can delete a return entry';
       // Scanning a piece back writes the return, then the stock entry, then the link between them: the link is part of adding
-      const link = was && !was.txn && o.data && o.data.txn && was.by === u.id && sameRec(was, (({ txn, ...x }) => x)(o.data));
-      if (!has(u, 'returns', was && !link ? 'e' : 'a')) return 'Not allowed: Returns (' + (was && !link ? 'edit' : 'add') + ')';
+      // Repacking: the stock entry made when the piece comes back is linked from the receipt's save (the receiver is often not the one who scanned the parcel)
+      const rpLink = () => allOps.some(x => x.col === 'repack' && !x.del && x.data && Array.isArray(x.data.lines) && Array.isArray(x.data.rcpts) && x.data.lines.some((l, i) => l && l.rid === o.id && x.data.rcpts.some(r => r && Array.isArray(r.tx) && r.tx[i] === o.data.txn)));
+      const link = was && !was.txn && o.data && o.data.txn && sameRec(was, (({ txn, ...x }) => x)(o.data)) && (was.by === u.id || rpLink());
+      if (!has(u, 'returns', was && !link ? 'e' : 'a') && !(link && was.by !== u.id && has(u, 'returns', 'e'))) return 'Not allowed: Returns (' + (was && !link ? 'edit' : 'add') + ')';
+      continue;
+    }
+    if (col === 'repack') { // repacking challans: made with the Returns add right, received back with add or edit; only an admin cancels or deletes
+      if (o.del) return 'Only an admin can delete a repacking challan';
+      if (o.data && o.data.status === 'cancelled' && !(was && was.status === 'cancelled')) return 'Only an admin can cancel a repacking challan';
+      if (!(has(u, 'returns', 'a') || (was && has(u, 'returns', 'e')))) return 'Not allowed: Returns (' + (was ? 'edit' : 'add') + ')';
       continue;
     }
     if (col === 'edp') { // EDP reports: add a new day, edit a saved one; only an admin deletes
@@ -609,6 +617,115 @@ function returnBad(d, was) {
   if (d.amt != null && (typeof d.amt !== 'number' || !isFinite(d.amt) || d.amt < 0 || d.amt > 1e7)) return 'Claim amount must be 0 or more';
   if (!t(d.order, 80) || !t(d.sku, 60) || !t(d.ticket, 40) || !t(d.note, 300) || !t(d.byName, 80) || !t(d.txn, 40)) return 'Text is too long';
   if (d.pc != null && !(Number.isInteger(d.pc) && d.pc > 0 && d.pc < 1e9)) return 'Wrong piece ID';
+  return null;
+}
+// Repacking challan (col 'repack'): worn or tried return parcels sent out to be repacked, and what came back.
+// { no: 'RP-YYMM-NNN', date, unit, status: open | part | closed | cancelled, lines: [{ rid, awb, ch, sku, pc, sent, back }],
+//   rcpts: [{ date, fac, n: [pieces back per line], tx: [stock entry id per line, or ''], by, byName, at }] }
+// After it is saved only three things may happen: a receipt is added, a receipt's stock entry is linked, or an admin cancels it
+// (only while it has no receipt). The status and each line's "back" count are worked out here, not taken from the device.
+// c: { today (India's date), facs, lockDate, admin, ret: id => the saved return, uid, now }
+const RP_NO = /^RP-\d{4}-\d{3,6}$/, RP_AWB = /^[A-Za-z0-9_\-]{4,40}$/;
+function repackBad(d, was, c) {
+  const str = (v, n) => v == null || (typeof v === 'string' && v.length <= n), int = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
+  if (was && was.status === 'cancelled') return 'This repacking challan is cancelled. It cannot be changed.';
+  if (typeof d.no !== 'string' || !RP_NO.test(d.no)) return 'Wrong challan number: it is given as RP-YYMM-NNN';
+  if (typeof d.date !== 'string' || !dateOk(d.date)) return 'Wrong date';
+  if (d.no.slice(3, 7) !== d.date.slice(2, 4) + d.date.slice(5, 7)) return 'The challan number does not fit its date';
+  if (typeof d.unit !== 'string' || !d.unit.trim() || d.unit.length > 40) return 'Enter the repacking unit (up to 40 letters)';
+  if (!str(d.note, 300) || !str(d.byName, 80) || !str(d.cancelReason, 200)) return 'Text is too long';
+  if (d.status != null && !['open', 'part', 'closed', 'cancelled'].includes(d.status)) return 'Unknown status';
+  if (!Array.isArray(d.lines) || !d.lines.length || d.lines.length > 200) return 'Add 1 to 200 return parcels to the challan';
+  const seen = new Set();
+  for (const l of d.lines) {
+    if (!l || typeof l !== 'object' || Array.isArray(l)) return 'Bad challan line';
+    if (typeof l.rid !== 'string' || !ID_RE.test(l.rid) || l.rid.length > 60) return 'Bad challan line';
+    if (seen.has(l.rid)) return 'A return parcel is on this challan twice'; seen.add(l.rid);
+    if (typeof l.awb !== 'string' || !RP_AWB.test(l.awb)) return 'AWB / tracking number: 4 to 40 letters or digits';
+    if (!RET_CH.has(l.ch)) return 'Choose the channel';
+    if (!str(l.sku, 60)) return 'Text is too long';
+    if (l.pc != null && !int(l.pc, 1, 1e9 - 1)) return 'Wrong piece ID';
+    if (!int(l.sent, 1, 999)) return 'Pieces sent must be a whole number from 1 to 999';
+    if (l.pc != null && l.sent !== 1) return 'A parcel with a piece ID is one piece';
+    if (l.back != null && !int(l.back, 0, 999)) return 'Received back must be a whole number, 0 or more';
+  }
+  if (d.rcpts != null && (!Array.isArray(d.rcpts) || d.rcpts.length > 200)) return 'Bad receipts';
+  const rc = d.rcpts || [], wr = (was && was.rcpts) || [];
+  if (!was) { // a new challan
+    if (d.date > c.today) return 'The date is in the future';
+    if (rc.length || d.status === 'cancelled') return 'A new repacking challan has no receipt yet';
+    for (const l of d.lines) {
+      const r = c.ret(l.rid);
+      if (!r || String(r.awb || '').toUpperCase() !== l.awb.toUpperCase()) return 'Return ' + l.awb + ' was not found. Refresh and try again.';
+      if (r.cond !== 'worn') return 'Return ' + l.awb + ' is not marked “Worn or tried”: only those go to repacking';
+      if (r.type === 'wrong') return 'Return ' + l.awb + ' is a Wrong RTO: it goes back to the courier, not to repacking';
+      if (r.txn) return 'Return ' + l.awb + ' is already in stock';
+      if (r.pc != null && l.sent !== 1) return 'A parcel with a piece ID is one piece';
+      l.awb = r.awb; l.ch = RET_CH.has(r.ch) ? r.ch : l.ch; l.sku = typeof r.sku === 'string' ? r.sku : ''; if (r.pc != null) l.pc = r.pc; else delete l.pc; // what the parcel is comes from the saved return
+      l.back = 0;
+    }
+    d.rcpts = []; d.status = 'open'; d.at = c.now;
+    return null;
+  }
+  // a saved challan: its number, date, unit and lines stay as they are
+  const head = x => JSON.stringify([x.no, x.date, x.unit, x.note || '', (x.lines || []).map(l => [l.rid, l.awb, l.ch, l.sku || '', l.pc ?? null, l.sent])]);
+  if (head(was) !== head(d)) return 'A saved repacking challan cannot be changed: only pieces received back can be added. An admin can cancel it while nothing is received.';
+  if (rc.length < wr.length) return 'A saved receipt cannot be removed. To take the pieces out of stock, cancel the stock entry in Stock → Sales returns.';
+  d.at = was.at; if (was.byName != null) d.byName = was.byName; else delete d.byName; // who made it and when stay
+  const n = d.lines.length;
+  for (let i = 0; i < rc.length; i++) {
+    const r = rc[i], w = wr[i];
+    if (!r || typeof r !== 'object' || Array.isArray(r)) return 'Bad receipt';
+    if (!Array.isArray(r.n) || r.n.length !== n || r.n.some(v => !int(v, 0, 999))) return 'Received back must be a whole number, 0 or more';
+    if (r.tx != null && (!Array.isArray(r.tx) || r.tx.length !== n || r.tx.some((t, k) => typeof t !== 'string' || (t !== '' && (!ID_RE.test(t) || t.length > 40 || !r.n[k]))))) return 'Bad stock entry link';
+    if (w) { // an older receipt: only its stock entry links may be filled in
+      const k = x => JSON.stringify([x.date, x.fac, x.n, x.by ?? null, x.byName || '', x.at ?? null]);
+      if (k(w) !== k(r)) return 'A saved receipt cannot be changed. To take the pieces out of stock, cancel the stock entry in Stock → Sales returns.';
+      continue;
+    }
+    if (typeof r.date !== 'string' || !dateOk(r.date)) return 'Wrong receipt date';
+    if (r.date > c.today) return 'The receipt date is in the future';
+    if (r.date < d.date) return 'The receipt date cannot be before the challan date';
+    if (c.lockDate && !c.admin && r.date <= c.lockDate) return 'Entries up to ' + c.lockDate + ' are locked by the admin';
+    if (typeof r.fac !== 'string' || !r.fac.trim() || r.fac.length > 80) return 'Choose the facility the pieces go to';
+    if (Array.isArray(c.facs) && c.facs.length && !c.facs.includes(r.fac)) return 'Facility ' + r.fac + ' is not in your list. Choose one from the list.';
+    if (!str(r.byName, 80)) return 'Text is too long';
+    if (!r.n.some(v => v > 0)) return 'Enter how many pieces came back';
+    r.by = c.uid; r.at = c.now; if (!Array.isArray(r.tx)) r.tx = r.n.map(() => '');
+  }
+  let sent = 0, back = 0;
+  for (let k = 0; k < n; k++) { const b = rc.reduce((a, r) => a + r.n[k], 0), l = d.lines[k];
+    if (b > l.sent) return 'More pieces received back than were sent for ' + l.awb + ' (' + b + ' of ' + l.sent + ')';
+    l.back = b; sent += l.sent; back += b; }
+  if (d.status === 'cancelled') {
+    if (!c.admin) return 'Only an admin can cancel a repacking challan';
+    if (wr.length || rc.length) return 'This challan has pieces received back: it cannot be cancelled. Cancel the stock entries in Stock → Sales returns if the receipt was wrong.';
+    d.cancelledBy = c.uid; d.cancelledAt = c.now;
+    return null;
+  }
+  d.status = back >= sent ? 'closed' : back > 0 ? 'part' : 'open';
+  return null;
+}
+// Two challans may not share a number, and a return parcel is on one challan only (a cancelled challan frees its parcels).
+// Returns the text of the clash, or null. ops.rpNos / ops.rpRids: what the save checks again inside itself.
+async function repackClash(env, ops, old) {
+  const ups = ops.filter(o => o.col === 'repack' && !o.del && o.data && o.data.status !== 'cancelled'); if (!ups.length) return null;
+  const mine = new Set(ops.filter(o => o.col === 'repack').map(o => String(o.id))), nos = {}, rids = {};
+  for (const o of ups) {
+    const was = old[o.col + '|' + o.id], isNew = !(was && !was.deleted);
+    const n = String(o.data.no || '').trim().toLowerCase();
+    if (isNew || String(was.d.no || '').trim().toLowerCase() !== n) { if (nos[n] && nos[n] !== o.id) return 'duplicate_no: number ' + o.data.no + ' is already used. Change the number and save again.'; nos[n] = o.id; }
+    if (isNew) for (const l of o.data.lines || []) { if (rids[l.rid] && rids[l.rid] !== o.id) return 'on_challan: return ' + l.awb + ' is on two challans in this save.'; rids[l.rid] = o.id; }
+  }
+  ops.rpNos = Object.keys(nos); ops.rpRids = Object.keys(rids);
+  if (ops.rpNos.length) {
+    const { results } = await env.DB.prepare("SELECT id, json_extract(data,'$.no') AS no FROM docs WHERE col='repack' AND deleted=0 AND lower(trim(json_extract(data,'$.no'))) IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ops.rpNos)).all();
+    const hit = (results || []).find(r => !mine.has(String(r.id))); if (hit) return 'duplicate_no: number ' + hit.no + ' is already used. Change the number and save again.';
+  }
+  if (ops.rpRids.length) {
+    const { results } = await env.DB.prepare("SELECT d.id AS id, json_extract(d.data,'$.no') AS no, json_extract(j.value,'$.awb') AS awb FROM docs d, json_each(d.data,'$.lines') j WHERE d.col='repack' AND d.deleted=0 AND COALESCE(json_extract(d.data,'$.status'),'open') != 'cancelled' AND json_extract(j.value,'$.rid') IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ops.rpRids)).all();
+    const hit = (results || []).find(r => !mine.has(String(r.id))); if (hit) return 'on_challan: return ' + hit.awb + ' is already on repacking challan ' + hit.no + '.';
+  }
   return null;
 }
 function storeMvBad(d) {
@@ -840,7 +957,8 @@ async function write(u, env, request) {
   const keys = new Set(ops.map(o => o.col + '|' + o.id));
   ops.forEach(o => { if (o.col === 'att' && EDP_ATT.test(o.id)) keys.add('edp|' + edpOfAtt(o.id)); });
   ops.forEach(o => { if (o.col === 'att') keys.add('txns|' + o.id); if (o.col === 'txns') { keys.add('txnprice|' + o.id); keys.add('inv|' + o.id); /* the issued-invoice check below never saw the invoice: it was not read */ } if (o.col === 'txnprice') keys.add('txns|' + o.id); });
-  if (ops.some(o => ['txns', 'txnprice', 'po', 'so', 'pay', 'storemv', 'returns', 'inv', 'edp'].includes(o.col))) keys.add('settings|main'); // po/so: the facility list (T31)
+  if (ops.some(o => ['txns', 'txnprice', 'po', 'so', 'pay', 'storemv', 'returns', 'repack', 'inv', 'edp'].includes(o.col))) keys.add('settings|main'); // po/so: the facility list (T31)
+  ops.forEach(o => { if (o.col === 'repack' && !o.del && Array.isArray(o.data.lines)) o.data.lines.slice(0, 200).forEach(l => { if (l && typeof l.rid === 'string' && ID_RE.test(l.rid)) keys.add('returns|' + l.rid); }); }); // the return parcels of a repacking challan
   ops.forEach(o => { if (o.col === 'storemv' && !o.del && typeof o.data.item === 'string' && ID_RE.test(o.data.item)) keys.add('store|' + o.data.item); }); // b1.9: the item of a store entry
   if (!money) ops.forEach(o => { if ((o.col === 'txns' || o.col === 'so') && !o.del && Array.isArray(o.data.lines)) o.data.lines.forEach(l => { if (typeof l.pid === 'string' && ID_RE.test(l.pid)) keys.add('products|' + l.pid); }); }); // sale prices for the lines below
   const old = {};
@@ -913,6 +1031,8 @@ async function write(u, env, request) {
       const t = O('txns|' + o.id), wp = O('txnprice|' + o.id);
       if (t && t.date && t.date <= lockDate && (o.del || JSON.stringify([(wp || {}).rates || {}, +(wp || {}).extra || 0]) !== JSON.stringify([o.data.rates || {}, +o.data.extra || 0]))) return fail(403, 'permission_denied', 'Entries up to ' + lockDate + ' are locked by the admin');
       continue; }
+    if (o.col === 'repack') { const w = O('repack|' + o.id); // a challan in a locked period can still take pieces back (the receipt has its own date, checked in repackBad); it cannot be made, cancelled or deleted
+      if (!o.same && (!w || o.del || o.data.status === 'cancelled') && [w && w.date, !o.del && o.data.date].some(x => x && String(x) <= lockDate)) return fail(403, 'permission_denied', 'Entries up to ' + lockDate + ' are locked by the admin'); continue; }
     if (['pay', 'po', 'so', 'storemv', 'returns', 'inv', 'edp'].includes(o.col)) { const w = O(o.col + '|' + o.id), nd = o.del ? null : o.data; // other accounting records: locked by their date too
       if (!o.same && [w && w.date, nd && nd.date].some(x => x && String(x) <= lockDate)) return fail(403, 'permission_denied', 'Entries up to ' + lockDate + ' are locked by the admin'); continue; }
     if (o.col !== 'txns') continue; const was = O('txns|' + o.id), d = o.del ? null : o.data;
@@ -937,6 +1057,8 @@ async function write(u, env, request) {
       }
     }
   }
+  // A repacking challan is deleted only after it is cancelled (its parcels are free again then); the delete itself is for admins (rightsClash).
+  if (!bulk) for (const o of ops) { if (o.col !== 'repack' || !o.del) continue; const w = O('repack|' + o.id); if (w && w.status !== 'cancelled') return fail(400, 'invalid_argument', 'Cancel this repacking challan first. A challan with pieces received back cannot be deleted.'); }
   const needCost = new Set(); // products whose buy price a staff entry without prices needs
   for (const o of ops) {
     if (o.del || o.same) continue;
@@ -944,7 +1066,7 @@ async function write(u, env, request) {
     if (col === 'settings' && o.id === 'brand' && typeof d.logo === 'string' && d.logo.startsWith('/api/logo')) d.logo = (was && was.logo) || ''; // P15: the app holds a link, not the picture
     // Who made it comes from the sign-in, not from the device. The time of an activity-log line is the server's time (not the device's).
     if (col === 'log' && !bulk) { if (typeof d.act !== 'string' || d.act.length > 300 || (d.qty != null && typeof d.qty !== 'number')) return fail(400, 'invalid_argument', 'Bad activity-log entry'); d.at = now; }
-    if (['txns', 'po', 'so', 'pay', 'log', 'storemv', 'inv', 'returns', 'edp'].includes(col) && !(bulk && d.by)) {
+    if (['txns', 'po', 'so', 'pay', 'log', 'storemv', 'inv', 'returns', 'repack', 'edp'].includes(col) && !(bulk && d.by)) {
       if (was) { d.by = was.by || d.by || u.id; d.op = was.op ?? d.op ?? null; if (col !== 'log') d.editedBy = u.id; }
       else { d.by = u.id; d.op = u.op === 'dev' ? null : u.op; }
     }
@@ -1005,6 +1127,7 @@ async function write(u, env, request) {
     }
     if (!bulk && (col === 'po' || col === 'so')) { const bad = orderFieldsBad(d, was, (O('settings|main') || {}).facs); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'returns') { const bad = returnBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
+    if (col === 'repack' && !bulk) { const S0 = O('settings|main') || {}; const bad = repackBad(d, was, { today: new Date(now + 19800000).toISOString().slice(0, 10), facs: S0.facs, lockDate: String(S0.lockDate || ''), admin: u.level === 'admin', ret: id => O('returns|' + id), uid: u.id, now }); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'edp' && !bulk) { const bad = edpBad(d, o.id) || (u.level !== 'admin' && (!was || was.date !== d.date) && d.date > new Date(now + 19800000).toISOString().slice(0, 10) ? 'The date is in the future' : null); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'att' && EDP_ATT.test(o.id) && !bulk) { // a photo of an EDP report: a small picture, and its report is saved (or is in this save) and lists it
       const rid = edpOfAtt(o.id), slot = +o.id.slice(-1), rep = (ops.find(x => x.col === 'edp' && x.id === rid && !x.del) || {}).data || O('edp|' + rid);
@@ -1080,7 +1203,8 @@ async function write(u, env, request) {
     accLog.push({ id: 'lacc' + hex(crypto.getRandomValues(new Uint8Array(8))), data: { act: ('Company access of ' + String(d.name || o.id).slice(0, 60) + ': ' + (before ? txt(before) + ' → ' : 'set to ') + txt(after)).slice(0, 300), qty: 0, by: u.id, op: u.op === 'dev' ? null : u.op, at: now, kind: 'access', whom: o.id, before: before || [], after } });
   }
   if (!bulk) {
-    const [dup, nd, aw] = await Promise.all([codeClash(env, ops), noClash(env, ops, old), awbClash(env, ops)]);
+    const [dup, nd, aw, rpc] = await Promise.all([codeClash(env, ops), noClash(env, ops, old), awbClash(env, ops), repackClash(env, ops, old)]);
+    if (rpc) return fail(400, 'invalid_argument', rpc);
     if (dup) return fail(400, 'invalid_argument', 'duplicate_code: item code “' + dup + '” is already used by another product');
     if (nd) return fail(400, 'invalid_argument', 'duplicate_no: number ' + nd + ' is already used. Change the number and save again.');
     if (aw) return fail(400, 'invalid_argument', 'duplicate_awb: AWB / tracking number ' + aw + ' is already used by another return.');
@@ -1130,6 +1254,8 @@ async function write(u, env, request) {
   if (!bulk && ops.sguard && ops.sguard.length) post.push(guardStmt(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col='storemv' AND deleted=0 AND json_extract(data,'$.item') IN (SELECT value FROM json_each(?)) GROUP BY json_extract(data,'$.item') HAVING SUM(CASE WHEN json_extract(data,'$.type')='use' THEN -1 ELSE 1 END * CAST(json_extract(data,'$.qty') AS INTEGER)) < 0) THEN ${GUARD} END`, [JSON.stringify(ops.sguard)]));
   if (!bulk && ops.newNos && ops.newNos.length) post.push(guardStmt(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col IN ('txns','po','so') AND deleted=0 AND lower(trim(json_extract(data,'$.no'))) IN (SELECT value FROM json_each(?)) GROUP BY lower(trim(json_extract(data,'$.no'))) HAVING count(*) > 1) THEN ${GUARD} END`, [JSON.stringify(ops.newNos)]));
   if (!bulk && ops.newCodes && ops.newCodes.length) post.push(guardStmt(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col='products' AND deleted=0 AND lower(trim(json_extract(data,'$.code'))) IN (SELECT value FROM json_each(?)) GROUP BY lower(trim(json_extract(data,'$.code'))) HAVING count(*) > 1) THEN ${GUARD} END`, [JSON.stringify(ops.newCodes)]));
+  if (!bulk && ops.rpNos && ops.rpNos.length) post.push(guardStmt(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs WHERE col='repack' AND deleted=0 AND lower(trim(json_extract(data,'$.no'))) IN (SELECT value FROM json_each(?)) GROUP BY lower(trim(json_extract(data,'$.no'))) HAVING count(*) > 1) THEN ${GUARD} END`, [JSON.stringify(ops.rpNos)]));
+  if (!bulk && ops.rpRids && ops.rpRids.length) post.push(guardStmt(`SELECT CASE WHEN EXISTS (SELECT 1 FROM docs d, json_each(d.data,'$.lines') j WHERE d.col='repack' AND d.deleted=0 AND COALESCE(json_extract(d.data,'$.status'),'open') != 'cancelled' AND json_extract(j.value,'$.rid') IN (SELECT value FROM json_each(?)) GROUP BY json_extract(j.value,'$.rid') HAVING count(*) > 1) THEN ${GUARD} END`, [JSON.stringify(ops.rpRids)]));
   for (const o of ops) {
     const col = o.col, id = o.id;
     if (o.del) {
@@ -1164,6 +1290,7 @@ async function write(u, env, request) {
     const [dup, nd] = await Promise.all([codeClash(env, ops), noClash(env, ops, old)]); // the saved records, as the first checks saw them
     if (dup) return fail(400, 'invalid_argument', 'duplicate_code: item code “' + dup + '” is already used by another product');
     if (nd) return fail(400, 'invalid_argument', 'duplicate_no: number ' + nd + ' is already used. Change the number and save again.');
+    const rpc = await repackClash(env, ops, old); if (rpc) return fail(400, 'invalid_argument', rpc);
     const sc = await stockClash(env, ops); if (sc) return fail(400, 'invalid_argument', 'no_stock: ' + sc);
     const st = await storeClash(env, ops, old); if (st) return fail(400, 'invalid_argument', st);
     // T35: the guards are checked again on the saved data (nothing of the save was written): a guard that fires is a conflict, anything else is damage
@@ -1172,7 +1299,7 @@ async function write(u, env, request) {
     return json({ error: { code: 'aborted', message: 'Someone else saved at the same moment. Close it, open it again and redo your change.' } }, 409);
   }
   // the records as saved (the server may have filled in who / status / rates), so the device shows the same
-  const saved = ops.filter(o => !o.del && ['txns', 'po', 'so', 'pay', 'log', 'storemv', 'inv', 'returns', 'edp'].concat(money ? ['txnprice'] : []).includes(o.col)).map(o => [o.col, o.id, money ? o.data : JSON.parse(hideMoney(o.col, JSON.stringify(o.data), u))]); // b1.2: no rates back to a user without "see prices"
+  const saved = ops.filter(o => !o.del && ['txns', 'po', 'so', 'pay', 'log', 'storemv', 'inv', 'returns', 'repack', 'edp'].concat(money ? ['txnprice'] : []).includes(o.col)).map(o => [o.col, o.id, money ? o.data : JSON.parse(hideMoney(o.col, JSON.stringify(o.data), u))]); // b1.2: no rates back to a user without "see prices"
   return json({ ok: true, seq: res[res.length - 1].results[0].m, at: now, saved });
 }
 

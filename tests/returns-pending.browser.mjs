@@ -88,7 +88,7 @@ let SKU = '';
   check('card: a real button titled Pending stock', !!c && c.tag === 'BUTTON' && c.title === 'Pending stock', c);
   check('card: 5 pending (Wrong RTO, Wrong item, Worn or tried not counted)', c && c.n === '5' && !/pos/.test(c.cls), c);
   check('card: small line 2 SKU not matched · 3 ready to add', c && c.sub === '2 SKU not matched · 3 ready to add', c);
-  check('1440: six cards on one line', (await kpiRows(p)) === 1 && (await p.evaluate(() => document.querySelectorAll('#rtKpi > *').length)) === 6);
+  check('1440: seven cards on one line (Pending stock, and At repacking since the repacking release)', (await kpiRows(p)) === 1 && (await p.evaluate(() => document.querySelectorAll('#rtKpi > *').length)) === 7);
   check('1440: the card looks like the others (same size, font and border)', await p.evaluate(() => { const k = [...document.querySelectorAll('#rtKpi > *')], a = k[0], b = document.getElementById('rtKpiP'), s = e => { const c = getComputedStyle(e); return [c.borderRadius, c.borderTopWidth, c.backgroundColor, c.paddingLeft, c.paddingTop, c.boxShadow].join('|'); }, f = (e, q) => { const c = getComputedStyle(e.querySelector(q)); return [c.fontSize, c.fontWeight, c.fontFamily, q === 'b' ? '' : c.color].join('|'); };
     return s(a) === s(b) && ['small', 'b', 'span'].every(q => f(a, q) === f(b, q)) && a.offsetHeight === b.offsetHeight; }));
   check('1440: no sideways scroll', await noOverflow(p));
@@ -124,7 +124,7 @@ let SKU = '';
 }
 { // 1366 px
   const p = await openAs('admin', 1366, 800);
-  check('1366: six cards on one line, no sideways scroll', (await kpiRows(p)) === 1 && await noOverflow(p), await kpiRows(p));
+  check('1366: the cards on one line, no sideways scroll', (await kpiRows(p)) === 1 && await noOverflow(p), await kpiRows(p));
   check('1366: the number is not shrunk (28 px like the other cards)', await p.evaluate(() => getComputedStyle(document.querySelector('#rtKpiP b')).fontSize === '28px' && getComputedStyle(document.querySelector('#rtKpi > div b')).fontSize === '28px'));
   check('1366: no card text is cut', await p.evaluate(() => [...document.querySelectorAll('#rtKpi > * > *')].every(e => e.scrollWidth <= e.clientWidth + 1)));
   await shot(p, 'top-1366');
@@ -151,7 +151,7 @@ let SKU = '';
 { // phone 390 px, then Add all
   const p = await openAs('admin', 390, 844);
   check('390: no sideways scroll on the Returns top', await noOverflow(p));
-  check('390: the cards sit two in a row', await p.evaluate(() => { const k = [...document.querySelectorAll('#rtKpi > *')]; return k.length === 6 && k[0].offsetTop === k[1].offsetTop && k[2].offsetTop > k[0].offsetTop && k.every(e => e.getBoundingClientRect().right <= 391); }));
+  check('390: the cards sit two in a row', await p.evaluate(() => { const k = [...document.querySelectorAll('#rtKpi > *')]; return k.length === 7 && k[0].offsetTop === k[1].offsetTop && k[2].offsetTop > k[0].offsetTop && k.every(e => e.getBoundingClientRect().right <= 391); }));
   await shot(p, 'top-390');
   await p.evaluate(() => document.getElementById('rtKpiP').click()); await p.waitForTimeout(600);
   check('390: the list has no sideways scroll', await noOverflow(p));
