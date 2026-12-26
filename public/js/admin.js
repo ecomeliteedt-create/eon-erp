@@ -34,13 +34,15 @@ $('lockBtn').onclick = lockNow; $('outBtn').onclick = lockNow; /* P11 */
 let lastAct = Date.now(), actSaved = 0;
 const saveAct = () => { if (lastAct - actSaved > 5000) { actSaved = lastAct; try { localStorage.setItem('erpLastAct', String(lastAct)); } catch (e) {} } };
 ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev => addEventListener(ev, () => { lastAct = Date.now(); saveAct(); }, { capture: true, passive: true }));
-HOOKS.push(() => { if (booting) return; /* only once the settings are loaded */ const m = Math.max(0, +SET().idle || 0); try { if (localStorage.getItem('erpIdle') !== String(m)) localStorage.setItem('erpIdle', String(m)); } catch (e) {} });
+HOOKS.push(() => { if (booting) return; /* only once the settings are loaded */ const m = idleLimit(); try { if (localStorage.getItem('erpIdle') !== String(m)) localStorage.setItem('erpIdle', String(m)); } catch (e) {} });
+// minutes before the auto sign-out: never under 1 hour, 0 = off (same rule as cf-shim.js, which is not loaded without the server)
+function idleLimit() { const v = SET().idle; return window.cfIdleMin ? window.cfIdleMin(v) : Math.max(0, +v || 0) && Math.max(60, +v); }
 let idleDone = false;
 function idleCheck() {
-  const m = Math.max(0, +SET().idle || 0); if (!m || !ready || idleDone) return;
+  const m = idleLimit(); if (!m || !ready || idleDone) return;
   let la = lastAct; try { la = Math.max(la, +localStorage.getItem('erpLastAct') || 0); } catch (e) {} // used in another tab
   if (Date.now() - la <= m * 60000) return;
-  idleDone = true; if (window.cfIdleOut) window.cfIdleOut(m); else { lockNow(); toast('Locked after ' + m + ' minutes without use.'); idleDone = false; }
+  idleDone = true; if (window.cfIdleOut) window.cfIdleOut(m); else { lockNow(); toast('Locked after ' + (window.cfIdleText ? window.cfIdleText(m) : m + ' minutes') + ' without use.'); idleDone = false; }
 }
 setInterval(idleCheck, 10000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) idleCheck(); }); // back from another app or sleep: check at once
@@ -117,7 +119,7 @@ VIEWS.admin = () => {
   if (admSeg === 'roles') drawRoles();
   if (admSeg === 'chk') drawCheck();
   if (admSeg === 'set') drawLogoSet();
-  if (admSeg === 'set' && !setDirty) { const s = SET(); Object.entries(SETF).forEach(([el, [k, d]]) => { const x = $(el); if (x.type === 'checkbox') x.checked = s[k] != null ? !!s[k] : d; else x.value = s[k] ?? d; }); }
+  if (admSeg === 'set' && !setDirty) { const s = SET(); Object.entries(SETF).forEach(([el, [k, d]]) => { const x = $(el); if (x.type === 'checkbox') x.checked = s[k] != null ? !!s[k] : d; else x.value = k === 'idle' ? idleLimit() : s[k] ?? d; }); }
   if (admSeg === 'act') {
     const act = [];
     V.txns.forEach(t => { const q = (t.lines || []).reduce((a, l) => a + Math.abs(+l.qty || 0), 0), w = TYPE[t.type].n.toLowerCase();
@@ -160,7 +162,7 @@ $('setForm').onsubmit = async e => {
   if (data.gstin && data.state && GST_ST[data.state] && data.gstin.slice(0, 2) !== GST_ST[data.state]) return $('sErr').textContent = `This GSTIN is for state code ${data.gstin.slice(0, 2)}, but ${data.state} is ${GST_ST[data.state]}.`;
   if (!stateOk(data.state)) return $('sErr').textContent = 'Choose the state from the list.';
   if (data.gst != null && !(data.gst >= 0 && data.gst <= 40)) return $('sErr').textContent = 'Default GST % must be between 0 and 40.';
-  if (data.idle != null && !(data.idle >= 0 && data.idle <= 1440 && Number.isInteger(data.idle))) return $('sErr').textContent = 'Auto sign-out must be whole minutes between 0 and 1440 (0 = off).';
+  if (data.idle != null && !(Number.isInteger(data.idle) && (data.idle === 0 || (data.idle >= 60 && data.idle <= 1440)))) return $('sErr').textContent = 'Auto sign-out must be 0 (off) or whole minutes from 60 (1 hour) to 1440.';
   if (data.gstLim != null && !(data.gstLim > 0)) return $('sErr').textContent = 'The GST price limit must be more than 0 (leave it empty for 2500).'; /* b4.24: 0 was saved but worked as 2500 */
   try { await put('settings', 'main', data); setDirty = false; logIt('Changed company settings'); toast('Settings saved'); } catch (x) { $('sErr').textContent = failMsg(x); }
 };
