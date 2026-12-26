@@ -132,6 +132,7 @@ function checkSetting(k, raw) {
   if (d[0] === 'bool') return raw === true || raw === 1 || raw === '1' ? 1 : 0;
   if (d[0] === 'one') { if (!d[1].includes(String(raw))) throw err(400, d[2] + ': choose ' + d[1].join(' or ')); return String(raw); }
   if (d[0] === 'str') { const v = String(raw == null ? '' : raw).trim().toUpperCase(); if (!/^[0-9A-Z]{1,10}$/.test(v)) throw err(400, 'Section must be letters and digits (e.g. 194C)'); return v; }
+  if (raw === '' || (typeof raw === 'string' && !raw.trim())) throw err(400, d[3] + ' is needed'); // a blank box is not 0
   const v = Number(raw); if (!Number.isSafeInteger(v) || v < d[1] || v > d[2]) throw err(400, d[3] + ' is out of range (' + d[1] + ' to ' + d[2] + ')'); return v;
 }
 async function rulesGet(c) {
@@ -169,7 +170,7 @@ async function rulesAddTds(c) {
   const b = c.body, code = V.str(b, 'code', { req: true, max: 10, label: 'Section' }).toUpperCase();
   if (!/^[0-9A-Z]{1,10}$/.test(code)) throw err(400, 'Section must be letters and digits (e.g. 194C)');
   const row = { id: newId('tr'), kind: 'tds', code, name: V.str(b, 'name', { max: 120 }) || null,
-    rate_ind_bp: V.int(b, 'rate_ind_bp', { max: 10000, label: 'Rate for individual / HUF' }), rate_other_bp: V.int(b, 'rate_other_bp', { max: 10000, label: 'Rate for others' }),
+    rate_ind_bp: V.int(b, 'rate_ind_bp', { req: true, max: 10000, label: 'Rate for individual / HUF' }), rate_other_bp: V.int(b, 'rate_other_bp', { req: true, max: 10000, label: 'Rate for others' }),
     threshold_single: V.int(b, 'threshold_single', { max: 1e12, label: 'Single bill threshold' }), threshold_year: V.int(b, 'threshold_year', { max: 1e12, label: 'Yearly threshold' }),
     from_date: V.date(b, 'from_date', { req: true, label: 'Applies from' }), active: 1 };
   // one rate per section per start date (two rates from the same day would be ambiguous)
