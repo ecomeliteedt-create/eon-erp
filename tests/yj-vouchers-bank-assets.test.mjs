@@ -268,7 +268,7 @@ await test('assets: sale below WDV posts the loss; the asset is closed', async (
   eq(r.status, 200); eq(r.body.gain_loss, -150000);
   const v = yj.q1("SELECT voucher_id FROM yj_asset_links WHERE asset_id=? AND kind='sale'", asset1);
   glBal(v.voucher_id);
-  eq(ledgerDr(BANK, v.voucher_id).dr, 700000); eq(ledgerDr(core.LED.DEPRECIATION, v.voucher_id).dr, 150000); eq(ledgerDr(core.LED.FIXED_ASSETS, v.voucher_id).cr, 850000);
+  eq(ledgerDr(BANK, v.voucher_id).dr, 700000); eq(ledgerDr(core.LED.LOSS_SALE, v.voucher_id).dr, 150000); eq(ledgerDr(core.LED.DEPRECIATION, v.voucher_id).dr, 0); eq(ledgerDr(core.LED.FIXED_ASSETS, v.voucher_id).cr, 850000);
   eq(yj.q1('SELECT status FROM yj_assets WHERE id=?', asset1).status, 'sold');
   eq((await api('POST', 'assets/' + asset1 + '/dispose', { kind: 'scrapped', date: D2 })).status, 409);
 });
@@ -278,7 +278,7 @@ await test('assets: scrapping posts the whole WDV as loss; the sale voucher cann
   const s = await api('POST', 'assets/' + asset2 + '/dispose', { kind: 'scrapped', date: D2 });
   eq(s.status, 200); eq(s.body.wdv, 200000);
   const v = yj.q1("SELECT voucher_id FROM yj_asset_links WHERE asset_id=? AND kind='scrap'", asset2);
-  glBal(v.voucher_id); eq(ledgerDr(core.LED.DEPRECIATION, v.voucher_id).dr, 200000);
+  glBal(v.voucher_id); eq(ledgerDr(core.LED.DEPRECIATION, v.voucher_id).dr, 0); eq(ledgerDr(core.LED.LOSS_SALE, v.voucher_id).dr, 200000);
   const pv = yj.q1("SELECT voucher_id FROM yj_asset_links WHERE asset_id=? AND kind='purchase'", asset2);
   eq((await api('POST', 'vouchers/' + pv.voucher_id + '/cancel', {})).status, 409);
   eq((await api('PUT', 'vouchers/' + pv.voucher_id, { date: D1, narration: 'x', lines: [{ ledger_id: core.LED.BANK, dr: 1, cr: 0 }, { ledger_id: core.LED.SALES, dr: 0, cr: 1 }] })).status, 409);

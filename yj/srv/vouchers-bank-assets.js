@@ -9,7 +9,7 @@
    Expense  : Dr expense ledger (taxable) + input GST; Cr paid-from bank/cash, or Cr Creditors + party (a payable bill), and Cr TDS Payable.
    Bank rows: Receipt / Payment (party, bills settled oldest first), Contra (bank or cash ledger), Expense / Journal (other ledger).
    Fixed assets: purchase = journal (Dr Fixed Assets, Cr bank/cash); depreciation = journal per FY (Dr Depreciation, Cr Fixed Assets);
-   sale / scrap = journal (bank Dr, Fixed Assets Cr the written-down value, loss on Depreciation, gain on Suspense). */
+   sale / scrap = journal (bank Dr, Fixed Assets Cr the written-down value, loss on L_LOSS_SALE, gain on L_GAIN_SALE; scrap writes off the whole value, so it is a loss too). Old entries are not moved. */
 import { err, V, all, first, batch, ins, upd, audit, checkLock, need, withNo, takeNo, giveBack, post, unpost, uncost, costItem,
   bill, alloc, unalloc, cancelBill, outstanding, billPending, tdsFor, tdsEntry, untds, gstFor, party, ledgerBalance, allIn, mustGet, newId, LED, calc, stmt } from '../core.js';
 
@@ -538,7 +538,7 @@ async function disposeAsset(c) {
   if (sold > 0) lines.push({ ledger_id: bankL, dr: sold, cr: 0 });
   if (wdv > 0) lines.push({ ledger_id: LED.FIXED_ASSETS, dr: 0, cr: wdv });
   const diff = sold - wdv;
-  if (diff < 0) lines.push({ ledger_id: LED.DEPRECIATION, dr: -diff, cr: 0 });
+  if (diff < 0) lines.push({ ledger_id: LED.LOSS_SALE, dr: -diff, cr: 0 });
   if (diff > 0) lines.push({ ledger_id: LED.GAIN_SALE, dr: 0, cr: diff });
   const vid = newId('vc'), d = { date, narration: (kind === 'sold' ? 'Sale of asset: ' : 'Scrapped: ') + a.name };
   const extra = [upd(c, 'yj_assets', a.id, { status: kind, sold_date: date, sold_amount: sold }),
