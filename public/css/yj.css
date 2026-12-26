@@ -3,8 +3,9 @@
    Area-only rules do NOT go in this file: an area adds its own with YJ.css('<area>', '...') from its own JS file. */
 
 /* the YJ menu bar (#yjbar) sits in EON's second row: see companyBar() in core.js and .comenu in app.css */
-#v-yamuna .yjwho{margin:0 0 10px}
-#v-yamuna .yjwho #yjPerLbl{margin-left:auto}
+/* the period's dates, in EON's top row just left of Search (no line of their own); only while Yamuna Ji is open */
+#yjPerLbl{color:var(--mute);font-weight:600;font-size:12.5px;line-height:1.25;white-space:nowrap;font-variant-numeric:tabular-nums}
+body.gated #yjPerLbl,.topbar:not(:has(>#yjbar:not([hidden]))) #yjPerLbl{display:none}
 .yjload{padding:22px}
 
 
@@ -81,16 +82,16 @@ td .lnk{white-space:nowrap}
 .yjcust{display:grid;gap:8px;border-top:1px solid var(--line);margin-top:6px;padding:10px 6px 6px}
 .yjcust label{display:grid;gap:3px;font-size:12px;font-weight:600;color:var(--mute)}
 .yjpop .yjcust button.b-ind{background:var(--indb);color:#fff;font-weight:700;justify-content:center}
-#yjPerLbl{margin-left:auto}
 #yjSub2{position:static;margin-top:-6px}
 @media (max-width:700px){
   /* the brief asks for the sub-menu row on the phone too (EON itself hides it there and uses the bottom bar) */
   #yjtabs{display:flex}
   #yjtools .popw{position:static;margin-left:0}
   #yjbar .pop{left:auto;right:6px;width:210px;min-width:0;top:calc(100% + 6px);margin-top:0}
-  #v-yamuna .who{flex-wrap:wrap}
-    #yjPerLbl{margin-left:0}
 }
+
+/* smaller laptops: the dates go on two short lines and Settings keeps only its gear, so the whole menu still fits one row */
+@media (min-width:701px) and (max-width:1400px){#yjPerLbl{font-size:11px;text-align:right}#yjPerLbl span{display:block}#yjtools{gap:4px;padding-left:0}#yjtools [data-go] span{display:none}#yjtabs{gap:1px}}
 
 /* dashboard cards: EON five-up grid; money is never cut, it steps down in size and may wrap after "Rs" */
 .kpis.yjdash .kpi{display:flex;flex-direction:column;align-items:flex-start;gap:2px}

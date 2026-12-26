@@ -60,16 +60,21 @@
         </div>
       </div>
       ${off ? '' : `<button class="setbtn${curGroup === 'Settings' ? ' on' : ''}" data-go="settings/company" title="Settings">⚙ <span>Settings</span></button>`}`;
-    const lb = $('#yjPerLbl'); if (lb) lb.textContent = 'Period: ' + P.name + ' · ' + pr.label;
+    // the dates sit beside Search, compact: "01-12 to 26-12-2026" (both years are written when they differ)
+    const lb = $('#yjPerLbl');
+    if (lb) {
+      const a = YJ.dmy(pr.from), b = YJ.dmy(pr.to);
+      lb.innerHTML = pr.from === pr.to ? `<span>${esc(a)}</span>` : `<span>${esc(pr.from.slice(0, 4) === pr.to.slice(0, 4) ? a.slice(0, 5) : a)} to</span> <span>${esc(b)}</span>`;
+      lb.title = 'Period: ' + P.name + ' · ' + pr.label;
+    }
   }
   function build() {
-    const co = YJ.boot.company || {};
     const old = document.getElementById('yjbar'); if (old) old.remove();
     const bar = document.createElement('div'); bar.id = 'yjbar';
     bar.innerHTML = '<nav id="yjtabs" aria-label="Yamuna Ji menu"></nav><div id="yjtools"></div>';
     companyBar('yamuna', bar);
+    let lb = document.getElementById('yjPerLbl'); if (!lb) { lb = document.createElement('span'); lb.id = 'yjPerLbl'; $('#searchBtn').before(lb); }
     ROOT().innerHTML = `
-      <div class="who yjwho"><span class="pill" id="yjCoPill">${esc((co.name || 'YAMUNAJI CREATION') + ' · ' + (co.code || 'YJ') + (co.city ? ' · ' + co.city : ''))}</span><span class="pill" id="yjPerLbl"></span></div>
       <nav class="stknav card" id="yjSub" aria-label="Screens in this group" hidden></nav>
       <nav class="stknav card" id="yjSub2" aria-label="Screens in this part" hidden></nav>
       <main id="yjview"></main>`;
