@@ -467,14 +467,42 @@ async function viewCn(c) {
   return { credit_note: cn, lines, customer, company: co };
 }
 
+// Sales order metres: a return takes the returned metres off the order line and order they were delivered on (sign -1);
+// cancelling the return delivers them again (sign +1). Challan items without an order line are skipped.
+async function orderMtrStatements(c, challanItemIds, sign) {
+  if (!challanItemIds.length) return [];
+  const items = await allIn(c.db, 'SELECT id, order_line_id, mtr FROM yj_sale_challan_items WHERE id IN (??)', challanItemIds);
+  const per = items.filter(i => i.order_line_id);
+  if (!per.length) return [];
+  const lines = await allIn(c.db, 'SELECT id, order_id, delivered_mtr FROM yj_sales_order_lines WHERE id IN (??)', [...new Set(per.map(i => i.order_line_id))]);
+  const lineBy = new Map(lines.map(l => [l.id, l]));
+  const lineDelta = new Map(), orderDelta = new Map();
+  for (const i of per) {
+    const l = lineBy.get(i.order_line_id);
+    if (!l) continue;
+    lineDelta.set(l.id, (lineDelta.get(l.id) || 0) + sign * i.mtr);
+    orderDelta.set(l.order_id, (orderDelta.get(l.order_id) || 0) + sign * i.mtr);
+  }
+  const orders = await allIn(c.db, 'SELECT id, qty_mtr, delivered_mtr, status FROM yj_sales_orders WHERE id IN (??)', [...orderDelta.keys()]);
+  const stm = [];
+  for (const l of lines) if (lineDelta.get(l.id)) stm.push(upd(c, 'yj_sales_order_lines', l.id, { delivered_mtr: l.delivered_mtr + lineDelta.get(l.id) }));
+  for (const o of orders) {
+    const tot = o.delivered_mtr + orderDelta.get(o.id);
+    const status = o.status === 'cancelled' ? 'cancelled' : tot <= 0 ? 'open' : tot >= o.qty_mtr ? 'closed' : 'part';
+    stm.push(upd(c, 'yj_sales_orders', o.id, { delivered_mtr: tot, status }));
+  }
+  return stm;
+}
+
 // POST credit-notes : save. Rolls go back to finish stock with the grade given; posting and the bill credit in one batch.
 async function createCn(c) {
   need(c, ...WRITE);
   const p = await prepareCredit(c, c.body);
   await checkLock(c, p.date);
   const s = await c.settings(), id = newId('cn');
+  const ordFx = p.kind === 'return' ? await orderMtrStatements(c, p.lines.filter(l => l.challan_item_id).map(l => l.challan_item_id), -1) : [];
   const res = await withNo(c, 'credit_note', p.date, async no => {
-    const stm = [];
+    const stm = [...ordFx];
     stm.push(ins(c, 'yj_credit_notes', { id, cn_no: no, date: p.date, customer_id: p.inv.customer_id, invoice_id: p.inv.id, kind: p.kind, reason: p.reason, remarks: p.remarks || null,
       roll_count: p.roll_count, mtr: p.mtr, taxable: p.taxable, cgst: p.cgst, sgst: p.sgst, igst: p.igst, round_off: p.round_off, total: p.total,
       irn_status: s.einvoice_on ? 'pending' : 'na', cancelled: 0 }));
@@ -543,7 +571,8 @@ async function cancelCn(c) {
   const backBy = new Map(back.map(x => [x.roll_id, x]));
   const stm = [
     upd(c, 'yj_credit_notes', cn.id, { cancelled: 1 }),
-    unpost(c, 'credit_note', cn.id), unalloc(c, 'credit_note', cn.id), unmove(c, 'credit_note', cn.id), untds(c, 'credit_note', cn.id)
+    unpost(c, 'credit_note', cn.id), unalloc(c, 'credit_note', cn.id), unmove(c, 'credit_note', cn.id), untds(c, 'credit_note', cn.id),
+    ...(await orderMtrStatements(c, back.filter(b => b.challan_item_id).map(b => b.challan_item_id), 1))
   ];
   const prevBy = new Map((await all(c.db, 'SELECT * FROM yj_credit_note_prev WHERE cn_id=?', cn.id)).map(x => [x.roll_id, x]));
   for (const l of lines) {
