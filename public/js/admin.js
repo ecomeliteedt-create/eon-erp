@@ -394,12 +394,47 @@ const opSelf = r => !!(opNow() && sess && sess.id === r.id);
 const admLock = r => !isSuper && ['admin', 'super'].includes(r.role) && !opSelf(r); // c1.5
 const lastSuper = r => r.role === 'super' && Object.values(D.ops).filter(o => o.role === 'super' && o.active !== false && !o.removed).length <= 1;
 function rightsTxt(o) { const rf = rightsFor(o); if (!rf) return 'Everything'; const R = withFree(rf.R, rf.write), n = SCR.filter(([k]) => (R[k] || '').includes('v')).length, w = SCR.filter(([k]) => /[aed]/.test(R[k] || '')).length;
-  const ex = opExtra(o); return `${n} screens · can enter or change on ${w}${rf.X.money ? ' · ₹' : ''}${ex ? ' · extra: ' + ex : ''}`; } /* N48: says what the number is */
+  const ex = opExtra(o), yr = D.roles[(o && o.role) || 'staff']; return `${n} screens · can enter or change on ${w}${rf.X.money ? ' · ₹' : ''}${yr && yr.yj ? ` · Yamuna Ji: ${yjCount(yr.yj)} screens` : ''}${ex ? ' · extra: ' + ex : ''}`; } /* N48: says what the number is */
 const opExtra = o => o && (o.role || 'staff') === 'staff' && o.perms ? [o.perms.edit ? 'edit entries' : '', o.perms.cancel ? 'cancel entries' : ''].filter(Boolean).join(', ') : '';
 let rlSel = 'staff', rlDraft = null, rlBusy = false;
 const rlCan = () => isSuper;
+/* ---- company tabs of the role editor. EON and EDP have rights of their own (EDP = the one EDP Reporting right); Yamuna Ji has
+   its own screen ticks saved as role.yj (js/yj-rights.js); no role.yj = never set: the role works in Yamuna Ji as before. ---- */
+const RL_TABS = [['eon', 'EON'], ['edp', 'EDP'], ['yj', 'Yamuna Ji'], ['chat', 'Chat']];
+const rlGroups = tab => [...new Set(SCR.map(x => x[2]))].filter(g => tab === 'edp' ? g === 'EDP' : tab === 'chat' ? g === 'Chat' : g !== 'EDP' && g !== 'Chat');
+let rlTab = 'eon';
+const yjLook = id => id === 'viewer'; // View only: looks, never changes (as in EON)
+const yjCopy = y => ({ money: !!(y && y.money), s: { ...((y && y.s) || {}) } });
+const yjCount = y => Object.keys(YJR.effective(y).s).length;
+// how many of these users have the company (Company access gives it, the role only says what they may do inside)
+const coHint = (users, c) => { const n = users.filter(o => isAdmRole(o.role) || coList(o).includes(c)).length;
+  return `<p class="note rlco">${users.length ? `<b>${num(n)} of ${num(users.length)}</b> users of this role have the <b>${esc(CO_NAME[c])}</b> company.` : `No user has this role yet.`} ${esc('Who gets a company is set in Company access; these ticks say what they may do inside it.')}</p>`; };
+// the Yamuna Ji table. y: ticks to show; ed: can be ticked; one: true = one user's access (Check access: marks, no buttons)
+function yjTable(y, ed, one) {
+  const eff = YJR.effective(y), raw = YJR.clean(y).s;
+  const off = (x, a) => !y.money && (x.m === 'all' || (x.m === 'write' && a !== 'v'));
+  const cell = (x, a) => { if (!x.a.includes(a)) return '<td class="c na">—</td>';
+    if (one) return (eff.s[x.k] || '').includes(a) ? '<td class="c"><span class="ckok">✓</span></td>' : '<td class="c"><span class="ckno">✕</span></td>';
+    return `<td class="c"><input type="checkbox" data-yk="${esc(x.k)}" data-ya="${a}"${!off(x, a) && (raw[x.k] || '').includes(a) ? ' checked' : ''}${ed && !off(x, a) ? '' : ' disabled'}${off(x, a) ? ' title="Needs See rates and amounts"' : ''} aria-label="${esc(((ACTS.find(z => z[0] === a) || [])[1] || a) + ' ' + x.l)}"></td>`; };
+  const cols = ed ? 6 : 5;
+  return `<div class="scroll" tabindex="0"><table class="rlm yjm"><thead><tr><th>Screen</th>${ACTS.map(([a, l]) => `<th class="c">${l}${ed && (a === 'v' || !yjLook(rlSel)) ? `<br><button class="xs" data-ycol="${a}" title="Tick all">all</button>` : ''}</th>`).join('')}${ed ? '<th class="c">Row</th>' : ''}</tr></thead><tbody>
+  ${YJR.GROUPS.map(g => `<tr class="rlg"><td colspan="${ed ? 5 : cols}">${esc(g)}</td>${ed ? `<td class="c"><button class="xs" data-ygrp="${esc(g)}">all / none</button></td>` : ''}</tr>` + YJR.SCREENS.filter(x => x.g === g).map(x => `<tr class="${one && !eff.s[x.k] ? 'off' : ''}"><td>${esc(x.l)}${!y.money && x.m ? ` <small class="note">${x.m === 'all' ? 'needs rates & amounts' : 'view only without rates & amounts'}</small>` : ''}</td>${ACTS.map(([a]) => cell(x, a)).join('')}${ed ? `<td class="c"><button class="xs" data-yrow="${esc(x.k)}">all / none</button></td>` : ''}</tr>`).join('')).join('')}
+  </tbody></table></div>`;
+}
+const YJ_ADMIN_ONLY = 'Always only for Admin / Super Admin: Tax & Rules changes, period lock, year closing, interest waiver, stock adjustment, Yamuna Ji users, number series, backup.';
+// the Yamuna Ji tab of the role editor
+function yjPane(fx, ro, d, users) {
+  if (fx) return coHint(users, 'yamuna') + `<p class="note">Admin and Super Admin can do everything in Yamuna Ji.</p>` + yjTable(YJR.asToday(false), false);
+  const look = yjLook(rlSel);
+  if (!d.yj) return coHint(users, 'yamuna') + `<div class="agnote card yjasis"><b>Not set yet</b><span>${look ? 'Users of this role can look at Yamuna Ji, as before. They cannot change anything.' : 'Users of this role work in Yamuna Ji as before: a user who can only look in EON looks, any other works like the Accountant. A role given in Yamuna Ji → Settings → Admin Panel also counts.'}</span>${ro ? '' : '<button class="b-ind" id="rlYjSet">Set Yamuna Ji rights for this role</button>'}</div>`;
+  const ed = !ro;
+  return coHint(users, 'yamuna') + `${ed ? `<div class="rlx yjtop"><label class="ck"><input type="checkbox" data-ymoney${d.yj.money ? ' checked' : ''}> See rates and amounts (money)</label><span class="acts"><button class="xs" data-yall="1">Tick all screens</button><button class="xs" data-yall="0">Untick all</button><button class="xs" id="rlYjClear">Back to "as before"</button></span></div>`
+    : `<p class="note">${d.yj.money ? 'Sees rates and amounts.' : 'Does not see rates and amounts.'}</p>`}
+  ${yjTable(d.yj, ed)}<p class="note">${yjCount(d.yj) ? '' : '<b>Nothing is ticked: users of this role see no Yamuna Ji screen.</b> '}${look ? 'View only can only look. ' : ''}${esc(YJ_ADMIN_ONLY)}</p>`;
+}
 function rlLoad(id) { rlSel = id; const fx = id === 'super' || id === 'admin', d = D.roles[id], base = rightsFor({ role: id });
-  rlDraft = fx ? null : { name: d ? d.name : roleName(id), desc: d ? d.desc || '' : id === 'staff' ? 'Day-to-day entries, no buy prices' : id === 'viewer' ? 'Can only look' : '', rights: withFree(base.R, base.write), /* Store / Returns show what the users have today */ money: base.X.money, export: base.X.export }; }
+  rlDraft = fx ? null : { name: d ? d.name : roleName(id), desc: d ? d.desc || '' : id === 'staff' ? 'Day-to-day entries, no buy prices' : id === 'viewer' ? 'Can only look' : '', rights: withFree(base.R, base.write), /* Store / Returns show what the users have today */ money: base.X.money, export: base.X.export,
+    yj: d && d.yj ? yjCopy(d.yj) : null, /* Chat was never set on this role (full chat on the server): an untouched tick is not saved */ noChat: !(d && d.rights && d.rights.chat != null) }; }
 function drawRoles() {
   if (rlSel !== '__new' && !D.roles[rlSel] && !ROLE_FIX[rlSel]) { rlSel = 'staff'; rlDraft = null; }
   if (!rlDraft && rlSel !== 'super' && rlSel !== 'admin') rlLoad(rlSel);
@@ -414,43 +449,57 @@ function drawRoles() {
     ${rlCan() ? `<div class="rlpre"><small class="rlh">Quick add</small>${ROLE_PRESETS.filter(([n]) => !customRoles().some(([, r]) => r.name.toLowerCase() === n.toLowerCase())).map(([n], i) => `<button class="xs" data-rlpre="${ROLE_PRESETS.findIndex(p => p[0] === n)}">+ ${esc(n)}</button>`).join('')}</div>` : ''}`;
   const fx = rlSel === 'super' || rlSel === 'admin', ro = fx || !rlCan(), d = rlDraft, users = roleUsers(rlSel);
   const R = fx ? Object.fromEntries(SCR.map(([k, , , a]) => [k, a])) : d.rights;
-  const groups = [...new Set(SCR.map(x => x[2]))];
+  const groups = rlGroups(rlTab);
   const cell = (k, a, ok) => ok ? `<td class="c"><input type="checkbox" data-rk="${k}" data-ra="${a}"${(R[k] || '').includes(a) ? ' checked' : ''}${ro || (rlSel === 'viewer' && a !== 'v') ? ' disabled' : ''} aria-label="${esc(((ACTS.find(x => x[0] === a) || [])[1] || a) + ' ' + ((SCR.find(x => x[0] === k) || [])[1] || k))}"></td>` : '<td class="c na">—</td>'; /* N49 */
   /* c3.10: the editor is rebuilt on every data change: keep the cursor and the red message */
   const fa = document.activeElement, fId = fa && (fa.id === 'rlName' || fa.id === 'rlDesc') ? fa.id : '', fS = fId ? [fa.selectionStart, fa.selectionEnd] : null, eTxt = ($('rlErr') || {}).textContent || '', eFor = drawRoles.sel === rlSel; drawRoles.sel = rlSel;
   $('rlEdit').innerHTML = `<div class="rlhead"><span class="rli">${ROLE_ICON[rlSel] || '◆'}</span>${fx || ro ? `<div><h3>${esc(roleName(rlSel))}</h3><p class="note">${esc(fx ? (rlSel === 'super' ? 'Can do everything, including changing roles and making or removing Admins. Keep at least one.' : 'Can do everything, except change roles and other Admins / Super Admins.') : d.desc || '')}</p></div>`
     : `<div class="g2 rlname"><label>Role name<input id="rlName" maxlength="40" value="${esc(d.name)}"${ROLE_FIX[rlSel] ? ' disabled' : ''}></label><label>What is it for (optional)<input id="rlDesc" maxlength="80" value="${esc(d.desc)}"></label></div>`}</div>
+  <div class="seg rltabs" role="tablist" aria-label="Company">${RL_TABS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${rlTab === k}" data-rltab="${k}" class="${rlTab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+  ${rlTab === 'yj' ? yjPane(fx, ro, d, users) : `${rlTab === 'chat' ? '<p class="note">Chat and Tasks are on for every user of every company. Here: may this role use Chat.</p>' : coHint(users, rlTab) + `<p class="note">${rlTab === 'eon' ? 'EON screens. EDP and Yamuna Ji have their own tabs: ticks here do not change them.' : 'EDP has one right of its own: EDP Reporting.'}</p>`}
   <div class="scroll" tabindex="0"><table class="rlm"><thead><tr><th>Screen</th>${ACTS.map(([a, l]) => `<th class="c">${l}${ro || (rlSel === 'viewer' && a !== 'v') ? '' : `<br><button class="xs" data-rcol="${a}" title="Tick all">all</button>`}</th>`).join('')}${ro ? '' : '<th class="c">Row</th>'}</tr></thead><tbody>
   ${groups.map(g => `<tr class="rlg"><td colspan="${ro ? 5 : 6}">${esc(g)}</td></tr>` + SCR.filter(x => x[2] === g).map(([k, l, , acts]) => `<tr><td>${esc(l)}</td>${ACTS.map(([a]) => cell(k, a, acts.includes(a))).join('')}${ro ? '' : `<td class="c"><button class="xs" data-rrow="${k}">all / none</button></td>`}</tr>`).join('')).join('')}
   </tbody></table></div>
-  <div class="rlx">${RXTRA.map(([k, l]) => `<label class="ck"><input type="checkbox" data-rx="${k}"${(fx ? true : d[k]) ? ' checked' : ''}${ro ? ' disabled' : ''}> ${esc(l)}</label>`).join('')}</div>
-  ${rlSel === 'viewer' && !ro ? '<p class="note">View only can only look: Add, Edit and Delete cannot be given to this role. Make a new role for that.</p>' : '' /* b4.23: the ticks were saved, then dropped */}
-  <p class="note">Users with this role (${num(users.length)}): ${users.map(o => `<span class="chip">${esc(o.name)}${o.active === false ? ' (paused)' : ''}</span>`).join(' ') || 'none yet. Give it to someone in Users &amp; PIN.'}</p>
+  ${rlTab === 'eon' ? `<div class="rlx">${RXTRA.map(([k, l]) => `<label class="ck"><input type="checkbox" data-rx="${k}"${(fx ? true : d[k]) ? ' checked' : ''}${ro ? ' disabled' : ''}> ${esc(l)}</label>`).join('')}</div>` : ''}`}
+  ${rlSel === 'viewer' && !ro && rlTab !== 'yj' ? '<p class="note">View only can only look: Add, Edit and Delete cannot be given to this role. Make a new role for that.</p>' : '' /* b4.23: the ticks were saved, then dropped */}
+  <p class="note">Users with this role (${num(users.length)}): ${users.map(o => `<span class="chip">${esc(o.name)}${o.active === false ? ' (paused)' : ''} <small>${esc(isAdmRole(o.role) ? 'all companies' : coList(o).map(c => CO_NAME[c]).join(', ') || 'no company')}</small></span>`).join(' ') || 'none yet. Give it to someone in Users &amp; PIN.'}</p>
   ${ro ? '' : `<p class="err" id="rlErr"></p><div class="foot">${ROLE_FIX[rlSel] ? '<button id="rlReset">Back to default</button>' : '<button class="b-red" id="rlDel">Delete role</button>'}<button id="rlCopy">Duplicate</button><button class="b-ind" id="rlSave">Save role</button></div>`}`;
   if (eTxt && eFor && $('rlErr')) $('rlErr').textContent = eTxt;
   if (fId && eFor && $(fId) && !$(fId).disabled) { const x = $(fId); x.focus(); try { x.setSelectionRange(fS[0], fS[1]); } catch (e) {} }
 }
-async function saveRole(id, r) { await put('roles', id, { name: r.name, desc: r.desc || '', rights: { store: '', returns: '', ...r.rights }, /* a role saved from now on says so: no entry = an older role, which keeps its old access */ money: !!r.money, export: r.export !== false, at: Date.now(), by: opNow() ? opNow().name : '' }); }
-$('rlNew').onclick = () => { if (!rlCan()) return; rlSel = '__new'; rlDraft = { name: '', desc: '', rights: { dashboard: 'v', chat: 'v', store: '', returns: '' }, money: false, export: true }; drawRoles(); setTimeout(() => $('rlName') && $('rlName').focus(), 30); };
+async function saveRole(id, r) { await put('roles', id, { name: r.name, desc: r.desc || '', rights: { store: '', returns: '', ...r.rights }, /* a role saved from now on says so: no entry = an older role, which keeps its old access */ money: !!r.money, export: r.export !== false, yj: r.yj ? YJR.clean(r.yj) : null /* null = not set: Yamuna Ji as before */, at: Date.now(), by: opNow() ? opNow().name : '' }); }
+$('rlNew').onclick = () => { if (!rlCan()) return; rlSel = '__new'; rlDraft = { name: '', desc: '', rights: { dashboard: 'v', chat: 'v', store: '', returns: '' }, money: false, export: true, yj: { money: false, s: {} } /* a new role starts with Yamuna Ji unticked */ }; drawRoles(); setTimeout(() => $('rlName') && $('rlName').focus(), 30); };
 $('v-admin').addEventListener('click', async e => {
   const t = e.target;
   const c = t.closest('[data-rl]'); if (c) { rlLoad(c.dataset.rl); return drawRoles(); }
   const pr = t.closest('[data-rlpre]'); if (pr) { if (rlBusy || !rlCan()) return; /* b4.22: a double click made the role twice */ const [n, ds, R, m] = ROLE_PRESETS[+pr.dataset.rlpre]; const id = uid('r'); rlBusy = true;
-    try { await saveRole(id, { name: n, desc: ds, rights: { ...R }, money: m, export: true }); logIt('Added role ' + n); rlSel = id; rlDraft = null; toast(n + ' role added. Change its ticks if you like, then give it to users.'); } catch (x) { toast(failMsg(x)); } finally { rlBusy = false; } return; }
+    try { await saveRole(id, { name: n, desc: ds, rights: { ...R }, money: m, export: true, yj: { money: false, s: {} } }); logIt('Added role ' + n); rlSel = id; rlDraft = null; toast(n + ' role added. Change its ticks if you like, then give it to users.'); } catch (x) { toast(failMsg(x)); } finally { rlBusy = false; } return; }
   const ck = t.closest('[data-ckop]'); if (ck) { admGo('chk'); $('ckWho').dataset.v = ck.dataset.ckop; return renderTab(); }
   if (t.id === 'rlMeSup') { const o = opNow(); if (!o) return; if (!(await confirm2('Make yourself Super Admin?', 'You become the main admin. Only a Super Admin can then change roles and make or remove Admins.', 'Yes'))) return;
     try { await put('ops', o.id, { ...strip(o), role: 'super' }); logIt('Became Super Admin'); toast('You are now Super Admin'); } catch (x) { toast(failMsg(x)); } return; }
+  const tb = t.closest('[data-rltab]'); if (tb) { rlTab = tb.dataset.rltab; return drawRoles(); }
   if (!rlDraft || !rlCan()) return;
   const d = rlDraft, sync = () => { d.name = ($('rlName') || {}).value ?? d.name; d.desc = ($('rlDesc') || {}).value ?? d.desc; };
-  const col = t.closest('[data-rcol]'); if (col) { sync(); const a = col.dataset.rcol, list = SCR.filter(x => x[3].includes(a)), on = !list.every(([k]) => (d.rights[k] || '').includes(a));
+  if (t.id === 'rlYjSet') { sync(); d.yj = YJR.asToday(yjLook(rlSel)); return drawRoles(); }
+  if (t.id === 'rlYjClear') { sync(); d.yj = null; return drawRoles(); }
+  if (d.yj) {
+    const tick = (x, on) => { const v = on ? (yjLook(rlSel) ? 'v' : x.a) : ''; if (v) d.yj.s[x.k] = v; else delete d.yj.s[x.k]; };
+    const all = t.closest('[data-yall]'); if (all) { sync(); const on = all.dataset.yall === '1'; if (on) d.yj.money = true; YJR.SCREENS.forEach(x => tick(x, on)); return drawRoles(); }
+    const yg = t.closest('[data-ygrp]'); if (yg) { sync(); const list = YJR.SCREENS.filter(x => x.g === yg.dataset.ygrp), on = !list.every(x => d.yj.s[x.k] === (yjLook(rlSel) ? 'v' : x.a)); list.forEach(x => tick(x, on)); return drawRoles(); }
+    const yr = t.closest('[data-yrow]'); if (yr) { sync(); const x = YJR.BY[yr.dataset.yrow]; tick(x, d.yj.s[x.k] !== (yjLook(rlSel) ? 'v' : x.a)); return drawRoles(); }
+    const yc = t.closest('[data-ycol]'); if (yc) { sync(); const a = yc.dataset.ycol, list = YJR.SCREENS.filter(x => x.a.includes(a)), on = !list.every(x => (d.yj.s[x.k] || '').includes(a));
+      list.forEach(x => { let v = (d.yj.s[x.k] || '').replace(a, ''); if (on) v += a; if (on && a !== 'v' && !v.includes('v')) v = 'v' + v; if (!on && a === 'v') v = ''; if (v) d.yj.s[x.k] = v; else delete d.yj.s[x.k]; }); d.yj = YJR.clean(d.yj); return drawRoles(); }
+  }
+  const col = t.closest('[data-rcol]'); if (col) { sync(); const a = col.dataset.rcol, list = SCR.filter(x => x[3].includes(a) && rlGroups(rlTab).includes(x[2])), on = !list.every(([k]) => (d.rights[k] || '').includes(a));
     list.forEach(([k]) => { let v = (d.rights[k] || '').replace(a, ''); if (on) v += a; if (on && a !== 'v' && !v.includes('v')) v = 'v' + v; if (!on && a === 'v') v = ''; d.rights[k] = v; }); return drawRoles(); }
   const row = t.closest('[data-rrow]'); if (row) { sync(); const k = row.dataset.rrow, all = SCR.find(x => x[0] === k)[3]; const full = rlSel === 'viewer' ? (all.includes('v') ? 'v' : '') : all; /* b4.23 */ d.rights[k] = d.rights[k] === full ? '' : full; return drawRoles(); }
   if (t.id === 'rlSave' || t.id === 'rlCopy') { if (rlBusy) return; /* b4.22 */ sync(); d.name = d.name.trim(); if (!d.name) return $('rlErr').textContent = 'Give the role a name.';
     const id = t.id === 'rlCopy' || rlSel === '__new' ? uid('r') : rlSel, nm = t.id === 'rlCopy' ? d.name + ' (copy)' : d.name;
     if ([...customRoles().filter(([k]) => k !== id).map(([, r]) => r.name), 'Super Admin', 'Admin'].some(x => x.toLowerCase() === nm.toLowerCase()) && !ROLE_FIX[id]) return $('rlErr').textContent = 'A role with this name already exists.';
-    if (!Object.values(d.rights).some(v => v.includes('v'))) return $('rlErr').textContent = 'Tick at least one screen to view.';
+    if (!Object.values(d.rights).some(v => v.includes('v')) && !(d.yj && yjCount(d.yj))) return $('rlErr').textContent = 'Tick at least one screen to view.';
     rlBusy = true;
-    try { await saveRole(id, { ...d, name: nm }); logIt((rlSel === id ? 'Changed' : 'Added') + ' role ' + nm); rlSel = id; rlDraft = null; toast('Role saved. Users with it get the new rights within a few seconds.'); } catch (x) { if ($('rlErr')) $('rlErr').textContent = failMsg(x); else toast(failMsg(x)); } finally { rlBusy = false; } return; }
+    const rights = { ...d.rights }; if (d.noChat && rlSel !== '__new' && t.id === 'rlSave' && rights.chat === 'v') delete rights.chat;
+    try { await saveRole(id, { ...d, rights, name: nm, yj: t.id === 'rlCopy' && !d.yj ? { money: false, s: {} } : d.yj }); logIt((rlSel === id ? 'Changed' : 'Added') + ' role ' + nm); rlSel = id; rlDraft = null; toast('Role saved. Users with it get the new rights within a few seconds.'); } catch (x) { if ($('rlErr')) $('rlErr').textContent = failMsg(x); else toast(failMsg(x)); } finally { rlBusy = false; } return; }
   if (t.id === 'rlReset') { if (!(await confirm2(`Set ${roleName(rlSel)} back to its default rights?`, 'Its rights go back to the built-in set. Users in this role keep their own facilities.', 'Reset'))) return; try { if (D.roles[rlSel]) await del('roles', rlSel); rlDraft = null; toast('Back to default'); } catch (x) { toast(failMsg(x)); } return; }
   if (t.id === 'rlDel') { if (rlSel === '__new') { rlSel = 'staff'; rlDraft = null; return drawRoles(); } const us = roleUsers(rlSel);
     if (!(await confirm2(`Delete the role ${roleName(rlSel)}?`, us.length ? `${us.length} user(s) have it (${us.map(o => o.name).join(', ')}). They will work as Staff until you give them another role.` : 'No user has this role.', 'Delete'))) return;
@@ -458,12 +507,31 @@ $('v-admin').addEventListener('click', async e => {
 });
 $('v-admin').addEventListener('change', e => {
   const t = e.target; if (!rlDraft || !rlCan()) return;
+  if (rlDraft.yj && t.dataset.ymoney !== undefined) { rlDraft.yj.money = t.checked; drawRoles(); }
+  if (rlDraft.yj && t.dataset.yk) { const k = t.dataset.yk, a = t.dataset.ya; if (yjLook(rlSel) && a !== 'v') { t.checked = false; return; } let v = (rlDraft.yj.s[k] || '').replace(a, '');
+    if (t.checked) { v += a; if (a !== 'v' && !v.includes('v')) v = 'v' + v; } else if (a === 'v') v = '';
+    if (v) rlDraft.yj.s[k] = v; else delete rlDraft.yj.s[k]; rlDraft.yj = YJR.clean(rlDraft.yj); drawRoles(); const again = $('rlEdit').querySelector(`[data-yk="${CSS.escape(k)}"][data-ya="${a}"]`); if (again) again.focus({ preventScroll: true }); }
   if (t.dataset.rk) { const k = t.dataset.rk, a = t.dataset.ra; if (rlSel === 'viewer' && a !== 'v') { t.checked = false; return; } /* b4.23 */ let v = (rlDraft.rights[k] || '').replace(a, '');
     if (t.checked) { v += a; if (a !== 'v' && !v.includes('v')) v = 'v' + v; } else if (a === 'v') v = '';
     rlDraft.rights[k] = 'vaed'.split('').filter(x => v.includes(x)).join(''); rlDraft.name = ($('rlName') || {}).value ?? rlDraft.name; rlDraft.desc = ($('rlDesc') || {}).value ?? rlDraft.desc; drawRoles(); }
   if (t.dataset.rx) rlDraft[t.dataset.rx] = t.checked;
 });
 
+/* check one user's access: Yamuna Ji */
+let ckYjUsers = null, ckYjAsked = false; // the roles given inside Yamuna Ji (its Admin Panel), read once, only for a role that was never set
+function ckYj(o, rf) {
+  const head = '<h3 class="ckyjh">Yamuna Ji</h3>';
+  if (rf && !coList(o).includes('yamuna')) return head + '<p class="note">This user does not have the Yamuna Ji company, so no Yamuna Ji screen opens. Give it in Company access.</p>';
+  if (!rf) return head + '<p class="note">Admin: everything in Yamuna Ji.</p>' + yjTable(YJR.asToday(false), false, true);
+  const rd = D.roles[o.role || 'staff'], look = o.role === 'viewer';
+  if (rd && rd.yj) { const y = YJR.effective(rd.yj, look); return head + `<p class="note">From the ticks of the role ${esc(roleName(o.role || 'staff'))}. ${y.money ? 'Sees rates and amounts.' : 'Does not see rates and amounts.'} ${Object.keys(y.s).length} screens.</p>` + yjTable(y, false, true); }
+  if (!ckYjAsked) { ckYjAsked = true; fetch('/api/yj/admin/users', { credentials: 'same-origin' }).then(r => (r.ok ? r.json() : null)).then(j => { ckYjUsers = j && j.rows || []; if (tab === 'admin' && admSeg === 'chk') drawCheck(); }).catch(() => { ckYjAsked = false; }); }
+  const own = (ckYjUsers || []).find(x => x.op === o.id), r = own && own.role;
+  if (own && !own.active) return head + '<p class="note">Switched off in Yamuna Ji → Settings → Admin Panel.</p>';
+  if (r === 'godown' || r === 'sales') return head + `<p class="note">The role has no Yamuna Ji ticks yet. As before, this user works as <b>${r === 'godown' ? 'Godown' : 'Sales'}</b> (given in Yamuna Ji → Settings → Admin Panel). Tick the role's Yamuna Ji tab to decide screen by screen.</p>`;
+  const view = r === 'viewer' || (r !== 'owner' && r !== 'accountant' && !rf.write);
+  return head + `<p class="note">The role has no Yamuna Ji ticks yet. As before, this user ${view ? 'can only look' : r === 'owner' ? 'works as Owner' : 'works as Accountant'}.</p>` + yjTable(YJR.asToday(view), false, true);
+}
 /* check one user's access */
 function drawCheck() {
   const ops = Object.values(D.ops).filter(o => !o.removed).sort((a, b) => cmp(a.name, b.name)), w = $('ckWho'), cur = w.dataset.v || w.value || (ops[0] || {}).id;
@@ -474,11 +542,12 @@ function drawCheck() {
     const nOpen = SCR.filter(([k]) => yes(k, 'v')).length;
     $('ckOne').innerHTML = `<div class="ckcard"><div class="it"><span class="av op">${esc(String(o.name).slice(0, 1).toUpperCase())}</span><div><b>${esc(o.name)}</b><small>${esc(ROLE_ICON[o.role] || '◆')} ${esc(roleName(o.role || 'staff'))} · ${o.active === false ? '<span class="neg">Paused: cannot sign in</span>' : 'Active'} · Facilities: ${esc(o.facs && o.facs.length && R ? o.facs.join(', ') : 'all')}</small></div></div>
       <div class="ckk"><span><b>${num(nOpen)}</b> of ${SCR.length} screens</span><span>${!R || rf.X.money ? '<b class="pos">Sees</b>' : '<b class="neg">Does not see</b>'} buy price &amp; profit</span><span>${!R || rf.X.export ? '<b class="pos">Can</b>' : '<b class="neg">Cannot</b>'} download Excel / PDF</span><span>${!R ? '<b class="pos">Admin Panel</b>' : '<b class="neg">No Admin Panel</b>'}</span><span>Companies: <b>${esc(!R ? 'all' : coList(o).map(c => CO_NAME[c]).join(', ') || 'none')}</b> · Chat and Tasks always</span></div>${opExtra(o) ? `<p class="note">⚠ Besides the ${esc(roleName(o.role || 'staff'))} role, this user was given extra rights of their own: <b>${esc(opExtra(o))}</b> on Inward, Outward, returns, Transfer, Damage and Adjustment. That is why this list shows more than Roles &amp; rights. <button class="xs" data-rmextra="${esc(o.id)}">Remove the extra rights</button></p>` : ''}</div> <!-- N47 -->
-      <div class="scroll" tabindex="0"><table class="rlm"><thead><tr><th>Screen</th>${ACTS.map(([, l]) => `<th class="c">${l}</th>`).join('')}</tr></thead><tbody>${SCR.map(([k, l, , acts]) => `<tr class="${yes(k, 'v') ? '' : 'off'}"><td>${esc(l)}</td>${ACTS.map(([a]) => mark(k, a, acts.includes(a))).join('')}</tr>`).join('')}</tbody></table></div>`;
+      <div class="scroll" tabindex="0"><table class="rlm"><thead><tr><th>Screen</th>${ACTS.map(([, l]) => `<th class="c">${l}</th>`).join('')}</tr></thead><tbody>${SCR.map(([k, l, , acts]) => `<tr class="${yes(k, 'v') ? '' : 'off'}"><td>${esc(l)}</td>${ACTS.map(([a]) => mark(k, a, acts.includes(a))).join('')}</tr>`).join('')}</tbody></table></div>${ckYj(o, rf)}`;
   }
   const ids = allRoleIds();
   $('ckAll').innerHTML = `<thead><tr><th>Screen</th>${ids.map(k => `<th class="c">${esc(roleName(k))}<br><small class="note">${num(roleUsers(k).length)} user(s)</small></th>`).join('')}</tr></thead><tbody>${SCR.map(([k, l, , acts]) => `<tr><td>${esc(l)}</td>${ids.map(id => { const rf = rightsFor({ role: id }), v = rf ? freeRight(rf.R, k, rf.write) : acts;
     return `<td class="c">${v ? v.toUpperCase().split('').map(x => `<b class="lt lt-${x}">${x}</b>`).join('') : '<span class="na">—</span>'}</td>`; }).join('')}</tr>`).join('')}
+    <tr><td>Yamuna Ji</td>${ids.map(id => { const rd = D.roles[id]; return `<td class="c">${id === 'admin' || id === 'super' ? 'all' : rd && rd.yj ? `${num(yjCount(rd.yj))} screens` : '<span class="note">as before</span>'}</td>`; }).join('')}</tr>
     <tr><td>₹ Money</td>${ids.map(id => { const rf = rightsFor({ role: id }); return `<td class="c">${!rf || rf.X.money ? '<b class="lt lt-m">₹</b>' : '<span class="na">—</span>'}</td>`; }).join('')}</tr></tbody>`;
 }
 $('ckWho').onchange = () => drawCheck();

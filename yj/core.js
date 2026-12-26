@@ -83,7 +83,8 @@ export const canMoney = u => u.role !== 'godown';                 // godown user
 export const canWrite = u => u.role !== 'viewer';
 export const isOwner = u => u.role === 'owner';
 // need(c, 'owner', 'accountant') -> throws 403 when the user's YJ role is not in the list
-export function need(c, ...roles) { if (!roles.includes(c.u.role)) throw err(403, 'Your role (' + c.u.role + ') cannot do this'); }
+// With screen ticks (c.u.perm) the router has already checked the screen and action (yj/perm.js): only owner-only stays closed.
+export function need(c, ...roles) { if (c.u.perm && !(roles.length === 1 && roles[0] === 'owner')) return; if (!roles.includes(c.u.role)) throw err(403, 'Your role (' + c.u.role + ') cannot do this'); }
 // stripMoney(c, rows, ['rate','amount']) -> same rows with those keys removed for godown users
 export function stripMoney(c, rows, keys) { if (canMoney(c.u)) return rows; const one = r => { const o = { ...r }; for (const k of keys) delete o[k]; return o; }; return Array.isArray(rows) ? rows.map(one) : one(rows); }
 

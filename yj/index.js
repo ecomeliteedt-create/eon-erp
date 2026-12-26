@@ -2,6 +2,7 @@
    Needs: the Yamuna Ji company on the user (admins always), and the YJ database (binding YJ_DB).
    Without YJ_DB every route answers a clean 503 and the rest of EON is not touched. */
 import { AREAS } from './areas.js';
+import { YJR, RULES, refuse, has, fileScreens } from './perm.js';
 import { YjError, failJson, json, err, all, first, batch, ensureSeed, getSettings, peekNo, saveFile, mustGet, calc, ROLES, rolesOf, V, upd, audit } from './core.js';
 
 /* ---- what Search looks in. roles: the same people who may open that list (none = everyone in the company) ---- */
@@ -42,10 +43,14 @@ const coreRoutes = [
       lite(db, 'yj_ledgers', 'id, name, group_id, kind, system, active', 'name'),
       lite(db, 'yj_ledger_groups', 'id, name, parent_id, nature', 'sort, name'),
       c.settings()]);
-    const money = c.u.role !== 'godown';
-    return { user: { id: c.u.id, name: c.u.name, role: c.u.role, money, write: c.u.role !== 'viewer' }, today: c.today, fy: calc.fyOf(c.today), company,
+    const money = c.u.role !== 'godown', perm = c.u.perm;
+    // with screen rights: the pickers' lists stay, but bank accounts and ledger heads only reach the screens that use them
+    const books = !perm || (perm.money && has(perm, Object.keys(perm.s).filter(k => /^(finance|sales|settings|reports)\//.test(k))));
+    const none = perm && !Object.keys(perm.s).length;
+    return { user: { id: c.u.id, name: c.u.name, role: c.u.role, money, write: perm ? Object.values(perm.s).some(v => /[aed]/.test(v)) : c.u.role !== 'viewer', ...(perm ? { perm: perm.s } : {}) }, today: c.today, fy: calc.fyOf(c.today), company,
       parties: parties.map(p => ({ ...p, roles: rolesOf(p), credit_limit: money ? p.credit_limit : undefined })), qualities, colours, designs, processes: money ? processes : processes.map(p => ({ ...p, rate: undefined })),
-      godowns, racks, banks, ledgers, groups, settings };
+      godowns, racks, banks: books ? banks : [], ledgers: books ? ledgers : [], groups: books ? groups : [], settings,
+      ...(none ? { company: company && { name: company.name, code: company.code, city: company.city }, parties: [], qualities: [], colours: [], designs: [], processes: [], godowns: [], racks: [], banks: [], ledgers: [], groups: [], settings: {} } : {}) };
   }],
   // search: documents by their number (never amounts); parties and screens are matched in the client from boot
   ['GET', 'search', async c => {
@@ -53,7 +58,7 @@ const coreRoutes = [
     if (q.length < 2) return { rows: [] };
     const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%', role = c.u.role, rows = [];
     for (const d of SEARCH) {
-      if (d.roles && !d.roles.includes(role)) continue;
+      if (c.u.perm ? !has(c.u.perm, [d.route]) : d.roles && !d.roles.includes(role)) continue;
       const cols = [d.no, ...(d.also || [])];
       const found = await all(c.db, `SELECT t.${d.no} AS no, t.${d.date || 'date'} AS date, p.name AS party FROM ${d.table} t LEFT JOIN yj_parties p ON p.id=t.${d.party}
         WHERE ${d.where} AND (${cols.map(k => `t.${k} LIKE ? ESCAPE '\\'`).join(' OR ')}) ORDER BY t.${d.date || 'date'} DESC LIMIT 5`, ...cols.map(() => like));
@@ -66,6 +71,7 @@ const coreRoutes = [
   ['POST', 'files', async c => { const f = saveFile(c, c.body); await batch(c.db, [f.stmt]); return { id: f.id }; }],
   ['GET', 'files/:id', async c => {
     const f = await mustGet(c.db, 'yj_files', c.p.id, 'File');
+    if (c.u.perm && !has(c.u.perm, fileScreens(f.ref_type))) throw err(403, 'Your role has no right to see this file');
     let bin; try { bin = Uint8Array.from(atob(String(f.data || '').replace(/\s/g, '')), ch => ch.charCodeAt(0)); } catch (e) { return failJson(422, 'This file is damaged and cannot be shown'); }
     const safe = /^(image\/(png|jpeg|webp|gif)|application\/pdf)$/.test(f.mime || '') ? f.mime : 'application/octet-stream';
     return new Response(bin, { headers: { 'content-type': safe, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff', 'content-disposition': (safe === 'application/octet-stream' ? 'attachment' : 'inline') + '; filename="file"', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
@@ -85,9 +91,12 @@ function match(method, parts) {
 }
 
 // The YJ role of the signed-in EON user: yj_users row, else EON admin = owner, EON viewer = viewer, any other = accountant.
+// A role that has saved Yamuna Ji screen ticks (u.yj, Admin > Roles & rights) goes by those ticks instead (not Admins: they keep
+// everything). perm = what the ticks give; role is then only used by the screens to leave rates out ('godown') or show them.
 async function yjUser(db, u) {
   const row = await first(db, 'SELECT role, active FROM yj_users WHERE op=?', u.op || '');
   if (row && !row.active && u.level !== 'admin') return null;
+  if (u.level !== 'admin' && u.yj) { const perm = YJR.effective(u.yj); return { id: u.id, op: u.op, name: u.name, level: u.level, role: perm.money ? 'accountant' : 'godown', perm }; }
   const role = u.level === 'admin' ? 'owner' : row && ROLES.includes(row.role) ? row.role : u.level === 'view' ? 'viewer' : 'accountant';
   return { id: u.id, op: u.op, name: u.name, level: u.level, role };
 }
@@ -105,8 +114,11 @@ export async function yjRoute(u, env, request, url, parts, inCompany) {
     const yu = await yjUser(db, u);
     if (!yu) return failJson(403, 'Your Yamuna Ji access is switched off');
     const o = hit.r.o;
-    if (o.roles && !o.roles.includes(yu.role)) return failJson(403, 'Your role (' + yu.role + ') cannot do this');
-    if (method !== 'GET' && yu.role === 'viewer') return failJson(403, 'Your role can only view');
+    if (yu.perm) { const why = refuse(yu.perm, method, hit.r.p); if (why) return failJson(403, why); }
+    else {
+      if (o.roles && !o.roles.includes(yu.role)) return failJson(403, 'Your role (' + yu.role + ') cannot do this');
+      if (method !== 'GET' && yu.role === 'viewer') return failJson(403, 'Your role can only view');
+    }
     let body = null;
     if (method !== 'GET') { try { body = await request.json(); } catch (e) { return failJson(400, 'Bad JSON'); } if (!body || typeof body !== 'object' || Array.isArray(body)) return failJson(400, 'Send a JSON object'); }
     let st = null;

@@ -72,7 +72,7 @@
         { k: 'd', l: 'Days over धारा', n: 1, v: r => r.days, r: r => r.days }
       ];
       ctx.draw(() => {
-        const kpis = CARDS.map(c => cardHtml(c, d));
+        const kpis = CARDS.filter(c => d.f[c[0]]).map(c => cardHtml(c, d));
         el.innerHTML = YJ.kpis(kpis, 'yjdash')
           + `<div class="dgrid">
               <div class="card pad w2">

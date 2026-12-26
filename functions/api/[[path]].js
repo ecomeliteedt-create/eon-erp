@@ -30,6 +30,7 @@ const COOKIE = 'erp_s';
 // (SESSION_IDLE_S / SESSION_MAX_S / SESSION_KEEP_S, in seconds, may change these for testing.)
 const limits = env => ({ idle: (+env.SESSION_IDLE_S || 3600) * 1000, max: (+env.SESSION_MAX_S || 43200) * 1000, keep: (+env.SESSION_KEEP_S || 2592000) * 1000 });
 import { yjRoute } from '../../yj/index.js'; // Yamuna Ji (YJ) company module
+import { YJR } from '../../yj/perm.js'; // Yamuna Ji screen rights of a role
 const RENEW = 60000; // the cookie is given again at most once a minute (sliding sign-in)
 // Security headers on every answer (worker.js uses the same list for the app files).
 // No script-src: the app uses inline handlers (onerror=...), which it would block.
@@ -80,7 +81,7 @@ async function userOf(env, opId) {
   if (o && o.active !== false) {
     v = { id: 'op:' + opId, op: opId, name: o.name, role: o.role || 'staff', level: levelOf(o), pinTag: tagOf(o), outs: o.outs || null, R: null, X: {}, facs: Array.isArray(o.facs) && o.facs.length ? o.facs.map(String) : null };
     if (v.level === 'admin') v.super = o.role === 'super'; // only the explicit Super Admin role (a regular Admin is never promoted)
-    else { const rd = await roleRow(env, v.role); const r = rightsOf(o, rd); v.R = r.R; v.X = r.X; v.level = r.write ? 'staff' : 'view'; }
+    else { const rd = await roleRow(env, v.role); const r = rightsOf(o, rd); v.R = r.R; v.X = r.X; v.level = r.write ? 'staff' : 'view'; v.yj = yjOf(rd, v.role); }
     v.co = cosOf(o, v.R, v.level); // companies (see cosOf)
   }
   return v;
@@ -101,6 +102,12 @@ async function hasSuper(env) {
   if (Date.now() - superAt < USER_TTL) return superV;
   const r = await env.DB.prepare("SELECT 1 AS x FROM docs WHERE col='ops' AND deleted=0 AND json_extract(data,'$.role')='super' AND COALESCE(json_extract(data,'$.active'),1) != 0 LIMIT 1").first();
   superAt = Date.now(); superV = !!r; return superV;
+}
+// Yamuna Ji screen ticks saved on the role (yj/perm.js): null = never set, the role works there as before. View only stays view only.
+function yjOf(rd, role) {
+  if (!rd || !rd.yj || typeof rd.yj !== 'object' || Array.isArray(rd.yj)) return null;
+  const y = YJR.clean(rd.yj); if (role === 'viewer') Object.keys(y.s).forEach(k => { y.s[k] = y.s[k].replace(/[aed]/g, ''); });
+  return y;
 }
 function rightsOf(o, rd) {
   const role = o.role || 'staff';
@@ -154,7 +161,7 @@ const coOk = (u, c) => !c || u.level === 'admin' || (!!u.co && u.co.has(c));
 const SHARED_COLS = new Set(['settings', 'team', 'ops', 'roles', 'seen']);
 const coOfRec = (col, id) => col === 'edp' || (col === 'att' && EDP_ATT.test(String(id || ''))) ? 'edp' : SHARED_COLS.has(col) ? '' : 'eon';
 // The level string changes when what the user may read changes; the app reloads on a change.
-const lvOf = u => u.level + (u.level === 'admin' ? (u.super ? '+s' : '') : (u.X.money ? '+m' : '') + (has(u, 'po', 'v') ? '+po' : '') + (has(u, 'finance', 'v') ? '+f' : '') + (has(u, 'edp', 'v') ? (edpOnly(u) ? '+eo' : '+e') : '') + '+c' + opNum([...(u.co || [])].sort().join('|')) + (u.facs ? '+L' + opNum(u.facs.slice().sort().join('|')) : '') + (has(u, 'store', 'v') ? '' : '-st') + (has(u, 'returns', 'v') ? '' : '-rt')); // -st / -rt: Store / Returns taken away: the device copy is loaded again. +L: the facility list (a change must reload the device copy, which holds only those facilities' challans)
+const lvOf = u => u.level + (u.level === 'admin' ? (u.super ? '+s' : '') : (u.X.money ? '+m' : '') + (has(u, 'po', 'v') ? '+po' : '') + (has(u, 'finance', 'v') ? '+f' : '') + (has(u, 'edp', 'v') ? (edpOnly(u) ? '+eo' : '+e') : '') + '+c' + opNum([...(u.co || [])].sort().join('|')) + (u.facs ? '+L' + opNum(u.facs.slice().sort().join('|')) : '') + (has(u, 'store', 'v') ? '' : '-st') + (has(u, 'returns', 'v') ? '' : '-rt') + (u.yj ? '+y' + opNum(JSON.stringify(u.yj)) : '')); // -st / -rt: Store / Returns taken away: the device copy is loaded again. +L: the facility list (a change must reload the device copy, which holds only those facilities' challans)
 
 /* ---------- sessions: signed cookie {o: user id, p: part of PIN hash, j: session id, i: signed in at, l: last seen, k: keep signed in} ---------- */
 async function readSess(request, env) { // the cookie, if its signature is right
@@ -988,6 +995,12 @@ async function write(u, env, request) {
       }
     }
     if (col === 'po' && !money) (d.lines || []).forEach(l => needCost.add(String(l.pid)));
+    if (col === 'roles' && !bulk) { // Yamuna Ji ticks: a save without them (an older app) keeps the saved ones; null = back to "not set"
+      if (d.yj === undefined && was && was.yj) d.yj = was.yj;
+      else if (d.yj == null) delete d.yj;
+      else if (typeof d.yj !== 'object' || Array.isArray(d.yj)) return fail(400, 'invalid_argument', 'Yamuna Ji rights must be a list of screens');
+      else d.yj = YJR.clean(d.yj);
+    }
     if (col === 'ops' && !bulk) { // company access: a known list in one fixed shape; a save that carries no list keeps the saved one
       if (d.cos != null) { const bad = cosBad(d.cos); if (bad) return fail(400, 'invalid_argument', bad); d.cos = cosNorm(d.cos); }
       else { delete d.cos; if (was && Array.isArray(was.cos)) d.cos = cosNorm(was.cos); }

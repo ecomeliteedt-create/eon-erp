@@ -9,7 +9,7 @@ const filesOf = t => [...String(t).matchAll(/(?:src|href)="([^"]+\?v=[^"]+)"/g)]
 // Save a fetched page with all of its files. Files of the page before it stay (it may still be loading them); older ones go.
 // Yamuna Ji company (js/yj-boot.js loads these only when that company is opened): saved with the shell as well, so the company opens
 // at once and offline. Best effort: a file that cannot be fetched now is fetched when the company is opened (it never holds the shell up).
-const YJ_FILES = ['css/yj.css', 'js/yj/calc.js', 'js/yj/ui.js', 'js/yj/shell.js'].concat(['masters-party', 'masters-items', 'grey-inward', 'purchase-bills', 'mill-outward', 'rfd', 'mill-bills-checking', 'jobwork', 'inventory',
+const YJ_FILES = ['css/yj.css', 'js/yj/calc.js', 'js/yj/ui.js', 'js/yj/shell.js', 'js/yj/access.js'].concat(['masters-party', 'masters-items', 'grey-inward', 'purchase-bills', 'mill-outward', 'rfd', 'mill-bills-checking', 'jobwork', 'inventory',
   'sales-orders-challans', 'sales-invoices-returns', 'receipts-payments', 'vouchers-bank-assets', 'outstanding-interest', 'ledger', 'tax', 'reports', 'dashboard-admin'].map(k => 'js/yj/' + k + '.js'));
 async function keepShell(c, res, oldHtml) {
   const html = await res.clone().text(), need = filesOf(html), ver = verOf(html);
