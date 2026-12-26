@@ -190,7 +190,10 @@ async function bankEdit(c) {
   const S = [];
   // a bank with its own ledger: the ledger name follows the bank; the shared system ledger "Bank Account" keeps its name
   if (led && !led.system) { const set = { name: await freeLedgerName(c.db, bankLedgerName(row.bank_name, row.ac_no), led.id) }; S.push(upd(c, 'yj_ledgers', led.id, set)); }
-  if (led && (c.body.opening_dr != null || c.body.opening_cr != null)) { const op = openingIn(c.body); S.push(upd(c, 'yj_ledgers', led.id, op)); }
+  if (led && (c.body.opening_dr != null || c.body.opening_cr != null)) { const op = openingIn(c.body);
+    if (op.opening_dr !== led.opening_dr || op.opening_cr !== led.opening_cr) { // same rule as a ledger: the opening is locked with the period
+      const s = await c.settings(); if (s.lock_date && s.books_start && s.books_start <= s.lock_date) throw err(423, 'Period is locked up to ' + calc.dmy(s.lock_date) + '. The opening balance cannot be changed.'); }
+    S.push(upd(c, 'yj_ledgers', led.id, op)); }
   if (row.on_invoice) S.push(stmt(c.db, 'UPDATE yj_banks SET on_invoice=0 WHERE on_invoice=1 AND id<>?', old.id));
   S.push(upd(c, 'yj_banks', old.id, row), audit(c, { action: 'edit', screen: 'Other Masters', tbl: 'yj_banks', row_id: old.id, doc_no: row.bank_name, old: pick(old, ['bank_name', 'ac_no', 'ifsc', 'branch', 'on_invoice']), new: row }));
   await batch(c.db, S);
