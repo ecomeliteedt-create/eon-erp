@@ -73,10 +73,13 @@ const OPS = ['sret', 'pret', 'tr', 'dmg', 'adj', 'conv'];
 const stateOk = v => { v = String(v || '').trim().toLowerCase(); return !v || [...document.querySelectorAll('#dlState option')].some(o => o.value.toLowerCase() === v); };
 const isOpening = p => String(p || '').trim().toLowerCase().replace(/\s+/g, ' ') === 'opening stock';
 const live = t => !t.status || t.status === 'ok';
+/* R168: the one rule for where a line's pieces sit. A damaged sales return is not sellable: it sits in Damaged, whatever loc was saved
+   (old entries kept the facility in loc). Stock, value, piece IDs and the ledger all use it; the server has the same rule. */
+const stockLoc = (t, l) => t.type === 'sret' && l.cond === 'Damaged' ? DMG : l.loc;
 function eff(t, l) {
   if (!live(t)) return []; const q = +l.qty || 0;
   switch (t.type) {
-    case 'in': case 'sret': return [[l.loc, q]];
+    case 'in': case 'sret': return [[stockLoc(t, l), q]];
     case 'out': case 'pret': return [[l.loc, -q]];
     case 'tr': case 'dmg': return [[l.loc, -q], [l.to || DMG, q]];
     case 'adj': return [[l.loc, q]];
@@ -274,7 +277,7 @@ function derivePieces(txns) {
     (t.lines || []).forEach((l, i) => {
       const q = +l.qty || 0, kind = pcKind(t.type, q), k = l.pid + '|' + l.size, ser = l.ser || [];
       if (kind === 'add') {
-        const loc = t.type === 'sret' && l.cond === 'Damaged' ? DMG : l.loc, ids = ser.slice(0, Math.abs(q));
+        const loc = stockLoc(t, l), ids = ser.slice(0, Math.abs(q));
         blank(k + '|' + loc, Math.abs(q) - ids.length); run[k + '|' + loc] = (run[k + '|' + loc] || 0) + Math.abs(q);
         ids.forEach(n => { max = Math.max(max, n); let p = P[n];
           if (p && (p.st === 'in' || p.st === 'dmg')) take(p.pid + '|' + p.size + '|' + p.loc, n);
@@ -312,7 +315,7 @@ async function pcAssign(type, out, old, src) {
   const avail = {}, A = kl => avail[kl] || (avail[kl] = [...((V.pcPool || {})[kl] || [])]), oldAdd = new Set(), oldSer = {};
   if (old) (old.lines || []).forEach(l => { const ser = l.ser || []; if (!ser.length) return; const k = l.pid + '|' + l.size, kind = pcKind(old.type, +l.qty || 0); (oldSer[k] = oldSer[k] || []).push(...ser);
     if (!live(old)) return;
-    if (kind === 'add') { ser.forEach(n => oldAdd.add(n)); const kl = k + '|' + (old.type === 'sret' && l.cond === 'Damaged' ? DMG : l.loc); avail[kl] = A(kl).filter(n => !ser.includes(n)); }
+    if (kind === 'add') { ser.forEach(n => oldAdd.add(n)); const kl = k + '|' + stockLoc(old, l); avail[kl] = A(kl).filter(n => !ser.includes(n)); }
     else { const kl = k + '|' + l.loc; ser.forEach(n => { if (!A(kl).includes(n)) A(kl).push(n); }); A(kl).sort((a, b) => cmp((V.pc[a] || {}).since, (V.pc[b] || {}).since) || a - b);
       if (kind === 'move') { const to = old.type === 'conv' ? l.tpid + '|' + l.tsize + '|' + l.loc : k + '|' + (old.type === 'dmg' ? DMG : l.to); avail[to] = A(to).filter(n => !ser.includes(n)); } } });
   let need = 0; const adds = [];
