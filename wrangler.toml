@@ -14,6 +14,12 @@ binding = "DB"
 database_name = "store-erp-apac"
 database_id = "43a186ad-c3b0-4275-8b00-d6670ab8ac79"
 
+# Yamuna Ji company: its own database (schema: yj/schema.sql and yj/schema-*.sql)
+[[d1_databases]]
+binding = "YJ_DB"
+database_name = "yamunaji-erp-apac"
+database_id = "2081b0f9-272b-41bb-9200-67d530795d4c"
+
 [vars]
 # Owner and team sign-in are set in the database (users), not here. Do not put personal email addresses in this file.
 AI_MODEL = "claude-opus-5-5"
