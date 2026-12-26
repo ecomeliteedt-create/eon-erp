@@ -59,6 +59,17 @@ function shape(r, asOn, s) {
     msme: r.msme ? 1 : 0, msme_limit, msme_left, msme_near, itc, is_note: isNote };
 }
 
+// interest on each bill net of the interest already billed on posted or waived interest debit notes (up to asOn): the same rule as the Interest screen
+async function netBilled(db, rows, asOn) {
+  const ids = rows.filter(r => !r.is_note && r.interest > 0).map(r => r.id);
+  if (!ids.length) return rows;
+  const billed = await allIn(db, `SELECT l.bill_id, SUM(l.interest) AS t FROM yj_interest_note_lines l JOIN yj_interest_notes n ON n.id=l.note_id
+    WHERE n.status IN ('posted','waived') AND n.date<=? AND l.bill_id IN (??) GROUP BY l.bill_id`, ids, asOn);
+  const m = new Map(billed.map(x => [x.bill_id, x.t || 0]));
+  for (const r of rows) { const ch = m.get(r.id) || 0; r.charged = ch; r.interest = Math.max(0, r.interest - ch); }
+  return rows;
+}
+
 function totalsOf(rows, onacc = 0) {
   const t = { n: rows.length, bill: sum(rows, r => r.amount), settled: sum(rows, r => r.settled), pending: sum(rows, r => r.pending),
     overdue: sum(rows.filter(r => r.overdue), r => r.pending), n_over: rows.filter(r => r.overdue).length,
@@ -91,7 +102,7 @@ async function bankOf(db) {
 /* ---------- Outstanding: list, statements, reminders ---------- */
 async function list(c) {
   const asOn = V.date(c.q, 'asOn', { def: c.today }), s = await c.settings();
-  const rows = (await outstanding(c.db, { asOn })).map(r => shape(r, asOn, s));
+  const rows = await netBilled(c.db, (await outstanding(c.db, { asOn })).map(r => shape(r, asOn, s)), asOn);
   const onacc = await onAccount(c.db, asOn);
   return { asOn, rows, onacc, kpi: kpiOf(rows, onacc), settings: { msme_days: s.msme_days, msme_days_no_agreement: s.msme_days_no_agreement, msme_alert_before: s.msme_alert_before, itc_reversal_days: s.itc_reversal_days, default_interest_bp: s.default_interest_bp } };
 }
@@ -99,7 +110,7 @@ async function list(c) {
 async function statementOf(c, partyId, side, asOn) {
   const p = await mustGet(c.db, 'yj_parties', partyId, 'Party');
   const s = await c.settings();
-  const rows = (await outstanding(c.db, { side, party_id: partyId, asOn })).map(r => shape(r, asOn, s));
+  const rows = await netBilled(c.db, (await outstanding(c.db, { side, party_id: partyId, asOn })).map(r => shape(r, asOn, s)), asOn);
   const oa = (await onAccount(c.db, asOn, partyId)).filter(v => v.side === side);
   const onacc = sum(oa, v => v.on_account);
   const brokerId = rows.find(r => r.broker_id)?.broker_id || null;
@@ -120,7 +131,7 @@ async function statement(c) {
 async function brokerStatement(c) {
   const asOn = V.date(c.q, 'asOn', { def: c.today }), bid = V.id(c.q, 'broker_id'), direct = !bid;
   const s = await c.settings();
-  const rows = (await outstanding(c.db, { side: 'R', asOn })).map(r => shape(r, asOn, s)).filter(r => (r.broker_id || '') === (bid || ''));
+  const rows = (await netBilled(c.db, (await outstanding(c.db, { side: 'R', asOn })).map(r => shape(r, asOn, s)), asOn)).filter(r => (r.broker_id || '') === (bid || ''));
   const pids = [...new Set(rows.map(r => r.party_id))];
   const prow = pids.length ? await allIn(c.db, 'SELECT id, name, address, city, pin, gstin, phone FROM yj_parties WHERE id IN (??)', pids) : [];
   const pmap = new Map(prow.map(p => [p.id, p]));
