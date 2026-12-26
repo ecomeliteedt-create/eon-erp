@@ -49,7 +49,7 @@ const coreRoutes = [
     const books = !perm || (perm.money && has(perm, Object.keys(perm.s).filter(k => /^(finance|sales|settings|reports)\//.test(k))));
     const none = perm && !Object.keys(perm.s).length;
     return { user: { id: c.u.id, name: c.u.name, role: c.u.role, money, write: perm ? Object.values(perm.s).some(v => /[aed]/.test(v)) : c.u.role !== 'viewer', ...(perm ? { perm: perm.s } : {}) }, today: c.today, fy: calc.fyOf(c.today), company,
-      parties: parties.map(p => ({ ...p, roles: rolesOf(p), credit_limit: money ? p.credit_limit : undefined })), qualities, colours, designs, processes: money ? processes : processes.map(p => ({ ...p, rate: undefined })),
+      parties: parties.map(p => ({ ...p, roles: rolesOf(p), ...(money ? {} : { credit_limit: undefined, interest_bp: undefined, brokerage_bp: undefined }) })), qualities, colours, designs, processes: money ? processes : processes.map(p => ({ ...p, rate: undefined })),
       godowns, racks, banks: books ? banks : [], ledgers: books ? ledgers : [], groups: books ? groups : [], settings,
       ...(none ? { company: company && { name: company.name, code: company.code, city: company.city }, parties: [], qualities: [], colours: [], designs: [], processes: [], godowns: [], racks: [], banks: [], ledgers: [], groups: [], settings: {} } : {}) };
   }],

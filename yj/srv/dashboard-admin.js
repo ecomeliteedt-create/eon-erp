@@ -405,7 +405,7 @@ async function backupTable(c) {
 /* ---------- routes ---------- */
 export const routes = [
   ['GET', 'dashboard', dashboard],
-  ['GET', 'rules', rulesGet],
+  ['GET', 'rules', rulesGet, { roles: ['owner', 'accountant'] }],
   ['PUT', 'rules/settings', rulesSetSettings],
   ['POST', 'rules/tds', rulesAddTds],
   ['PUT', 'rules/tds/:id', rulesSetTds],
