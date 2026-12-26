@@ -228,9 +228,10 @@
 
   // WhatsApp reminder: opens wa.me with the text (the user sends it); nothing is sent by the server
   function openReminder(ctx, lotId, pend) {
-    const rows = lotId ? pend.rows.filter(r => r.id === lotId) : pend.rows;
-    if (!rows.length) { YJ.toast('No pending lot in this list.'); return; }
-    const r0 = rows[0], p = YJ.party(r0.weaver_id) || {};
+    const picked = lotId ? pend.rows.filter(r => r.id === lotId) : pend.rows;
+    if (!picked.length) { YJ.toast('No pending lot in this list.'); return; }
+    // one reminder = one weaver: the message goes to the weaver of the first lot, and only his lots are counted in it
+    const r0 = picked[0], p = YJ.party(r0.weaver_id) || {}, rows = picked.filter(r => r.weaver_id === r0.weaver_id);
     const msg = `नमस्ते, YAMUNAJI CREATION से। Challan ${r0.challan_no} (${YJ.dmy(r0.date)}, ${YJ.mtr(r0.total_mtr)} mtr, lot ${r0.lot_no}) का माल आ गया है पर bill अभी नहीं आया, ${r0.days} दिन हुए। कृपया bill भेजें।`;
     YJ.dialog(`<div class="dlg"><div class="head2"><div><h2>WhatsApp reminder</h2><p class="note">Bill भेजने की याद: weaver को। ${rows.length} lot.</p></div><button data-close class="xs">Close</button></div>
       <label>Message <textarea rows="4" data-msg style="border:1px solid var(--line);border-radius:9px;padding:8px;font:inherit;width:100%">${esc(msg)}</textarea></label>
@@ -378,7 +379,7 @@
   function paintTps(d, t) {
     d.querySelector('[data-dntps]').innerHTML = t.tps.map(p => `<tr data-tp="${esc(p.id)}" data-mtr="${p.mtr}"><td><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="pick" ${p.stage === 'grey' ? '' : 'disabled'}> TP ${esc(p.tp_no)}</label></td><td class="n">${YJ.mtr(p.mtr)}</td><td class="n"><input name="short" data-t="mtr" style="width:90px;text-align:right" disabled></td><td>${esc(p.stage === 'grey' ? 'In grey stock' : p.stage === 'mill' ? 'At mill' : p.stage)}</td></tr>`).join('') || '<tr><td colspan="4" class="c note">No TP</td></tr>';
     d.querySelector('[data-dnn]').textContent = t.lot.lot_no + (t.lot.bill_id ? ' · bill received' : ' · no bill yet');
-    d.dataset.lotRate = t.lot.rate;
+    d.dataset.lotRate = t.lot.rate; d.dataset.lotGst = t.lot.gst_bp == null ? '' : String(t.lot.gst_bp);
     const rateBox = d.querySelector('[name=rate]'); // the lot's rate, until a different rate is typed
     if (!rateBox.value || rateBox.value === d.dataset.autoRate) rateBox.value = d.dataset.autoRate = YJ.inVal(t.lot.rate);
     dnRecalc(d);
@@ -387,7 +388,9 @@
     const k = d.querySelector('[name=kind]').value, picks = $$('[data-dntps] tr[data-tp]', d).filter(r => $('[name=pick]', r).checked);
     const short = k === 'short';
     $$('[data-dntps] tr[data-tp]', d).forEach(r => { const on = $('[name=pick]', r).checked; const s = $('[name=short]', r); s.disabled = !(short && on); });
-    const rate = C.toPaise(d.querySelector('[name=rate]').value) || 0, gstBp = C.toBp(d.querySelector('[name=gst_bp]').value || '0') || 0;
+    const rate = C.toPaise(d.querySelector('[name=rate]').value) || 0, gstRaw = String(d.querySelector('[name=gst_bp]').value || '').trim();
+    // a blank GST on a weaver note is the lot's GST on save (the server answers it the same way)
+    const gstBp = WEAVER_KINDS.includes(k) && !gstRaw && d.dataset.lotGst ? +d.dataset.lotGst : (C.toBp(gstRaw || '0') || 0);
     let mtr = 0, amount = 0;
     if (WEAVER_KINDS.includes(k) && picks.length) {
       picks.forEach(r => { const m = short ? (C.toMtr($('[name=short]', r).value) || 0) : +r.dataset.mtr; mtr += m; amount += C.amt(m, rate); });

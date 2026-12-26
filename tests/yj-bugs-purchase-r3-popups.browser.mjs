@@ -128,4 +128,24 @@ await test('YJP3-010 grey inward popup GST preview on Rs 10.10 at 5% shows 0.50 
   await b.close();
 });
 
+// ---- debit note (weaver, grey return): blank GST box ----
+const gLot = await yj.fx.lot({ tps: [5000], rate: 3200, date: D, lot_no: 'LOTGRAY-R3-DN-G' });
+await test('YJP3-013 weaver debit note with the GST box blank previews the lot GST that the save uses (5%)', async () => {
+  const b = await openYj(yj, { route: 'purchase/returns' });
+  await b.go('purchase/returns');
+  await b.page.click('button[data-act="new"]');
+  await b.page.waitForSelector(dlg + ' [name=kind]');
+  await b.page.evaluate(([w]) => YJ.pickValue(document.querySelector('dialog.yjdlg[open]'), 'party_id', w), [S.weaverA]);
+  await b.page.waitForFunction(() => document.querySelectorAll('dialog.yjdlg[open] select[name=lot_id] option').length > 1, null, { timeout: 15000 });
+  await b.page.selectOption(dlg + ' [name=lot_id]', gLot.id);
+  await b.page.waitForSelector(dlg + ' [data-dntps] tr[data-tp]');
+  await b.page.waitForTimeout(150);
+  await b.page.locator(dlg + ' [data-dntps] tr[data-tp] input[name=pick]:not([disabled])').first().check();
+  await b.page.fill(dlg + ' [name=gst_bp]', '');
+  await b.page.waitForTimeout(150);
+  const tot = await b.page.locator(dlg + ' [data-dntot]').first().textContent();
+  ok(/GST Rs 80\.00/.test(tot), 'GST on Rs 1,600.00 at 5% = Rs 80.00 (the saved GST), got: ' + tot.replace(/\s+/g, ' '));
+  await b.close();
+});
+
 done();

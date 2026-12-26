@@ -162,6 +162,8 @@
       if (!m) { $('[data-chs]', x).innerHTML = '<tr><td colspan="7" class="c note">Choose a mill</td></tr>'; $('[data-dnold-box]', x).hidden = true; return; }
       st.u = await YJ.get('mill-bills/unbilled', { mill_id: m, bill_id: id || '' });
       if (!$('[name=credit_days]', x).value) $('[name=credit_days]', x).value = st.u.mill.credit_days || '';
+      // a new bill takes the GST % of the process of its challans (the server answers it per challan), not a fixed 5%
+      if (!cur && st.u.challans.length && st.u.challans[0].gst_bp != null) $('[name=gst_bp]', x).value = YJ.inVal(st.u.challans[0].gst_bp);
       drawChallans(x);
       drawOldDns(x);
       scheduleCalc(x);
