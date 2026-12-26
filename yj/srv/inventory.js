@@ -132,6 +132,7 @@ async function finishTransfer(c) {
   for (const r of rolls) {
     needStatus(r, IN_GODOWN, 'only Free or Booked rolls can be transferred');
     if (r.godown_id === toGd && r.rack_id === toRk) throw err(400, `Roll ${r.roll_no} is already in that rack`);
+    if (r.finish_date && date < r.finish_date) throw err(400, `Roll ${r.roll_no} came into finish stock on ${r.finish_date}: the transfer cannot be dated before that`);
     stmts.push(upd(c, 'yj_rolls', r.id, { godown_id: toGd, rack_id: toRk }, `status IN ('free','booked')`));
     stmts.push(ins(c, 'yj_roll_transfers', { id: newId('rt'), date, roll_id: r.id, from_godown_id: r.godown_id, from_rack_id: r.rack_id, to_godown_id: toGd, to_rack_id: toRk, note: note || null }));
     stmts.push(audit(c, { action: 'edit', screen: 'Finish Stock', tbl: 'yj_rolls', row_id: r.id, doc_no: r.roll_no, old: { godown_id: r.godown_id, rack_id: r.rack_id }, new: { godown_id: toGd, rack_id: toRk }, note: 'Transfer' }));
@@ -205,8 +206,9 @@ async function sampleNew(c) {
   const b = c.body, date = V.date(b, 'date', { def: c.today }), customer_id = V.id(b, 'customer_id', { req: true, label: 'Customer' });
   const cust = await party(c.db, customer_id);
   if (!cust || !cust.is_customer) throw err(400, 'Choose a party with the customer role');
+  if (!cust.active) throw err(400, cust.name + ' is switched off in Party Master');
   const broker_id = V.id(b, 'broker_id', { label: 'Broker' }), expected = V.date(b, 'expected_date', { label: 'Expected return date' }), remarks = V.str(b, 'remarks', { max: 300 });
-  if (broker_id) { const br = await party(c.db, broker_id); if (!br || !br.is_broker) throw err(400, 'Broker must be a party with the Broker role'); }
+  if (broker_id) { const br = await party(c.db, broker_id); if (!br || !br.is_broker) throw err(400, 'Broker must be a party with the Broker role'); if (!br.active) throw err(400, br.name + ' is switched off in Party Master'); }
   if (expected && expected < date) throw err(400, 'Expected return date is before the sample date');
   const ids = idList(b, 'roll_ids', 'Roll(s)');
   await checkLock(c, date);
@@ -431,7 +433,7 @@ async function checkPost(c) {
     if (it.state === "extra" && live !== "gone") throw err(409, "Roll " + it.item_no + " is in the books again. Finish a new check");
     const guard = it.state === "extra" ? "status = 'gone'" : "status IN ('free','booked')";
     if (it.state === "missing") {
-      set.status = "gone"; set.mtr = 0;
+      set.status = "gone"; set.mtr = 0; set.booked_order_id = null; set.booked_party_id = null;
       mv.push(move(c, { date: ck.date, item_type: "roll", item_id: it.roll_id, from: "finish", to: "adjust", mtr: it.book_mtr, quality_id: it.quality_id, doc_type: "stock_check", doc_id: ck.id, doc_no: ck.check_no, ref_type: "stock_check", ref_id: ck.id }));
       loss += calc.amt(it.book_mtr, cost);
     } else if (it.state === "short" || it.state === "excess") {
@@ -533,6 +535,7 @@ async function rmMove(c) {
   const b = c.body, type = V.one(b, 'type', ['in', 'out', 'adjust'], { req: true, label: 'Type' });
   need(c, ...(type === 'adjust' ? ['owner'] : ['owner', 'accountant', 'godown']));
   const item = await mustGet(c.db, 'yj_rm_items', c.p.id, 'Item');
+  if (!item.active && type !== 'adjust') throw err(409, 'Raw material ' + item.name + ' is switched off. Switch it on in the masters first');
   const date = V.date(b, 'date', { def: c.today });
   await checkLock(c, date);
   const qty = V.int(b, 'qty', { req: true, min: type === 'adjust' ? -1e10 : 1, max: 1e10, label: 'Quantity' });
@@ -550,6 +553,7 @@ async function rmMove(c) {
     bill_no = V.str(b, 'bill_no', { req: true, max: 40, label: 'Bill number' });
     const p = await party(c.db, party_id);
     if (!p) throw err(400, 'Supplier not found');
+    if (!p.active) throw err(400, p.name + ' is switched off in Party Master');
     if (await first(c.db, "SELECT id FROM yj_rm_moves WHERE party_id = ? AND lower(bill_no) = lower(?) AND type = 'in'", party_id, bill_no)) throw err(409, 'Bill ' + bill_no + ' is already entered for ' + p.name);
     amount = calc.amt(qty, rate);
     const g = await gstFor(c, party_id, amount, item.gst_bp || 0);
@@ -562,6 +566,8 @@ async function rmMove(c) {
       { ledger: LED.CREDITORS, party: party_id, cr: total }] }));
   } else if (type === 'in' && rate === 0 && b.party_id) {
     party_id = V.id(b, 'party_id', { label: 'Supplier' });
+    const sp = party_id ? await party(c.db, party_id) : null;
+    if (party_id && (!sp || !sp.active)) throw err(400, sp ? sp.name + ' is switched off in Party Master' : 'Supplier not found');
   }
   st.push(ins(c, 'yj_rm_moves', { id, date, item_id: item.id, type, qty: signed, rate, amount, party_id, bill_no, bill_id: billId, remarks: remarks || null }));
   st.push(audit(c, { action: 'add', screen: 'Raw Material', tbl: 'yj_rm_moves', row_id: id, doc_no: item.name, new: { type, qty: signed, rate } }));

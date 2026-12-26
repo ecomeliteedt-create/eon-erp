@@ -39,7 +39,9 @@ async function qualityIn(c, old) {
   const gst_bp = b.gst_bp == null || b.gst_bp === '' ? (h ? h.gst_bp : old ? old.gst_bp : 500) : gstIn(b, 500);
   const units = await unitsOf(c), unit = clean(V.str(b, 'unit', { max: 10 })).toUpperCase() || (old ? old.unit : 'MTR');
   if (!units.includes(unit) && !(old && old.unit === unit)) throw err(400, 'Unit must be one of: ' + units.join(', '));
-  return { name, width: V.str(b, 'width', { max: 30 }), hsn: hsn || null, gst_bp, unit };
+  // the unit of a quality is fixed once rolls, lots or orders use it (their metres would change meaning)
+  if (old && old.unit !== unit && (await first(c.db, `SELECT (${Q_USE}) AS n FROM yj_qualities q WHERE q.id=?`, old.id)).n) throw err(409, 'Quality ' + old.name + ' is in use: its unit cannot be changed from ' + old.unit + ' to ' + unit);
+  return { name, width: clean(V.str(b, 'width', { max: 30 })), hsn: hsn || null, gst_bp, unit };
 }
 const Q_COLS = ['name', 'width', 'hsn', 'gst_bp', 'unit', 'active'];
 

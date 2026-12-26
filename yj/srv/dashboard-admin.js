@@ -137,7 +137,7 @@ async function rulesGet(c) {
     all(c.db, 'SELECT k, updated_by, updated_at FROM yj_settings')
   ]);
   const by = Object.fromEntries(setRows.map(r => [r.k, r]));
-  const settings = Object.keys(RULE_KEYS).map(k => ({ k, v: s[k], label: RULE_KEYS[k][RULE_KEYS[k][0] === 'int' ? 3 : RULE_KEYS[k][0] === 'one' ? 2 : 1], kind: RULE_KEYS[k][0], by_name: by[k] ? by[k].updated_by : null, at: by[k] ? by[k].updated_at : null }));
+  const settings = Object.keys(RULE_KEYS).map(k => ({ k, v: s[k], label: RULE_KEYS[k][RULE_KEYS[k].length - 1], kind: RULE_KEYS[k][0], by_name: by[k] ? by[k].updated_by : null, at: by[k] ? by[k].updated_at : null }));
   return { rules_write: c.u.role === 'owner', settings, defaults: Object.fromEntries(Object.keys(RULE_KEYS).map(k => [k, DEFAULT_SETTINGS[k]])), tds: tds, hsn, qualities: quals, lock_date: s.lock_date, company: co && co.state_code };
 }
 async function rulesSetSettings(c) {
@@ -145,7 +145,7 @@ async function rulesSetSettings(c) {
   const b = c.body, s = await c.settings(), set = [], oldv = {}, newv = {};
   for (const k of Object.keys(b)) {
     if (!RULE_KEYS[k]) throw err(400, 'Unknown setting ' + k);
-    if (b[k] === null || b[k] === undefined) throw err(400, (RULE_KEYS[k][RULE_KEYS[k][0] === 'int' ? 3 : RULE_KEYS[k][0] === 'one' ? 2 : 1] || k) + ' is needed');
+    if (b[k] === null || b[k] === undefined) throw err(400, (RULE_KEYS[k][RULE_KEYS[k].length - 1] || k) + ' is needed');
     const v = checkSetting(k, b[k]);
     if (JSON.stringify(s[k]) !== JSON.stringify(v)) { set.push(setSetting(c, k, v)); oldv[k] = s[k]; newv[k] = v; }
   }
@@ -202,6 +202,7 @@ async function adminUserSave(c) {
   const name = V.str(b, 'name', { req: true, max: 80, label: 'Name' }), role = V.one(b, 'role', ROLES, { req: true, label: 'Role' }), active = V.bool(b, 'active');
   const old = await first(c.db, 'SELECT * FROM yj_users WHERE op=?', op);
   if (op === c.u.op && !active) throw err(400, 'You cannot switch off your own access');
+  if (op === c.u.op && c.u.role === 'owner' && role !== 'owner') throw err(400, 'You cannot take the owner role off your own access');
   const row = { op, name, role, active };
   const stmt = old ? c.db.prepare('UPDATE yj_users SET name=?, role=?, active=?, updated_by=?, updated_at=? WHERE op=?').bind(name, role, active, c.u.id, c.now, op) : ins(c, 'yj_users', { ...row, last_seen: null });
   await batch(c.db, [stmt, audit(c, { action: old ? 'edit' : 'add', screen: 'Admin Panel', tbl: 'yj_users', row_id: op, doc_no: name, old: old ? { name: old.name, role: old.role, active: old.active } : null, new: { name, role, active }, note: 'User role' })]);

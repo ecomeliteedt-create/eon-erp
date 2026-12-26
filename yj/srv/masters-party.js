@@ -110,7 +110,8 @@ const USES = [['yj_gl', 'party_id'], ['yj_bills', 'party_id'], ['yj_bills', 'bro
   ['yj_debit_notes', 'party_id'], ['yj_mill_challans', 'mill_id'], ['yj_job_challans', 'jobber_id'], ['yj_samples', 'customer_id'], ['yj_samples', 'broker_id'], ['yj_sales_orders', 'customer_id'], ['yj_sales_orders', 'broker_id'],
   ['yj_sale_challans', 'customer_id'], ['yj_sale_challans', 'broker_id'], ['yj_sale_challans', 'transport_id'], ['yj_invoices', 'customer_id'], ['yj_invoices', 'broker_id'], ['yj_invoices', 'transport_id'], ['yj_credit_notes', 'customer_id'],
   ['yj_vouchers', 'party_id'], ['yj_vouchers', 'broker_id'], ['yj_cheques', 'party_id'], ['yj_interest_notes', 'party_id'], ['yj_followups', 'party_id'], ['yj_rm_moves', 'party_id'], ['yj_stock_moves', 'party_id'],
-  ['yj_tds_entries', 'party_id'], ['yj_parties', 'broker_id'], ['yj_parties', 'transporter_id']];
+  ['yj_tds_entries', 'party_id'], ['yj_parties', 'broker_id'], ['yj_parties', 'transporter_id'],
+  ['yj_ledger_letters', 'party_id'], ['yj_voucher_lines', 'party_id']];
 async function usedIn(db, id) {
   const r = await first(db, 'SELECT ' + USES.map(([t, k], i) => `EXISTS(SELECT 1 FROM ${t} WHERE ${k}=?${i + 1}) AS u${i}`).join(', '), ...USES.map(() => id)).catch(() => null);
   if (!r) { // a table is missing in an old database: check one by one
@@ -406,7 +407,7 @@ async function partyImport(c) {
         if (x.msme !== undefined) b.msme = isY(x.msme) ? 1 : 0;
         if (x.msme_agreement !== undefined) b.msme_agreement = isY(x.msme_agreement) ? 1 : 0;
         if (x.active !== undefined) b.active = isY(x.active) ? 1 : 0;
-        if (x.broker !== undefined) { const bn = cell(x.broker).toLowerCase(), br = ctx.list.find(p => p.is_broker && p.active && p.name.trim().toLowerCase() === bn); if (!br) throw err(400, 'Default broker "' + cell(x.broker) + '" is not in the party master as a Broker (put the broker above this line)'); b.broker_id = br.id; }
+        if (x.broker !== undefined) { const bn = cell(x.broker).toLowerCase(), br = ctx.list.find(p => p.is_broker && (p.active || (prev && prev.broker_id === p.id)) && p.name.trim().toLowerCase() === bn); if (!br) throw err(400, 'Default broker "' + cell(x.broker) + '" is not in the party master as a Broker (put the broker above this line)'); b.broker_id = br.id; }
         if (x.pan !== undefined || gst) delete b.tds_kind;
         const r = cleanParty(c, b, prev, ctx);
         row = { ...r, id };
