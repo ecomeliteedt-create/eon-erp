@@ -33,12 +33,13 @@
       for (const b of view.bills) { own[b.bill_id] = own[b.bill_id] || {}; own[b.bill_id][b.kind] = b.amount; }
     }
     const party = v ? v.party_id : pre.party_id || '';
-    const bills = party ? (await YJ.get(isRec ? 'receipts/bills' : 'payments/bills', { party_id: party })).rows : [];
+    const bills = party ? (await YJ.get(isRec ? 'receipts/bills' : 'payments/bills', id ? { party_id: party, voucher_id: id } : { party_id: party })).rows : [];
     const dns = !isRec && party ? (await YJ.get('payments/debit-notes', { party_id: party, voucher_id: id || '' })).rows : [];
     const dnUsed = viewBills.find(b => b.kind === 'debit_note');   // the note this payment already adjusts (edit)
-    const rows = bills.map(b => ({ ...b, pend: b.pending + ((own[b.id] && own[b.id].payment) || 0) }));
+    // pending from the server already gives back this entry's own uses of each bill (when editing)
+    const rows = bills.map(b => ({ ...b, pend: b.pending }));
     viewBills.forEach(x => {
-      if (!rows.some(r => r.id === x.bill_id)) rows.push({ id: x.bill_id, doc_no: x.doc_no, doc_date: x.doc_date, due_date: x.due_date, amount: x.bill_amount, pend: own[x.bill_id].payment || 0, over_days: 0, interest: 0, broker_name: '' });
+      if (!rows.some(r => r.id === x.bill_id)) rows.push({ id: x.bill_id, doc_no: x.doc_no, doc_date: x.doc_date, due_date: x.due_date, amount: x.bill_amount, pend: Object.values(own[x.bill_id]).reduce((t, n) => t + n, 0), over_days: 0, interest: 0, broker_name: '' });
     });
     const bank0 = v ? (v.mode === 'cash' ? 'cash' : (bankList().find(b => b.ledger_id === v.bank_ledger_id) || {}).id || '') : (bankList()[0] || {}).id || 'cash';
     const money = p => (p ? C.fmtRs(p).replace(/,/g, '') : '');

@@ -195,6 +195,7 @@ async function cancelVoucher(c) {
 }
 async function listVouchers(c) {
   const from = V.date(c.q, 'from', { req: true, label: 'From' }), to = V.date(c.q, 'to', { req: true, label: 'To' });
+  if (from > to) throw err(400, 'The From date is after the To date');
   const rows = await all(c.db, `SELECT v.*, (SELECT GROUP_CONCAT(l.name, ', ') FROM yj_voucher_lines vl JOIN yj_ledgers l ON l.id=vl.ledger_id WHERE vl.voucher_id=v.id AND vl.dr>0) AS dr_ledgers,
       (SELECT GROUP_CONCAT(l.name, ', ') FROM yj_voucher_lines vl JOIN yj_ledgers l ON l.id=vl.ledger_id WHERE vl.voucher_id=v.id AND vl.cr>0) AS cr_ledgers,
       (SELECT a.by_name FROM yj_audit a WHERE a.row_id=v.id AND a.action='add' LIMIT 1) AS user_name, p.name AS party_name
@@ -538,7 +539,7 @@ async function disposeAsset(c) {
   if (wdv > 0) lines.push({ ledger_id: LED.FIXED_ASSETS, dr: 0, cr: wdv });
   const diff = sold - wdv;
   if (diff < 0) lines.push({ ledger_id: LED.DEPRECIATION, dr: -diff, cr: 0 });
-  if (diff > 0) lines.push({ ledger_id: LED.SUSPENSE, dr: 0, cr: diff });
+  if (diff > 0) lines.push({ ledger_id: LED.GAIN_SALE, dr: 0, cr: diff });
   const vid = newId('vc'), d = { date, narration: (kind === 'sold' ? 'Sale of asset: ' : 'Scrapped: ') + a.name };
   const extra = [upd(c, 'yj_assets', a.id, { status: kind, sold_date: date, sold_amount: sold }),
     audit(c, { action: 'edit', screen: SCREEN_A, tbl: 'yj_assets', row_id: a.id, doc_no: a.name, old: { status: 'active' }, new: { status: kind, sold_amount: sold, wdv } })];

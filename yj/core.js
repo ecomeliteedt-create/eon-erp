@@ -135,7 +135,7 @@ export const LED = {
   CGST_IN: 'L_CGST_IN', SGST_IN: 'L_SGST_IN', IGST_IN: 'L_IGST_IN', CGST_OUT: 'L_CGST_OUT', SGST_OUT: 'L_SGST_OUT', IGST_OUT: 'L_IGST_OUT',
   TDS_PAYABLE: 'L_TDS_PAYABLE', TDS_RECEIVABLE: 'L_TDS_RECEIVABLE',
   INTEREST_INCOME: 'L_INTEREST_INCOME', BROKERAGE: 'L_BROKERAGE', DISCOUNT: 'L_DISCOUNT', RATE_DIFF: 'L_RATE_DIFF', ROUND_OFF: 'L_ROUND_OFF',
-  BANK_CHARGES: 'L_BANK_CHARGES', DEPRECIATION: 'L_DEPRECIATION', FIXED_ASSETS: 'L_FIXED_ASSETS', STOCK_ADJ: 'L_STOCK_ADJ', CAPITAL: 'L_CAPITAL', SUSPENSE: 'L_SUSPENSE', PDC_IN_HAND: 'L_PDC_IN_HAND'
+  BANK_CHARGES: 'L_BANK_CHARGES', DEPRECIATION: 'L_DEPRECIATION', FIXED_ASSETS: 'L_FIXED_ASSETS', STOCK_ADJ: 'L_STOCK_ADJ', CAPITAL: 'L_CAPITAL', SUSPENSE: 'L_SUSPENSE', PDC_IN_HAND: 'L_PDC_IN_HAND', GAIN_SALE: 'L_GAIN_SALE'
 };
 const GROUPS = [ // [id, name, parent, nature]
   ['G_ASSETS', 'Assets', null, 'asset'], ['G_LIAB', 'Liabilities', null, 'liability'], ['G_INCOME', 'Income', null, 'income'], ['G_EXPENSE', 'Expenses', null, 'expense'],
@@ -151,7 +151,7 @@ const LEDGERS = [ // [id, name, group, kind]
   [LED.CGST_IN, 'Input CGST', 'G_DUTIES'], [LED.SGST_IN, 'Input SGST', 'G_DUTIES'], [LED.IGST_IN, 'Input IGST', 'G_DUTIES'], [LED.CGST_OUT, 'Output CGST', 'G_DUTIES'], [LED.SGST_OUT, 'Output SGST', 'G_DUTIES'], [LED.IGST_OUT, 'Output IGST', 'G_DUTIES'],
   [LED.TDS_PAYABLE, 'TDS Payable', 'G_DUTIES'], [LED.TDS_RECEIVABLE, 'TDS Receivable', 'G_CUR_ASSETS'],
   [LED.INTEREST_INCOME, 'Interest Income', 'G_IND_INCOME'], [LED.BROKERAGE, 'Brokerage', 'G_IND_EXP'], [LED.DISCOUNT, 'Discount', 'G_IND_EXP'], [LED.RATE_DIFF, 'Rate Difference', 'G_IND_EXP'], [LED.ROUND_OFF, 'Round Off', 'G_IND_EXP'],
-  [LED.BANK_CHARGES, 'Bank Charges', 'G_IND_EXP'], [LED.DEPRECIATION, 'Depreciation', 'G_IND_EXP'], [LED.FIXED_ASSETS, 'Fixed Assets', 'G_FIXED'], [LED.STOCK_ADJ, 'Stock Adjustment', 'G_DIRECT_EXP'], [LED.CAPITAL, 'Capital', 'G_CAPITAL'], [LED.SUSPENSE, 'Suspense', 'G_CUR_LIAB'], [LED.PDC_IN_HAND, 'Cheques in Hand (PDC)', 'G_CUR_ASSETS']];
+  [LED.BANK_CHARGES, 'Bank Charges', 'G_IND_EXP'], [LED.GAIN_SALE, 'Profit on Sale of Assets', 'G_IND_INCOME'], [LED.DEPRECIATION, 'Depreciation', 'G_IND_EXP'], [LED.FIXED_ASSETS, 'Fixed Assets', 'G_FIXED'], [LED.STOCK_ADJ, 'Stock Adjustment', 'G_DIRECT_EXP'], [LED.CAPITAL, 'Capital', 'G_CAPITAL'], [LED.SUSPENSE, 'Suspense', 'G_CUR_LIAB'], [LED.PDC_IN_HAND, 'Cheques in Hand (PDC)', 'G_CUR_ASSETS']];
 const TAX_RULES = [ // TDS defaults (CA to confirm; editable in Settings > Tax & Rules)
   ['TR_194C', 'tds', '194C', 'Job work / contract', 100, 200, 3000000, 10000000], ['TR_194Q', 'tds', '194Q', 'Purchase of goods', 10, 10, 0, 500000000], ['TR_194H', 'tds', '194H', 'Brokerage / commission', 200, 200, 0, 0]];
 /* ensureSeed(db): first use of an empty database fills the fixed rows (company YJ, groups, system ledgers, series, TDS rules, one godown).

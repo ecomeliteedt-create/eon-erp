@@ -258,6 +258,7 @@ async function deposit(c) {
   if (ch.direction !== 'received' || ch.status !== 'in_hand') throw err(409, 'Only a PDC in hand can be deposited');
   const b = c.body, date = V.date(b, 'date', { def: c.today });
   const bank = await mustGet(c.db, 'yj_banks', V.id(b, 'bank_id', { req: true, label: 'Bank account' }), 'Bank account');
+  if (!bank.active) throw err(400, bank.bank_name + ' is not active');
   if (date < ch.cheque_date) throw err(400, 'The cheque is dated ' + calc.dmy(ch.cheque_date) + '. Deposit it on or after that date');
   await checkLock(c, date);
   const v = await mustGet(c.db, 'yj_vouchers', ch.voucher_id, 'Receipt');
@@ -331,6 +332,7 @@ function roleText(r) { return Object.keys(ROLE_WORD).filter(k => r['p_' + k]).ma
 async function listV(c, vt) {
   need(c, ...READ);
   const from = V.date(c.q, 'from', { req: true }), to = V.date(c.q, 'to', { req: true });
+  if (from > to) throw err(400, 'The From date is after the To date');
   const party = V.id(c.q, 'party_id');
   const args = [vt, from, to]; if (party) args.push(party);
   const rows = await all(c.db, `SELECT v.*, p.name AS party_name, ${ROLE_SQL}, br.name AS broker_name, bk.bank_name AS bank_name,
@@ -376,6 +378,13 @@ async function openBills(c, side) {
   const party_id = V.id(c.q, 'party_id', { req: true, label: 'Party' });
   const asOn = V.date(c.q, 'as_on', { def: c.today });
   const rows = await outstanding(c.db, { side, party_id, asOn });
+  // editing an entry: its own uses of each bill (payment, discount, TDS, debit note, rate difference) go back to the bill
+  const own = V.id(c.q, 'voucher_id');
+  if (own) {
+    const mine = await all(c.db, "SELECT bill_id, SUM(amount) AS s FROM yj_allocs WHERE src_type='voucher' AND src_id=? GROUP BY bill_id", own);
+    const m = new Map(mine.map(x => [x.bill_id, x.s]));
+    for (const r of rows) r.pending += m.get(r.id) || 0;
+  }
   return { rows: rows.map(billRow) };
 }
 
