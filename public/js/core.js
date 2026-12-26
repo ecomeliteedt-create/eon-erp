@@ -150,9 +150,11 @@ const lineRates = t => { const tp = D.txnprice[t.id] || {}, rates = tp.rates || 
   // no line has a rate: the extra charge (freight, packing) is shared by quantity (it was dropped)
   const totQ = (t.lines || []).reduce((a, l) => a + (+l.qty || 0), 0); if (base <= 0 && +tp.extra > 0 && totQ > 0) return (t.lines || []).map(() => +tp.extra / totQ);
   return (t.lines || []).map((l, i) => (+rates[i] || 0) * m); };
-// GST % for one piece. Clothing (Settings, on by default): piece price up to the limit (₹2,500 before GST) → 5%, above → 18%.
-// Otherwise the product's own GST %, or the default.
-const gstOf = (p, rate, incl) => { const S = SET(); if (S.gstSlab !== false) { const lim = +S.gstLim || 2500, tx = incl ? (+rate || 0) / 1.05 : +rate || 0; return tx <= lim ? 5 : 18; } return +((p && p.gst != null && p.gst !== '') ? p.gst : S.gst ?? 5) || 0; };
+// GST % for one line (T7). 1. The product's own GST % when it is filled in (0 is a rate). 2. Else the clothing price rule
+// (Settings, on by default): piece price up to the limit (2,500 before GST) -> the lower rate, above -> the higher rate.
+// 3. Else the Settings default, else 5. An inclusive price is taken to before GST with the lower rate for the limit check.
+const GST_SLAB = [5, 18];
+const gstOf = (p, rate, incl) => { const S = SET(); if (p && p.gst != null && p.gst !== '') return +p.gst || 0; if (S.gstSlab !== false) { const lim = +S.gstLim || 2500, tx = incl ? (+rate || 0) / (1 + GST_SLAB[0] / 100) : +rate || 0; return tx <= lim ? GST_SLAB[0] : GST_SLAB[1]; } return +(S.gst ?? 5) || 0; };
 const valMethod = () => SET().val || 'last';
 const saleCost = (t, i, l) => { const c = V.cogs && V.cogs[t.id + '|' + i]; return c != null ? c : unitCost(l.pid, l.size); };
 const unitCost = (pid, s) => { const k = pid + '|' + s, m = valMethod(); if (m === 'fifo' && V.fifoUnit[k] != null) return V.fifoUnit[k]; /* a layer at 0 is a real cost: no fallback to the catalog */ const v = m === 'wavg' ? V.wavg[k] : m === 'fifo' ? undefined : V.last[k]; return v || buyOf(pid, s); };
