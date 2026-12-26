@@ -50,7 +50,7 @@
   let curGroup = 'Dashboard', cur = null, token = 0, built = false;
   function renderTools() {
     const t = $('#yjtools'); if (!t) return;
-    const cust = P.cust || P.name === 'Custom', pr = YJ.period(), off = (GROUP_OFF[YJ.role()] || []).includes('Settings');
+    const cust = P.cust || P.name === 'Custom', pr = YJ.period(), off = !allowed('Settings');
     t.innerHTML = `
       <div class="popw">
         <button class="setbtn yjper" id="yjPerBtn" aria-haspopup="true" aria-expanded="${P.open}" title="Period: ${esc(pr.label)}">${esc(P.name)} <i>▾</i></button>
@@ -59,7 +59,7 @@
           ${cust ? `<div class="yjcust"><label>From <input type="date" id="yjPerFrom" value="${esc(P.from || pr.from)}"></label><label>To <input type="date" id="yjPerTo" value="${esc(P.to || pr.to)}"></label><button class="b-ind" data-perapply>Apply</button></div>` : ''}
         </div>
       </div>
-      ${off ? '' : `<button class="setbtn${curGroup === 'Settings' ? ' on' : ''}" data-go="settings/company" title="Settings">⚙ <span>Settings</span></button>`}`;
+      ${off ? '' : `<button class="setbtn${curGroup === 'Settings' ? ' on' : ''}" data-go="${linkTo('Settings', 'settings/company')}" title="Settings">⚙ <span>Settings</span></button>`}`;
     const lb = $('#yjPerLbl'); if (lb) lb.textContent = 'Period: ' + P.name + ' · ' + pr.label;
   }
   function build() {
@@ -75,7 +75,12 @@
       <main id="yjview"></main>`;
     built = true;
   }
-  const allowed = (grp, scr) => !(GROUP_OFF[YJ.role()] || []).includes(grp) && !(scr && scr.roles && !scr.roles.includes(YJ.role()));
+  /* a role with saved screen ticks (boot.user.perm) goes by them: a screen needs View, a group any screen of it */
+  const ticks = () => YJ.boot && YJ.boot.user && YJ.boot.user.perm;
+  const ticked = grp => (window.YJR ? YJR.SCREENS : []).filter(s => s.g === grp && YJ.see(s.k)).map(s => (s.g === 'Reports' ? 'reports' : s.k));
+  const allowed = (grp, scr) => (ticks() ? (scr ? YJ.see(scr.route) : ticked(grp).length > 0) : !(GROUP_OFF[YJ.role()] || []).includes(grp) && !(scr && scr.roles && !scr.roles.includes(YJ.role())));
+  // a menu link goes to its own screen, or (with ticks) the first one of the group / part that may be opened
+  const linkTo = (grp, r, part) => (!ticks() || YJ.see(r) ? r : (part ? part.map(x => x[1]).find(x => YJ.see(x)) : ticked(grp)[0]) || r);
   function findScreen(path) { const parts = path.split('/'); for (let n = parts.length; n > 0; n--) { const k = parts.slice(0, n).join('/'); if (SCREENS[k]) return { scr: SCREENS[k], rest: parts.slice(n).join('/') }; } return null; }
 
   /* ---------- Search (the EON search window, extras.js): Yamuna Ji screens, parties and document numbers ---------- */
@@ -107,6 +112,8 @@
     P.open = false; P.cust = false;
     const raw = location.hash.replace(/^#yamuna\/?/, ''), cut = raw.indexOf('?'), path = (cut < 0 ? raw : raw.slice(0, cut)).replace(/\/+$/, '') || 'dashboard';
     const query = Object.fromEntries(new URLSearchParams(cut < 0 ? '' : raw.slice(cut + 1)));
+    // with screen ticks and no Dashboard right: open the first screen that may be opened
+    if (ticks() && path === 'dashboard' && !YJ.see('dashboard')) { const first = GROUPS.map(g => g[0]).concat('Settings').map(g => ticked(g)[0]).find(Boolean); if (first) { history.replaceState(null, '', hrefOf(first)); return route_(); } }
     const hit = findScreen(path), group = PREFIX[path.split('/')[0]] || 'Dashboard', key = hit ? hit.scr.route : path;
     if (query.find) { // opened from Search: the screen starts clean with the number in its search box, and the period reaches the document
       STATE[key] = { q: query.find };
@@ -116,10 +123,10 @@
       delete query.find; delete query.on;
     }
     curGroup = group;
-    $('#yjtabs').innerHTML = GROUPS.map(([n, r]) => `<a href="${hrefOf(r)}" data-grp="${esc(n)}" class="${group === n ? 'on' : ''}${allowed(n) ? '' : ' hide'}"><span>${esc(n)}</span></a>`).join('');
+    $('#yjtabs').innerHTML = GROUPS.map(([n, r]) => `<a href="${hrefOf(linkTo(n, r))}" data-grp="${esc(n)}" class="${group === n ? 'on' : ''}${allowed(n) ? '' : ' hide'}"><span>${esc(n)}</span></a>`).join('');
     renderTools();
     const onTab = $('#yjtabs a.on'); if (onTab && onTab.scrollIntoView) onTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    const row = (el, items) => { if (items) { el.hidden = false; el.innerHTML = items.map(([l, r, ks]) => `<a href="${hrefOf(r)}" class="${(ks || [r]).includes(key) ? 'on' : ''}${allowed(group, SCREENS[r]) ? '' : ' hide'}">${esc(l)}</a>`).join(''); } else { el.hidden = true; el.innerHTML = ''; } };
+    const row = (el, items) => { if (items) { el.hidden = false; el.innerHTML = items.map(([l, r, ks]) => { const to = linkTo(group, r, SUB3[l]); return `<a href="${hrefOf(to)}" class="${(ks || [r]).includes(key) ? 'on' : ''}${allowed(group, SCREENS[to]) ? '' : ' hide'}">${esc(l)}</a>`; }).join(''); } else { el.hidden = true; el.innerHTML = ''; } };
     const subs = SUB[group]; row($('#yjSub'), subs);
     const cur2 = subs && subs.find(x => (x[2] || [x[1]]).includes(key)); row($('#yjSub2'), cur2 ? SUB3[cur2[0]] : null);
     const on2 = $('#yjSub a.on'); if (on2 && on2.scrollIntoView) on2.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -130,7 +137,7 @@
     const my = ++token, title = hit ? hit.scr.title || key : 'Yamuna Ji';
     document.title = title + ' · Yamuna Ji · Elite Edition ERP';
     if (!hit) { el.innerHTML = `<div class="card pad"><h3>Screen not found</h3><p class="note">${esc(path)}</p><div class="acts" style="margin-top:12px"><button class="b-ind" data-go="dashboard">Back to Dashboard</button></div></div>`; cur = null; return; }
-    if (!allowed(group, hit.scr)) { el.innerHTML = `<div class="card pad"><h3>${esc(title)}</h3><p class="note">Your role (${esc(YJ.role())}) cannot open this screen.</p></div>`; cur = null; return; }
+    if (!allowed(group, hit.scr)) { el.innerHTML = `<div class="card pad"><h3>${esc(title)}</h3><p class="note">${ticks() ? (Object.keys(ticks()).length ? 'Your role has no right to open this screen.' : 'Your role has no Yamuna Ji screens yet. Ask an Admin to tick them in Roles &amp; rights.') : 'Your role (' + esc(YJ.role()) + ') cannot open this screen.'}</p></div>`; cur = null; return; }
     const ctx = { route: key, rest: hit.rest, query, period: YJ.period(), state: STATE[key] || (STATE[key] = {}), title, el, _draw: null, _acts: {},
       // ctx.draw(fn): fn() writes el.innerHTML from data already loaded; it runs now and again on sort / search / seg / chip clicks
       draw(fn) { ctx._draw = fn; redraw(); },

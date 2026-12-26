@@ -444,6 +444,8 @@ table.rlm th.c,table.rlm td.c{text-align:center;width:96px}table.rlm input[type=
 table.rlm .na,.ckall .na{color:#c4c7cf}table.rlm tr.rlg td{background:var(--bg,#f3f4f6);font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
 table.rlm tr.off td:first-child{color:var(--mut,#9ca3af)}
 .rlx{display:flex;flex-wrap:wrap;gap:8px 22px;margin:12px 0}
+.rltabs{margin:10px 0 8px;width:max-content;max-width:100%}.rlco{margin:6px 0}.yjtop{align-items:center}.yjtop .acts{flex-wrap:wrap}.yjasis{margin:8px 0}.ckyjh{margin:18px 0 4px}table.yjm td:first-child small{display:block}
+@media (max-width:820px){.rltabs{width:100%}.rltabs button{flex:1;padding:6px 4px}table.rlm th,table.rlm td{padding-left:3px;padding-right:3px}table.rlm th.c{white-space:normal;font-size:11px;line-height:1.2}}
 .ckcard{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--line,#e5e7eb);border-radius:14px;margin:10px 0}
 .ckk{display:flex;flex-wrap:wrap;gap:6px}.ckk span{background:var(--bg,#f3f4f6);border-radius:10px;padding:6px 10px;font-size:13px}
 .ckok{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#dcfce7;color:#15803d;font-weight:800}
@@ -660,7 +662,7 @@ table.rlm .na,.ckall .na{color:light-dark(#8a8f9c,#7d8699)}
  /* checkboxes: a 44px tap area that still looks like a 22px box (the native box ignores padding) */
  input[type=checkbox],table.rlm input[type=checkbox],.gtile input{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:44px;height:44px;min-height:44px;margin:-10px;padding:0;border:0;border-radius:0;cursor:pointer;vertical-align:middle;flex:none;
   background:linear-gradient(var(--solid),var(--solid)) center/18px 18px no-repeat,linear-gradient(var(--mute),var(--mute)) center/22px 22px no-repeat}
- input[type=checkbox]:checked{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath d='M5.5 11.5l3.6 3.6 7.4-7.6' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/22px 22px no-repeat,linear-gradient(var(--indb),var(--indb)) center/22px 22px no-repeat}
+ input[type=checkbox]:checked,table.rlm input[type=checkbox]:checked{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath d='M5.5 11.5l3.6 3.6 7.4-7.6' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/22px 22px no-repeat,linear-gradient(var(--indb),var(--indb)) center/22px 22px no-repeat}
  input[type=checkbox]:indeterminate{background:linear-gradient(#fff,#fff) center/12px 3px no-repeat,linear-gradient(var(--indb),var(--indb)) center/22px 22px no-repeat}
  input[type=checkbox]:disabled{opacity:.45;cursor:not-allowed}
  input[type=checkbox]:focus-visible{outline:3px solid var(--ind);outline-offset:-10px}
