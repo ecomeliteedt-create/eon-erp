@@ -141,7 +141,17 @@
   YJ._tables = TABLES; YJ._sort = SORT;
   // the rows of a drawn table as plain text, in the order shown: YJ.tableData('grey') -> { head: [...], body: [[...], ...] }
   const strip = h => { const d = document.createElement('div'); d.innerHTML = String(h == null ? '' : h); d.querySelectorAll('button,.ar').forEach(x => x.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
-  YJ.tableData = function (id) { const t = TABLES[id]; if (!t) return { head: [], body: [] }; const cols = t.cols.filter(c => c.l && c.x !== false); return { head: cols.map(c => strip(c.l)), body: t.rows.map(r => cols.map(c => c.x ? c.x(r) : strip(c.r(r)))) }; };
+  // o.num: numbers stay numbers (Excel): a column's num(r) is used where it has one, and the totals row is the numeric one.
+  // Without o.num the text as shown (PDF) and the totals row as shown.
+  YJ.tableData = function (id, o) {
+    const t = TABLES[id]; if (!t) return { head: [], body: [] };
+    const keep = t.cols.map((c, i) => i).filter(i => t.cols[i].l && t.cols[i].x !== false), cols = keep.map(i => t.cols[i]), num = !!(o && o.num);
+    const val = (c, r) => num && c.num ? c.num(r) : c.x ? c.x(r) : strip(c.r(r));
+    const body = t.rows.map(r => cols.map(c => val(c, r)));
+    const foot = t.opts && t.opts.foot && t.rows.length ? (num && t.opts.footNum ? t.opts.footNum : t.opts.foot) : null;
+    if (foot) body.push(keep.map(i => { const f = foot[i]; return f == null ? '' : num ? f : strip(f); }));
+    return { head: cols.map(c => strip(c.l)), body };
+  };
 
   /* ---------- dialogs (EON dialog look; .big = wide entry popup: left header fields, right grid) ---------- */
   /* YJ.dialog(html, { cls: 'big', onInput: d => recalc, actions: { save: (btn, d, ev) => ... }, onClose }) -> the <dialog>
@@ -243,7 +253,7 @@
   /* YJ.exportExcel('Grey stock', head, body)  or  YJ.exportExcel('Grey stock', 'grey')  (the id of a drawn YJ.table)
      head: ['Lot', 'Mtr'] ; body: [[...], ...] (numbers stay numbers). Role: needs money right only if your columns carry money (you decide). */
   YJ.exportExcel = async function (title, head, body) {
-    if (typeof head === 'string') { const t = YJ.tableData(head); head = t.head; body = t.body; }
+    if (typeof head === 'string') { const t = YJ.tableData(head, { num: true }); head = t.head; body = t.body; }
     await YJ.lib('xlsx'); const X = window.XLSX, ws = X.utils.aoa_to_sheet([head].concat(body)), wb = X.utils.book_new();
     ws['!cols'] = head.map((h, i) => ({ wch: Math.min(40, Math.max(String(h).length, ...body.slice(0, 200).map(r => String(r[i] == null ? '' : r[i]).length)) + 2) }));
     X.utils.book_append_sheet(wb, ws, String(title).slice(0, 28).replace(/[\\/?*[\]:]/g, ' ') || 'Sheet1');

@@ -50,6 +50,15 @@
     if (col.link && r._doc && !plain) return `<span class="lnk" data-act="open" data-type="${esc(r._doc.type)}" data-id="${esc(r._doc.id)}">${txt}</span>`;
     return txt;
   }
+  // the number of a cell for Excel (rupees, metres, percent as numbers); text columns and the compare columns stay text
+  const numOf = (col, r) => {
+    if (col.k[0] === '_') return null;
+    const k = col.t === 'dyn' ? r.vt : col.t, v = r[col.k];
+    if (v == null || v === '') return '';
+    if (k === 'rs' || k === 'm' || k === 'p' || k === 'x') return Number(v) / 100;
+    if (k === 'i') return Number(v);
+    return null;
+  };
   const colSort = col => r => {
     if (col.k === '_chg') return r._chg == null ? -1e15 : r._chg;
     if (col.k === '_ly') return r._ly || 0;
@@ -58,6 +67,15 @@
   };
   const sumOf = (rows, k) => rows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
 
+  // the totals row as numbers, for Excel (same columns as the screen's totals row)
+  function totalsNum(data, cols) {
+    if (!data.rows.length) return null;
+    return cols.map((c, i) => {
+      if (i === 0) return data.totalLabel || 'Total';
+      if (c.k[0] === '_' || !data.totals.includes(c.k)) return '';
+      const n = sumOf(data.rows, c.k); return numOf(c, { [c.k]: n, vt: c.t === 'dyn' ? null : undefined }) ?? '';
+    });
+  }
   function totalsRow(data, cols, plain) {
     if (!data.rows.length) return null;
     return cols.map((c, i) => {
@@ -154,9 +172,9 @@
         const periodTxt = data.asOn ? `As on ${YJ.dmy(data.to)}` : `${YJ.dmy(data.from)} to ${YJ.dmy(data.to)}`;
         const cmpNote = data.compare ? (data.cmpTitle && data.cmpTotals ? ` · compared with ${YJ.dmy(data.cmpTotals.lyFrom)} to ${YJ.dmy(data.cmpTotals.lyTo)}` : ' · no last-year figure for this report') : '';
         const role2 = data.roles ? ` ${YJ.chip('Owner / Accountant only', 'rt-amb')}` : '';
-        const cols = data.cols.map(c => ({ k: c.k, l: esc(c.l), n: NUMERIC.includes(c.t) ? 1 : 0, c: c.t === 'chip' ? 1 : 0, v: colSort(c), r: r => cellHtml(c, r) }));
-        const foot = totalsRow(data, data.cols);
-        const table = YJ.table('rp-' + data.id, cols, data.rows, { foot, dense: cols.length >= 9, empty: 'No rows for this period and filter. Change the period or the filters.' });
+        const cols = data.cols.map(c => ({ k: c.k, l: esc(c.l), n: NUMERIC.includes(c.t) ? 1 : 0, c: c.t === 'chip' ? 1 : 0, v: colSort(c), r: r => cellHtml(c, r), num: NUMERIC.includes(c.t) ? (r => numOf(c, r)) : null }));
+        const foot = totalsRow(data, data.cols), footNum = totalsNum(data, data.cols);
+        const table = YJ.table('rp-' + data.id, cols, data.rows, { foot, footNum, dense: cols.length >= 9, empty: 'No rows for this period and filter. Change the period or the filters.' });
         const note = data.note || 'Every report is made from the same entries as the screens. Nothing is typed in here.';
         el.innerHTML = `<div class="rgrid">${rplist}
           <div class="rmain">
