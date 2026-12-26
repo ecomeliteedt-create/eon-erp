@@ -13,6 +13,8 @@
    Posting: Dr Sales Return, Dr output GST = Cr Debtors. The credit is taken from the invoice's receivable bill (bill-wise).
    Cancel of a credit note puts the rolls back to 'sold' and reverses the ledger. Cancel of an invoice puts its challans back to
    'unbilled' and reverses the ledger; both refuse when money has been adjusted against them.
+   Broker commission: a sales return (kind return) from the release on takes back its share of the invoice's commission and TDS
+   (yj_credit_note_broker; posted Dr Creditors+broker, Dr TDS payable = Cr Brokerage; the broker bill is reduced). Old notes are not changed.
    IRN and e-way bill are manual number fields with a status: no external call is made. */
 import { err, V, all, first, batch, ins, upd, insMany, audit, checkLock, need, calc, withNo, move, unmove, post, unpost, bill, alloc, unalloc, cancelBill, tdsFor, tdsEntry, untds, company, party, creditCheck, billPending, newId, allIn, mustGet, LED } from '../core.js';
 
@@ -344,6 +346,25 @@ async function returnable(c) {
 }
 // the rack a returned roll goes to: the one given, else its old rack, but only while it stays in the same godown
 const rackFor = (x, roll) => { const g = V.id(x, 'godown_id') || roll.godown_id || null; return V.id(x, 'rack_id') || (g === (roll.godown_id || null) ? roll.rack_id : null) || null; };
+// brokerReversal: the broker commission a sales return takes back (owner decision, from the release on).
+// Only kind 'return' on an invoice that has a broker and commission. Share = returned taxable / invoice taxable x commission,
+// taken cumulatively over the returns made from the release on (so a full return gives back exactly all of it), capped at what is left.
+// The TDS on that commission is taken back in the same proportion. Old credit notes (no row in yj_credit_note_broker) are never changed.
+async function brokerReversal(c, inv, taxable, kind) {
+  if (kind !== 'return' || !inv.broker_id || !(inv.brokerage > 0) || !(inv.taxable > 0)) return null;
+  const B = inv.brokerage, T = inv.taxable;
+  const prior = await first(c.db, `SELECT COALESCE(SUM(r.taxable),0) AS t, COALESCE(SUM(r.brokerage_rev),0) AS b, COALESCE(SUM(r.tds_rev),0) AS d
+    FROM yj_credit_note_broker r JOIN yj_credit_notes n ON n.id=r.cn_id WHERE r.invoice_id=? AND n.cancelled=0`, inv.id);
+  const te = await first(c.db, "SELECT section, pan, rate_bp, amount FROM yj_tds_entries WHERE src_type='invoice' AND src_id=? AND direction='payable' ORDER BY rowid LIMIT 1", inv.id);
+  const TD = te ? te.amount : 0;
+  const rev = Math.min(Math.max(0, calc.mulDiv(B, prior.t + taxable, T) - prior.b), B - prior.b);
+  const tds_rev = TD ? Math.min(Math.max(0, calc.mulDiv(TD, prior.b + rev, B) - prior.d), TD - prior.d) : 0;
+  const net = rev - tds_rev;
+  const bl = net > 0 ? await first(c.db, "SELECT id FROM yj_bills WHERE doc_type='brokerage' AND doc_id=? AND side='P' AND cancelled=0", inv.id) : null;
+  const pending = bl ? await billPending(c.db, bl.id) : 0;
+  return { broker_id: inv.broker_id, rev, tds_rev, net, bill_id: bl ? bl.id : null, applied: Math.max(0, Math.min(net, pending)),
+    tds: te && tds_rev > 0 ? { section: te.section, pan: te.pan, rate_bp: te.rate_bp } : null };
+}
 // prepareCredit: shared by preview and save. kind return = whole rolls back; rate_diff / quality = amount only, no stock.
 async function prepareCredit(c, b) {
   const inv = await mustGet(c.db, 'yj_invoices', V.id(b, 'invoice_id', { req: true, label: 'Invoice' }), 'Invoice');
@@ -405,13 +426,15 @@ async function prepareCredit(c, b) {
   if (prior.t + total > inv.total + 100) throw err(400, 'Credit notes on this invoice would be more than the invoice total: Rs ' + calc.fmtRs(Math.max(0, inv.total - prior.t)) + ' is left to credit');
   const bal = await first(c.db, "SELECT b.id AS id FROM yj_bills b WHERE b.doc_type='invoice' AND b.doc_id=? AND b.cancelled=0", inv.id);
   const pending = bal ? await billPending(c.db, bal.id) : 0;
+  const brk = await brokerReversal(c, inv, taxable, kind);
   return { inv, cu, co, date, kind, reason, remarks, lines: out, roll_count: out.filter(l => l.roll_id).length, mtr: soldMtr,
-    taxable, cgst, sgst, igst, tax, round_off: ro.diff, total, bal_id: bal ? bal.id : null, pending, applied: bal ? Math.min(total, pending) : 0 };
+    taxable, cgst, sgst, igst, tax, round_off: ro.diff, total, bal_id: bal ? bal.id : null, pending, applied: bal ? Math.min(total, pending) : 0, brk };
 }
 function creditView(p) {
   return { lines: p.lines.map(l => ({ roll_no: l.roll ? l.roll.roll_no : '', mtr: l.mtr, rate: l.rate, amount: l.amount, gst_bp: l.gst_bp, grade: l.grade })),
     roll_count: p.roll_count, mtr: p.mtr, taxable: p.taxable, cgst: p.cgst, sgst: p.sgst, igst: p.igst, round_off: p.round_off, total: p.total,
-    on_account: p.total - p.applied, applied: p.applied };
+    on_account: p.total - p.applied, applied: p.applied,
+    broker_commission_rev: p.brk ? p.brk.rev : 0, broker_tds_rev: p.brk ? p.brk.tds_rev : 0 };
 }
 // POST credit-notes/preview
 async function previewCn(c) { need(c, ...WRITE); c.preview = true; const p = await prepareCredit(c, c.body); return creditView(p); }
@@ -473,6 +496,18 @@ async function createCn(c) {
       { ledger: LED.ROUND_OFF, dr: ro > 0 ? ro : 0, cr: ro < 0 ? -ro : 0 },
       { ledger: LED.DEBTORS, party: p.inv.customer_id, cr: p.total }] }));
     if (p.bal_id && p.applied > 0) stm.push(alloc(c, { bill_id: p.bal_id, date: p.date, kind: 'credit_note', amount: p.applied, src_type: 'credit_note', src_id: id, src_no: no }));
+    // broker commission taken back: broker ledger, TDS payable, broker bill, TDS entry (all with src credit_note, so cancel removes them)
+    if (p.brk) {
+      const b = p.brk;
+      stm.push(ins(c, 'yj_credit_note_broker', { id: newId('cnb'), cn_id: id, invoice_id: p.inv.id, broker_id: b.broker_id, taxable: p.taxable, brokerage_rev: b.rev, tds_rev: b.tds_rev }));
+      if (b.rev > 0) {
+        stm.push(post(c, { date: p.date, vtype: 'Brokerage', vno: no, src_type: 'credit_note', src_id: id, narration: 'Brokerage taken back on credit note ' + no, lines: [
+          { ledger: LED.CREDITORS, party: b.broker_id, dr: b.net }, { ledger: LED.TDS_PAYABLE, dr: b.tds_rev }, { ledger: LED.BROKERAGE, cr: b.rev }] }));
+        if (b.applied > 0) stm.push(alloc(c, { bill_id: b.bill_id, date: p.date, kind: 'credit_note', amount: b.applied, src_type: 'credit_note', src_id: id, src_no: no }));
+        if (b.tds) stm.push(tdsEntry(c, { date: p.date, direction: 'payable', section: b.tds.section, party_id: b.broker_id, pan: b.tds.pan, base: -b.rev, rate_bp: b.tds.rate_bp,
+          amount: -b.tds_rev, src_type: 'credit_note', src_id: id, doc_no: no }));
+      }
+    }
     stm.push(audit(c, { action: 'add', screen: SCREEN_CN, tbl: 'yj_credit_notes', row_id: id, doc_no: no, new: { total: p.total, kind: p.kind, invoice: p.inv.invoice_no } }));
     return stm;
   });
@@ -508,7 +543,7 @@ async function cancelCn(c) {
   const backBy = new Map(back.map(x => [x.roll_id, x]));
   const stm = [
     upd(c, 'yj_credit_notes', cn.id, { cancelled: 1 }),
-    unpost(c, 'credit_note', cn.id), unalloc(c, 'credit_note', cn.id), unmove(c, 'credit_note', cn.id)
+    unpost(c, 'credit_note', cn.id), unalloc(c, 'credit_note', cn.id), unmove(c, 'credit_note', cn.id), untds(c, 'credit_note', cn.id)
   ];
   const prevBy = new Map((await all(c.db, 'SELECT * FROM yj_credit_note_prev WHERE cn_id=?', cn.id)).map(x => [x.roll_id, x]));
   for (const l of lines) {
