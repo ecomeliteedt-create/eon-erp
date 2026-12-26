@@ -648,10 +648,23 @@ D('cashflow', 'MIS', 'Cash-flow next 30 days', { asOn: true, roles: FIN, money: 
 D('brokerage', 'MIS', 'Broker commission', { roles: FIN, money: true, totals: ['invoices', 'sale', 'comm', 'tds', 'net'],
   cols: [{ k: 'broker', l: 'Broker', t: 't' }, { k: 'invoices', l: 'Invoices', t: 'i' }, { k: 'sale', l: 'Sale Rs', t: 'rs' }, { k: 'comm', l: 'Commission Rs', t: 'rs' }, { k: 'tds', l: 'TDS 194H Rs', t: 'rs' }, { k: 'net', l: 'Net Payable Rs', t: 'rs' }],
   rows: async x => {
-    // commission is net of what the sales returns took back (yj_credit_note_broker); sale is the invoice value as before
-    const rs = await all(x.db, `WITH rv AS (SELECT r.invoice_id AS invoice_id, SUM(r.brokerage_rev) AS rev FROM yj_credit_note_broker r JOIN yj_credit_notes n ON n.id=r.cn_id WHERE n.cancelled=0 GROUP BY r.invoice_id)
-      SELECT i.broker_id AS broker_id, COUNT(*) AS n, SUM(i.taxable) AS sale, SUM(i.brokerage - COALESCE(rv.rev, 0)) AS comm FROM yj_invoices i LEFT JOIN rv ON rv.invoice_id=i.id
-      WHERE i.status<>'cancelled' AND i.broker_id IS NOT NULL AND i.date>=? AND i.date<=? GROUP BY i.broker_id`, x.from, x.to);
+    // the invoices of the period, with their sales returns in the period taken back:
+    // sale is net of the returned taxable value; commission is net of the brokerage the return took back
+    // (the exact amount in yj_credit_note_broker when the return has it, else pro rata to the returned taxable value)
+    const invs = await all(x.db, `SELECT id, broker_id, taxable, brokerage FROM yj_invoices WHERE status<>'cancelled' AND broker_id IS NOT NULL AND date>=? AND date<=?`, x.from, x.to);
+    const ret = await all(x.db, `SELECT cn.id AS cn_id, cn.invoice_id AS invoice_id, cn.taxable AS ret_taxable, i.broker_id AS broker_id, i.brokerage AS brokerage, i.taxable AS inv_taxable
+      FROM yj_credit_notes cn JOIN yj_invoices i ON i.id=cn.invoice_id
+      WHERE cn.cancelled=0 AND cn.date>=? AND cn.date<=? AND i.broker_id IS NOT NULL AND i.status<>'cancelled'`, x.from, x.to);
+    const rev = await all(x.db, `SELECT r.cn_id AS cn_id, r.brokerage_rev AS rev FROM yj_credit_note_broker r JOIN yj_credit_notes n ON n.id=r.cn_id WHERE n.cancelled=0 AND n.date>=? AND n.date<=?`, x.from, x.to);
+    const revBy = new Map(rev.map(r => [r.cn_id, r.rev]));
+    const byB = new Map();
+    const slot = (broker_id) => { if (!byB.has(broker_id)) byB.set(broker_id, { broker_id, n: 0, sale: 0, comm: 0 }); return byB.get(broker_id); };
+    for (const i of invs) { const b = slot(i.broker_id); b.n += 1; b.sale += i.taxable; b.comm += i.brokerage || 0; }
+    for (const k of ret) {
+      const b = slot(k.broker_id);
+      b.sale -= k.ret_taxable;
+      b.comm -= revBy.has(k.cn_id) ? revBy.get(k.cn_id) : (k.inv_taxable > 0 ? calc.mulDiv(k.brokerage || 0, k.ret_taxable, k.inv_taxable) : 0);
+    }
     const out = [];
     for (const r of byB.values()) {
       const t = await tdsFor(x.c, { party_id: r.broker_id, section: '194H', base: r.comm, date: x.to }).catch(() => ({ amount: 0 }));
