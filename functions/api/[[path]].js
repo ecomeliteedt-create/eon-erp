@@ -29,6 +29,7 @@ const COOKIE = 'erp_s';
 // Sessions: signed out after 10 minutes without a request and after 12 hours at most; "Keep me signed in": 30 days.
 // (SESSION_IDLE_S / SESSION_MAX_S / SESSION_KEEP_S, in seconds, may change these for testing.)
 const limits = env => ({ idle: (+env.SESSION_IDLE_S || 600) * 1000, max: (+env.SESSION_MAX_S || 43200) * 1000, keep: (+env.SESSION_KEEP_S || 2592000) * 1000 });
+import { yjRoute } from '../../yj/index.js'; // Yamuna Ji (YJ) company module
 const RENEW = 60000; // the cookie is given again at most once a minute (sliding sign-in)
 // Security headers on every answer (worker.js uses the same list for the app files).
 // No script-src: the app uses inline handlers (onerror=...), which it would block.
@@ -2506,6 +2507,7 @@ export async function onRequest(context) {
     if (m === 'GET' && a === 'att') return await attPage(u, env, url);
     if (a === 'chat') return await chat(u, env, request, url, parts);
     if (a === 'tasks') return await tasksRoute(u, env, request, url, parts);
+    if (a === 'yj') return await yjRoute(u, env, request, url, parts, coOk(u, 'yamuna')); // Yamuna Ji company module (yj/): own database (YJ_DB), own router
     if (m === 'POST' && a === 'write') return await write(u, env, request);
     if (m === 'POST' && a === 'ops' && b === 'pin') return await opsPin(u, env, request);
     if (m === 'POST' && a === 'invoice') return await invoiceNo(u, env, request);
