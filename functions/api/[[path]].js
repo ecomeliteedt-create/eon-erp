@@ -1190,6 +1190,7 @@ async function write(u, env, request) {
       if (was && was.lastIn && !d.lastIn) d.lastIn = was.lastIn;
       // Kept by the server: the signed-out list, and the sign-out-everywhere number only goes up (a lower one would wake old cookies).
       if (was && was.outs) d.outs = was.outs; else delete d.outs;
+      if (was && was.tkDnd !== undefined) d.tkDnd = was.tkDnd; else delete d.tkDnd; // Tasks Do not disturb: set only by POST /api/tasks/dnd
       if (was && +was.sv > (+d.sv || 0)) d.sv = +was.sv;
     }
   }
@@ -2640,7 +2641,13 @@ async function taskList(u, env, url) {
   const last = rows[rows.length - 1];
   return json({ tasks: rows.map(r => taskJson(r, PE.get(r.id) || [], IT.get(r.id) || [])), more, next: more && last ? { before: last.updated_at, before_id: last.id } : null });
 }
-const TASK_POST = { create: taskCreate, update: taskUpdate, status: taskStatus, comment: taskComment, item: taskItemEdit, delete: taskDelete, project: taskProjectNew, 'comment-del': taskCommentDel };
+// Do not disturb (26 Dec 2026): my own switch for Tasks alerts. Kept on my user record (the ops doc, field tkDnd), so no new table.
+async function taskDnd(u, env, b) {
+  if (typeof b.on !== 'boolean') return taskErr('Bad switch value');
+  await env.DB.prepare("UPDATE docs SET data=json_set(data,'$.tkDnd',json(?)), seq=(SELECT COALESCE(MAX(seq),0)+1 FROM docs) WHERE col='ops' AND id=? AND deleted=0").bind(b.on ? 'true' : 'false', String(u.op)).run();
+  return json({ ok: true, on: b.on });
+}
+const TASK_POST = { create: taskCreate, update: taskUpdate, status: taskStatus, comment: taskComment, item: taskItemEdit, delete: taskDelete, project: taskProjectNew, 'comment-del': taskCommentDel, dnd: taskDnd };
 // The tasks routes: signed in already (onRequest); every company has Tasks; a viewer only reads.
 async function tasksRoute(u, env, request, url, parts) {
   if (!coOk(u, 'tasks')) return fail(403, 'permission_denied', 'Tasks are not on for your role');
