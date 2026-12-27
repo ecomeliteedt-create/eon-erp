@@ -228,12 +228,12 @@ document.addEventListener('click', async e => {
   const tg = e.target.closest('[data-tog]'); if (tg) { if (tg.disabled) return; /* busy: a double tap wrote the log twice */ const [c, , t] = colOf(tg.dataset.tog); const on = t.active === false;
     if (!on && c === 'ops' && opSelf(t)) return toast('You cannot pause your own account.'); /* b4.4 */
     tg.disabled = true;
-    try { await put(c, t.id, { ...strip(t), active: on }); logIt(on ? 'Turned a user back on' : 'Paused a user'); toast(on ? 'Active again' : 'Paused'); } catch (x) { toast(failMsg(x)); } finally { tg.disabled = false; } return; }
+    try { if (await saveUserOwner(c, t, { ...strip(t), active: on })) { logIt(on ? 'Turned a user back on' : 'Paused a user'); toast(on ? 'Active again' : 'Paused'); } } catch (x) { toast(failMsg(x)); } finally { tg.disabled = false; } return; }
   const so = e.target.closest('[data-sout]'); if (so) { const t = D.ops[so.dataset.sout]; if (!t || !(await confirm2('Sign ' + t.name + ' out everywhere?', 'Every phone and PC where ' + t.name + ' is signed in must sign in again with name and PIN. Use this if a phone is lost or a PIN may be known to someone else.', 'Sign out everywhere'))) return;
     try { await put('ops', t.id, { ...strip(t), sv: (+t.sv || 0) + 1 }); logIt('Signed out ' + t.name + ' everywhere'); toast(t.name + ' is signed out on all devices'); } catch (x) { toast(failMsg(x)); } return; }
   const rm = e.target.closest('[data-rmu]'); if (rm) { const [c, id, t] = colOf(rm.dataset.rmu); if (!(await confirm2('Remove ' + (t && t.name || 'this user') + '?', /* names the person (was a generic "this user") */ 'They will no longer be able to sign in. Their name stays on their past entries.', 'Remove'))) return;
     // kept as a removed, paused user: old entries still show who made them
-    try { if (c === 'ops') await put(c, id, { ...strip(t), active: false, removed: Date.now(), sv: (+t.sv || 0) + 1 }); else await del(c, id); logIt('Removed user ' + (t && t.name || '')); toast('Removed ' + (t && t.name || 'user')); } catch (x) { toast(failMsg(x)); } return; }
+    try { if (c === 'ops') { if (!(await saveUserOwner(c, t, { ...strip(t), active: false, removed: Date.now(), sv: (+t.sv || 0) + 1 }))) return; } else await del(c, id); logIt('Removed user ' + (t && t.name || '')); toast('Removed ' + (t && t.name || 'user')); } catch (x) { toast(failMsg(x)); } return; }
   const ap = e.target.closest('[data-appr]'); if (ap) { try { await put('team', ap.dataset.appr, { role: ap.dataset.r, facs: [], perms: {}, active: true, added: Date.now(), addedBy: me }); await del('seen', ap.dataset.appr).catch(() => {}); logIt(`Approved a user as ${RN[ap.dataset.r]}`); toast('Approved'); roleAt = 0; } catch (x) { toast(failMsg(x)); } return; }
   const ds = e.target.closest('[data-dis]'); if (ds) { try { await del('seen', ds.dataset.dis); toast('Request dismissed'); } catch (x) { toast(failMsg(x)); } return; }
   const fc = e.target.closest('[data-facu]'); if (fc) { facFor = fc.dataset.facu; const [c, id, t] = colOf(facFor); $('fWho').innerHTML = c === 'ops' ? esc(t.name) + ' (operator)' : `<span data-nm="${esc(id)}">…</span>`;
@@ -250,6 +250,37 @@ let opFor = null, opRole = null, opBusy = false; // opRole: the Admin / Super Ad
 function openOp(id, toRole) { opFor = id || null; opRole = id && toRole || null; const o = id ? D.ops[id] : null; $('oTitle').textContent = o ? (opRole ? `New PIN for ${o.name} (${roleName(opRole)})` : 'Reset PIN for ' + o.name) : 'Add user'; $('oName').value = o ? o.name : ''; $('oName').disabled = !!o; $('oPhone').value = o ? o.phone || '' : ''; $('oRoleL').hidden = !!o; $('oRole').innerHTML = roleOpts('staff'); $('oRole').value = 'staff'; $('oPin').value = ''; $('oPin2').value = ''; $('oErr').textContent = ''; $('oCoW').hidden = !!o; $('oCoList').innerHTML = coChecks('oCo', [], false); oCoSync(); $('oDlg').showModal(); (o ? $('oPin') : $('oName')).focus(); }
 $('opNew').onclick = () => openOp(null); $('oCancel').onclick = () => $('oDlg').close();
 // T80: the PIN goes to its own route (admin only). The user's other fields go with it, as before.
+// Owner decision (the admin chooses): a user who is the group admin of a group a group is paused or removed only with a new owner chosen for each such group.
+// The server refuses the save (owner_needed) and lists the groups with their members; the admin picks, and the same save is sent again.
+// Returns false when the admin gives up (nothing saved).
+async function saveUserOwner(c, t, data) {
+  try { await put(c, t.id, data); return true; }
+  catch (x) {
+    if (!x || x.serverCode !== 'owner_needed' || !x.groups || !x.groups.length) throw x;
+    const picks = await pickGroupOwners(x.groups);
+    if (!picks) return false;
+    window.cfOwnerPicks = picks;
+    try { await put(c, t.id, data); } finally { window.cfOwnerPicks = null; }
+    return true;
+  }
+}
+function pickGroupOwners(groups) {
+  const dlg = $('ownDlg'), list = $('ownList'), go = $('ownGo');
+  $('ownT').textContent = 'Choose a new group admin';
+  $('ownNote').textContent = 'This user looks after the groups below. Choose a new group admin for each group from its members. The change is saved only when every group has one.';
+  list.innerHTML = groups.map((g, i) => `<label class="ownrow" style="display:grid;gap:4px;margin:8px 0"><b data-noi18n>${esc(g.name || 'Group')}</b><select data-og="${i}" aria-label="New group admin of ${esc(g.name || 'Group')}" style="width:100%;min-height:40px"><option value="">Choose a member</option>${(g.members || []).map(m => `<option value="${esc(m.id)}">${esc(m.name || m.id)}</option>`).join('')}</select></label>`).join('');
+  $('ownErr').textContent = ''; go.disabled = true;
+  const sels = () => [...list.querySelectorAll('select[data-og]')];
+  return new Promise(resolve => {
+    const onChange = () => { go.disabled = sels().some(s => !s.value); };
+    const finish = v => { list.removeEventListener('change', onChange); go.onclick = null; $('ownNo').onclick = null; dlg.oncancel = null; if (dlg.open) dlg.close(); resolve(v); };
+    list.addEventListener('change', onChange);
+    go.onclick = () => { if (sels().some(s => !s.value)) return; const picks = {}; sels().forEach(s => { picks[groups[+s.dataset.og].id] = s.value; }); finish(picks); };
+    $('ownNo').onclick = () => finish(null);
+    dlg.oncancel = e => { e.preventDefault(); finish(null); };
+    dlg.showModal();
+  });
+}
 async function opsPinSave(id, data) {
   const r = await fetch('/api/ops/pin', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, data }) });
   const j = await r.json().catch(() => ({}));

@@ -100,7 +100,9 @@
       let j = null; try { j = await r.json(); } catch (e) {}
       const c = j && j.error && j.error.code;
       // Each reason keeps its own code, so the app can say what really went wrong.
-      throw err(r.status === 403 ? 'permission_denied' : r.status === 413 ? 'too_large' : r.status === 409 ? 'aborted' : r.status === 400 ? 'invalid_argument' : r.status === 429 ? 'rate_limited' : c || 'unavailable', j && j.error && j.error.message);
+      const ex = err(r.status === 403 ? 'permission_denied' : r.status === 413 ? 'too_large' : r.status === 409 ? 'aborted' : r.status === 400 ? 'invalid_argument' : r.status === 429 ? 'rate_limited' : c || 'unavailable', j && j.error && j.error.message);
+      if (c === 'owner_needed') { ex.serverCode = c; ex.groups = j.error.groups || []; } // owner decision: the groups whose new owner the admin must choose
+      throw ex;
     }
     return r;
   }
@@ -262,7 +264,8 @@
       return o;
     });
     // T57: the same request id goes with every try of this save, so a try whose answer was lost is not saved twice
-    const j = await (await api('write', { method: 'POST', body: JSON.stringify(bulk ? { ops, bulk: true, rid } : { ops, rid }) })).json();
+    const pk = window.cfOwnerPicks ? { picks: window.cfOwnerPicks } : {}; // owner decision: the new owner of each group, set by the admin for this save only
+    const j = await (await api('write', { method: 'POST', body: JSON.stringify(bulk ? { ops, bulk: true, rid } : { ops, rid, ...pk }) })).json();
     const changed = new Set(), saved = {};
     (j.saved || []).forEach(([col, id, data]) => saved[col + '|' + id] = data);
     batch.forEach(({ op }) => {

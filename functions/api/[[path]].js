@@ -1206,6 +1206,9 @@ async function write(u, env, request) {
     const txt = l => l[0] === 'admin' ? 'Admin (every company)' : l.map(c => CO_NAME[c]).join(', ');
     accLog.push({ id: 'lacc' + hex(crypto.getRandomValues(new Uint8Array(8))), data: { act: ('Company access of ' + String(d.name || o.id).slice(0, 60) + ': ' + (before ? txt(before) + ' → ' : 'set to ') + txt(after)).slice(0, 300), qty: 0, by: u.id, op: u.op === 'dev' ? null : u.op, at: now, kind: 'access', whom: o.id, before: before || [], after } });
   }
+  if (!bulk && body.picks != null && u.level !== 'admin') return fail(403, 'permission_denied', 'Only an admin can choose a group owner');
+  const owner = bulk ? { st: [] } : await chatOwnerSave(env, u, ops, O, body.picks); // owner decision: a user who owns a group is paused or removed only with a new owner chosen
+  if (owner.err) return owner.err;
   if (!bulk) {
     const [dup, nd, aw, rpc] = await Promise.all([codeClash(env, ops), noClash(env, ops, old), awbClash(env, ops), repackClash(env, ops, old)]);
     if (rpc) return fail(400, 'invalid_argument', rpc);
@@ -1277,7 +1280,7 @@ async function write(u, env, request) {
     if (col === 'ops' || col === 'roles') { userCache.clear(); superAt = 0; }
   }
   accLog.forEach(l => stmts.push(env.DB.prepare("INSERT INTO docs (col, id, data, deleted, by, at, seq) VALUES ('log', ?, ?, 0, ?, ?, (SELECT COALESCE(MAX(seq),0)+1 FROM docs))").bind(l.id, JSON.stringify(l.data), u.id, now)));
-  stmts.push(...post);
+  stmts.push(...owner.st, ...post);
   if (rid) { // T57: the request id is kept with the save (same trip); old ones are dropped after two days
     stmts.push(env.DB.prepare('DELETE FROM write_ids WHERE at < ?').bind(now - 2 * 86400000));
     stmts.push(env.DB.prepare('INSERT INTO write_ids (id, at) VALUES (?, ?)').bind(rid, now));
@@ -1636,10 +1639,46 @@ async function chatLeave(u, env, b) {
   await chatEGoneSafe(env, room.id, [u.op]);
   return json({ ok: true });
 }
+// Owner decision (admin chooses): an admin changes the owner of a group at any time, from Group info. The admin must be in the group.
+async function chatOwner(u, env, b) {
+  if (u.level !== 'admin') return fail(403, 'permission_denied', 'Only an admin can change the owner of a group');
+  const room = await chatRoom(env, u, b.c); if (!room) return chatGone();
+  if (room.kind !== 'g') return fail(400, 'invalid_argument', 'Only a group can have an owner');
+  const to = typeof b.to === 'string' ? b.to : '';
+  if (!to || !(await chatcMember(env, room.id, to))) return fail(400, 'invalid_argument', 'Choose someone who is in this group and can sign in');
+  await env.DB.batch([chatBump(env, room.id), env.DB.prepare('UPDATE chat_rooms SET by = ? WHERE id = ?').bind(to, room.id)]);
+  return json({ ok: true });
+}
+// Owner decision (admin chooses): an admin who pauses or removes a user who owns a group must choose the group's new owner in the same save.
+// Refused (owner_needed, with the groups and their members to choose from) until each such group has an owner chosen from its members who can sign in.
+// A group with no other member who can sign in needs no choice. Returns { err, st }: err = the answer to send, st = the statements to add to the save.
+const chatOwnerGone = d => !d || !!d.removed || d.active === false || d.active === 0 || d.active === 'false';
+async function chatOwnerSave(env, u, ops, O, picks) {
+  const gone = ops.filter(o => o.col === 'ops' && !o.same && O('ops|' + o.id) && !chatOwnerGone(O('ops|' + o.id)) && (o.del || chatOwnerGone(o.data))).map(o => o.id);
+  if (!gone.length) return { st: [] };
+  const { results: groups } = await env.DB.prepare("SELECT id, name, by FROM chat_rooms WHERE kind = 'g' AND by IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(gone)).all();
+  const st = [], need = [], ov = new Map(ops.filter(o => o.col === 'ops').map(o => [o.id, o]));
+  for (const g of groups) {
+    const { results: mem } = await env.DB.prepare("SELECT m.uid AS id, d.data AS data, d.deleted AS deleted FROM chat_members m LEFT JOIN docs d ON d.col = 'ops' AND d.id = m.uid WHERE m.chat = ?1 AND m.gone = 0 ORDER BY m.at, m.uid").bind(g.id).all();
+    const cands = [];
+    for (const m of mem) {
+      if (gone.includes(m.id) || !ID_RE.test(m.id)) continue;
+      let d = null; const o = ov.get(m.id);
+      if (o) d = o.del ? null : o.data; else if (!m.deleted && m.data) { try { d = JSON.parse(m.data); } catch (e) { d = null; } }
+      if (d && !chatOwnerGone(d)) cands.push({ id: m.id, name: String(d.name || '') });
+    }
+    if (!cands.length) continue;
+    const pick = picks && typeof picks[g.id] === 'string' ? picks[g.id] : '';
+    if (cands.some(c => c.id === pick)) st.push(chatBump(env, g.id), env.DB.prepare('UPDATE chat_rooms SET by = ? WHERE id = ?').bind(pick, g.id));
+    else need.push({ id: g.id, name: g.name, members: cands });
+  }
+  if (need.length) return { err: json({ error: { code: 'owner_needed', message: 'Choose a new owner for each group this user looks after: from its members.', groups: need } }, 400), st: [] };
+  return { st };
+}
 // More routes: CHAT_GET.name = async (u, env, url, parts) => Response for GET /api/chat/name[/...]; CHAT_POST.name = async (u, env, body) => Response.
 // Each must call chatRoom() / chatOfMsg() itself before it reads or changes anything of a chat.
-const CHAT_WRITE = new Set(['send', 'open', 'group', 'edit', 'msgedit', 'del', 'react', 'pin', 'fwd', 'task', 'taskset', 'pollnew', 'vote', 'pollclose', 'dann']); // writes that need the chat 'a' (add) right; read, leave, emute and typing stay open to a view-only role
-const CHAT_GET = {}, CHAT_POST = { send: chatSend, read: chatRead, del: chatDel, open: chatOpen, group: chatGroup, edit: chatEdit, msgedit: chatMsgEdit, leave: chatLeave };
+const CHAT_WRITE = new Set(['send', 'open', 'group', 'edit', 'msgedit', 'del', 'react', 'pin', 'fwd', 'task', 'taskset', 'pollnew', 'vote', 'pollclose', 'dann', 'owner']); // writes that need the chat 'a' (add) right; read, leave, emute and typing stay open to a view-only role
+const CHAT_GET = {}, CHAT_POST = { send: chatSend, read: chatRead, del: chatDel, open: chatOpen, group: chatGroup, edit: chatEdit, msgedit: chatMsgEdit, leave: chatLeave, owner: chatOwner };
 // ---- chat a: files and voice notes ----
 // A file or a voice note is a message of kind 'file' / 'voice'. Its bytes are kept as base64 text in chat_files, cut into pieces of
 // 1,000,000 letters (a D1 row holds 2 MB at most), under a random file id (fid) that only the message's meta knows.
