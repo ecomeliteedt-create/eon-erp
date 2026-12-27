@@ -106,7 +106,7 @@ try {
   if (process.env.SHOT_DIR) await p.screenshot({ path: path.join(process.env.SHOT_DIR, 'add-person-sheet-390.png') });
   await p.click('#tkPplOk'); await p.waitForTimeout(700);
   const after = await app.call('GET', 'tasks/get?id=' + taskId, null, 'ua');
-  check('saving the sheet adds the new person', after.body.task.assignees.map(a => a.uid).sort().join() === 'ub,uc', after.body.task.assignees);
+  check('saving the sheet adds the new person', after.body.task.assignees.map(a => a.uid).sort().join() === 'ub,uc,uz', after.body.task.assignees);
   const on = app.DB.raw.prepare('SELECT uid FROM task_assignees WHERE task_id = ? ORDER BY uid').all(taskId).map(r => r.uid);
   check('saving the sheet keeps the switched-off person on the task', on.join() === 'ub,uc,uz', on);
   check('sheet check: no page errors', p.errs.length === 0, p.errs);

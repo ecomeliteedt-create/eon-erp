@@ -1,5 +1,5 @@
 // Tasks, clean round: the server side of the owner's decisions (made-up data only: Asha Demo, Bala Demo, Chitra Demo, Vino Demo, Gone Demo).
-//  1. a switched-off person is not shown on a task or in the people list, and an edit does not drop them from the task silently
+//  1. a switched-off person is not offered in the people list or the add-person list; on a task they stay shown (marked off) and an edit does not drop them silently
 //  2. a viewer-role person can be given a task and is in the people picker
 //  3. a comment and its activity line are written in one batch (a failed batch leaves neither)
 //  4. the "comment deleted" activity line says whose comment it was
@@ -26,12 +26,13 @@ async function app() {
   return { ...a, T, G, make, onTask, acts };
 }
 
-await test('a switched-off person is not shown on the task and not on the people list; an edit keeps them on the task', async () => {
+await test('a switched-off person is not on the people list; on the task they stay shown, marked off; an edit keeps them on the task', async () => {
   const a = await app();
   const t = await a.make('ua', { title: 'Count rack 4', assignees: ['ub'] });
   a.DB.raw.prepare('INSERT INTO task_assignees (task_id, uid) VALUES (?, ?)').run(t.id, 'uz'); // made-up: a task given to Gone Demo before they were switched off
   const got = (await a.G('get?id=' + t.id, 'ua')).body.task;
-  eq(got.assignees.map(x => x.uid), ['ub'], 'the detail lists only the active assignee');
+  eq(got.assignees.map(x => x.uid), ['ub', 'uz'], 'the detail lists the switched-off assignee too');
+  eq(got.assignees.find(x => x.uid === 'uz').off, 1, 'and marks them off');
   const people = (await a.G('people', 'ua')).body.people.map(p => p.id);
   ok(!people.includes('uz'), 'the people list has no switched-off person');
   ok(people.includes('ve'), 'the people list has the viewer');
@@ -39,7 +40,7 @@ await test('a switched-off person is not shown on the task and not on the people
   let r = await a.T('ua', 'update', { id: t.id, assignees: ['ub', 'uc'] });
   eq(r.status, 200, 'adding a person works while a switched-off one is on the task');
   eq(a.onTask(t.id), ['ub', 'uc', 'uz'], 'the switched-off person is still on the task');
-  eq((await a.G('get?id=' + t.id, 'ua')).body.task.assignees.map(x => x.uid), ['ub', 'uc'], 'and is not shown');
+  eq((await a.G('get?id=' + t.id, 'ua')).body.task.assignees.map(x => x.uid), ['ub', 'uc', 'uz'], 'and is still shown, marked off');
 
   r = await a.T('ua', 'update', { id: t.id, assignees: [] });
   eq(r.status, 200, 'removing the active people works');
