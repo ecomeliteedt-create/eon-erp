@@ -225,7 +225,9 @@ async function tkNewSave(e) { e.preventDefault(); tkMicStop(true); const n = TK.
   catch (x) { $('tkNErr').textContent = tkErr(x); } finally { btn.disabled = false; } }
 
 /* ---------- entry points and handlers ---------- */
-VIEWS.tasks = () => { if (!TK.ready && !TK.busy) tkLoad(); else tkDraw(); };
+VIEWS.tasks = () => { if (!TK.ready && !TK.busy) tkLoad(); else tkDraw(); tkOpenHash(); };
+// fix-chat-task-link: #tasks/<id> (the "Open in Tasks" button of a chat card) opens that item; the address is then made plain #tasks again
+function tkOpenHash() { const h = /^#tasks\/([A-Za-z0-9_-]{20})$/.exec(location.hash); if (!h || tab !== 'tasks') return; history.replaceState(null, '', '#tasks'); if (TK.open !== h[1]) tkOpen(h[1]); }
 function tkNewProject() { askName('New project name').then(async n => { n = String(n || '').replace(/\s+/g, ' ').trim(); if (!n) return;
   try { const j = await tkPost('project', { name: n }); if (j && j.project) { TK.proj = j.project.id; } toast(j && j.existed ? 'That project is already there' : 'Project added'); /* CT91: the same name made before is not called added again */ await tkLoad(true); } catch (e) { toast(tkErr(e)); } }); }
 function tkDetOp(el) { /* detail changes: a single field each */
@@ -295,6 +297,6 @@ function tkDetOp(el) { /* detail changes: a single field each */
   $('tkNewDlg').addEventListener('close', () => { tkMicStop(true); TK.nw = null; });
   $('tkNewDlg').addEventListener('change', e => { if (e.target.id !== 'tkMicLang') return; try { localStorage.setItem('tkMicLang', e.target.value); } catch (x) { /* kept for this visit only */ } tkMicStop(true); }); // the speaking language is remembered on this device // Escape closes it too: the draft is not kept
   $('tkPplDlg').addEventListener('click', e => { if (e.target === $('tkPplDlg')) $('tkPplDlg').close(); });
-  addEventListener('hashchange', () => { if (tab === 'tasks' && TK.ready) tkLoad(true); }); // CT93: the first visit is loaded by VIEWS.tasks, not twice
+  addEventListener('hashchange', () => { if (tab === 'tasks' && TK.ready) tkLoad(true); tkOpenHash(); }); // CT93: the first visit is loaded by VIEWS.tasks, not twice
   setInterval(() => { if (tab === 'tasks' && !document.hidden && TK.ready && !TK.busy) tkLoad(true); }, 60000);
 })();

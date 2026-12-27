@@ -20,7 +20,7 @@ await test('tasks: create, the card, who may mark done / reopen / edit / cancel'
   const a = await chatApp(), c = await a.group('ua', ['ub', 'uc']);
   const r = await a.P('task', { c, title: '  Count the  <b>blue</b> shelf ', to: 'ub', due: '2030-01-15' }, 'ua');
   eq(r.status, 200); const m = r.body.msg, id = m.id;
-  eq(m.kind, 'task'); eq(m.t, 'Count the <b>blue</b> shelf'); eq(m.meta, { title: 'Count the <b>blue</b> shelf', to: 'ub', due: '2030-01-15', st: 'open', db: null, da: null });
+  eq(m.kind, 'task'); eq(m.t, 'Count the <b>blue</b> shelf'); const noTk = x => { const { tk, ...rest } = x; return rest; }; ok(m.meta.tk, 'the card names its Tasks item (fix-chat-task-link)'); eq(noTk(m.meta), { title: 'Count the <b>blue</b> shelf', to: 'ub', due: '2030-01-15', st: 'open', db: null, da: null });
   eq((await a.G('msgs?c=' + c, 'uc')).body.msgs.pop().meta.st, 'open', 'the card is a message of the chat');
   // the assignee marks it done; a third member cannot
   eq((await a.P('taskset', { id, do: 'done' }, 'uc')).status, 403, 'not the assignee, not the creator');
@@ -30,14 +30,14 @@ await test('tasks: create, the card, who may mark done / reopen / edit / cancel'
   const d = await a.P('taskset', { id, do: 'done' }, 'ub'); eq(d.status, 200); eq(d.body.msg.meta.st, 'done'); eq(d.body.msg.meta.db, 'ub'); ok(d.body.msg.meta.da > 0);
   const live = await a.poll('uc', before, c); eq(live.msgs.length, 1, 'the open chat hears of the change'); eq(live.msgs[0].id, id); eq(live.msgs[0].meta.st, 'done');
   eq((await a.P('taskset', { id, do: 'edit', title: 'New' }, 'ua')).status, 400, 'a finished task is not edited');
-  eq((await a.P('taskset', { id, do: 'open' }, 'ua')).body.msg.meta, { title: 'Count the <b>blue</b> shelf', to: 'ub', due: '2030-01-15', st: 'open', db: null, da: null }, 'the creator reopens');
+  eq(noTk((await a.P('taskset', { id, do: 'open' }, 'ua')).body.msg.meta), { title: 'Count the <b>blue</b> shelf', to: 'ub', due: '2030-01-15', st: 'open', db: null, da: null }, 'the creator reopens');
   // edit: title, assignee (a member only), due
   eq((await a.P('taskset', { id, do: 'edit', to: 'ux' }, 'ua')).status, 400, 'the assignee must be in the chat');
   eq((await a.P('taskset', { id, do: 'edit', to: 'ud' }, 'ua')).status, 400);
   eq((await a.P('taskset', { id, do: 'edit', due: '2030-02-30' }, 'ua')).status, 400, 'not a real date');
   eq((await a.P('taskset', { id, do: 'edit', title: 'x'.repeat(201) }, 'ua')).status, 400);
   const e = await a.P('taskset', { id, do: 'edit', title: 'Count both shelves', to: 'uc', due: '' }, 'ua'); eq(e.status, 200);
-  eq(e.body.msg.meta, { title: 'Count both shelves', to: 'uc', due: null, st: 'open', db: null, da: null }); eq(e.body.msg.t, 'Count both shelves');
+  eq(noTk(e.body.msg.meta), { title: 'Count both shelves', to: 'uc', due: null, st: 'open', db: null, da: null }); eq(e.body.msg.t, 'Count both shelves');
   eq((await a.P('taskset', { id, do: 'done' }, 'ub')).status, 403, 'the old assignee can no longer mark it');
   eq((await a.P('taskset', { id, do: 'done' }, 'uc')).status, 200, 'the new assignee can');
   eq((await a.P('taskset', { id, do: 'nonsense' }, 'ua')).status, 400);
