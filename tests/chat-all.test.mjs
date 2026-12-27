@@ -93,7 +93,8 @@ await test('mention in a muted chat: found from the real mention fields of a rea
   const m2 = await a.say(g, 'uc', 'meeting @all', { meta: { all: 1 } });
   p = await a.poll('ub', v); eq(p.mute.at, { [g]: m2.id }, '@all too'); eq(p.bx[g].at, 2);
   eq((await a.poll('uc', 0)).mute, null, 'the others are not muted');
-  await a.P('emute', { c: g, for: 'on' }, 'uc'); eq((await a.poll('uc', 0)).mute.at, {}, 'my own @all does not flag me');
+  await a.P('emute', { c: g, for: 'on' }, 'uc'); ok(Object.keys((await a.poll('uc', 0)).mute.at).length === 1, 'an unread mention from ua is still flagged (a send no longer marks others as read)');
+  await a.P('read', { c: g, id: m2.id }, 'uc'); eq((await a.poll('uc', 0)).mute.at, {}, 'after I read up to the @all: no flag');
   await a.P('read', { c: g, id: m2.id }, 'ub'); eq((await a.poll('ub', 0)).mute.at, {}, 'read: no flag');
   const m3 = await a.say(g, 'ua', '@Bala Test again', { meta: { at: ['ub'] } }); await a.P('del', { id: m3.id }, 'ua');
   eq((await a.poll('ub', 0)).mute.at, {}, 'a deleted mention does not flag');
