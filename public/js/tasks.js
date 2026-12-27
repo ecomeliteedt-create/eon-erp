@@ -15,7 +15,7 @@ const TKWD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 const tkMe = () => (window.TC && TC.me) || (typeof opNow === 'function' && opNow() ? opNow().id : '') || '';
 const tkToday = () => srvToday();
-const tkNowHM = () => new Date(Date.now() + 19800000).toISOString().slice(11, 16); // the IST clock, HH:MM
+const tkNowHM = () => new Date(Date.now() - (window.cfClockOff || 0) + 19800000).toISOString().slice(11, 16); // the IST clock, HH:MM, corrected to the server clock (F10-007)
 const tkOver = t => !!t.due && t.status !== 'done' && (t.due < tkToday() || (t.due === tkToday() && !!t.due_time && t.due_time < tkNowHM())); // due earlier today by its time is overdue too
 const tkMine = t => (t.assignees || []).some(a => a.uid === tkMe());
 const tkIni = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(w => (Array.from(w)[0] || '')).join('').toUpperCase() || '?'; // CT100: a letter outside the basic plane (an emoji, some Indic letters) is one letter, not two halves
@@ -28,6 +28,8 @@ const tkDue = t => { if (!t.due) return ''; const d = daysBetween(tkToday(), t.d
 const tkPc = p => p === 'high' || p === 'urgent' ? 'p-late' : p === 'normal' ? 'p-amb' : 'p-soft';
 const tkGone = e => /not_found|missing|gone/i.test(String(e && e.code || '')) || /not there/i.test(String(e && e.message || ''));
 const tkErr = e => tkGone(e) ? 'This task is not there any more.' : e && e.code === 'unavailable' ? 'No connection. Tasks will load when it is back.' : failMsg(e);
+// F10-002: a change that did not reach the server is not saved, and the text says so (the typed text stays on the screen)
+const tkSaveErr = e => e && e.code === 'unavailable' ? 'Not saved: no connection. Your change is still here. Try again when you are back online.' : tkErr(e);
 const tkGet = p => cfApi('tasks/' + p).then(r => r.json()).then(j => { if (j && typeof j === 'object' && /^list\?/.test(p) && !/[?&]before=/.test(p)) Object.defineProperty(j, '_path', { value: p }); return j; });
 const tkPost = (p, b) => cfApi('tasks/' + p, { method: 'POST', body: JSON.stringify(b) }).then(r => r.json());
 const tkShiftM = (m, n) => { let [y, mo] = m.split('-').map(Number); mo += n; while (mo < 1) { mo += 12; y--; } while (mo > 12) { mo -= 12; y++; } return y + '-' + pad(mo); };
@@ -53,7 +55,7 @@ async function tkLoad(silent) {
     TK.all = a.tasks || []; TK.projects = pr.projects || []; TK.list = c ? c.tasks || [] : TK.all; TK.every = ev >= 0 ? (got[ev].tasks || []) : null; TK.err = '';
   } catch (e) { TK.err = tkErr(e); }
   TK.ready = true;
-  if (TK.open) { try { TK.det = await tkGet('get?id=' + encodeURIComponent(TK.open)); } catch (e) { if (tkGone(e)) { TK.open = ''; TK.det = null; toast(tkErr(e)); } else TK.err = tkErr(e); } }
+  if (TK.open) { const oid = TK.open; try { const d = await tkGet('get?id=' + encodeURIComponent(oid)); if (TK.open === oid) TK.det = d; } catch (e) { if (TK.open === oid) { if (tkGone(e)) { TK.open = ''; TK.det = null; toast(tkErr(e)); } else TK.err = tkErr(e); } } } // F07-004: an answer for a task that is no longer open is dropped
   TK.busy = false; if (TK.again) { TK.again = false; tkLoad(true); }
   tkDraw();
   if (window.lnDraw) lnDraw(); // the desktop launcher's Tasks count and panel (launcher.js)
@@ -71,7 +73,7 @@ async function tkOnce(key, fn) { if (TK_BUSY[key]) return; TK_BUSY[key] = 1; try
 async function tkMut(p, body, ok) {
   return tkOnce('mut:' + p + ':' + JSON.stringify(body || {}), async () => { // the same change twice at once is sent once
     try { const j = await tkPost(p, body); if (j && j.task) tkMerge(j.task); if (ok) ok(j); await tkLoad(true); }
-    catch (e) { if (tkGone(e)) { TK.open = ''; TK.det = null; await tkLoad(true); } toast(tkErr(e)); tkDraw(); }
+    catch (e) { if (tkGone(e)) { TK.open = ''; TK.det = null; await tkLoad(true); } toast(tkSaveErr(e)); tkDraw(); }
   });
 }
 
@@ -105,7 +107,7 @@ function tkRail(C) {
     [['mine', 'My tasks', C.mine], ['given', 'Given by me', C.given], ['overdue', 'Overdue', C.overdue], ['done', 'Done', C.done]].map(([k, n, c]) =>
       `<button type="button" class="tk-it${TK.chip === k ? ' on' : ''}" data-ch="${k}"><span>${esc(n)}</span><b class="${k === 'overdue' && c ? 'neg' : ''}">${c}</b></button>`).join('') +
     `<h4>Projects</h4><button type="button" class="tk-it${!TK.proj ? ' on' : ''}" data-pj=""><span>All projects</span><b>${C.all}</b></button>` +
-    TK.projects.map(p => `<button type="button" class="tk-it${TK.proj === p.id ? ' on' : ''}" data-pj="${esc(p.id)}"><span data-noi18n>${esc(p.name)}</span><b>${TK.all.filter(t => t.project_id === p.id && t.status !== 'done').length}</b></button>`).join('') +
+    TK.projects.map(p => `<button type="button" class="tk-it${TK.proj === p.id ? ' on' : ''}" data-pj="${esc(p.id)}"><span data-noi18n>${esc(p.name)}</span><b>${(TK.every || TK.all).filter(t => t.project_id === p.id && t.status !== 'done').length}</b></button>`).join('') +
     (canWrite ? `<button type="button" class="tk-add" id="tkNewProj">+ New project</button>` : '');
   $('tkProjSel').innerHTML = `<option value="">All projects</option>` + TK.projects.map(p => `<option value="${esc(p.id)}"${TK.proj === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('') + (canWrite ? '<option value="__new">+ New project…</option>' : '');
 }
@@ -136,9 +138,11 @@ function tkDraw() {
   else if (open) { const keep = tkKeepDraft(); tkDetail(); tkRestoreDraft(keep); }
 }
 // CT41: the draft comment, the new checklist item and the focus are kept over a redraw of the same task
-function tkKeepDraft() { const same = TK.shown === TK.det.task.id; return { id: TK.det.task.id, cm: same && $('tkCmT') ? $('tkCmT').value : '', it: same && $('tkNewItem') ? $('tkNewItem').value : '', focus: same && document.activeElement ? document.activeElement.id : '' }; }
+function tkKeepDraft() { const same = TK.shown === TK.det.task.id; return { id: TK.det.task.id, cm: same && $('tkCmT') ? $('tkCmT').value : '', it: same && $('tkNewItem') ? $('tkNewItem').value : '', focus: same && document.activeElement ? document.activeElement.id : '',
+    dt: same && $('tkDT') ? $('tkDT').value : null, ds: same && $('tkDDesc') ? $('tkDDesc').value : null, dtm: same && $('tkDTm') ? $('tkDTm').value : null }; } // F07-005: the title, description and due time typed but not yet saved stay
 const tkCmGrow = () => { const el = $('tkCmT'); if (!el) return; el.style.height = 'auto'; el.style.height = Math.min(160, el.scrollHeight + 2) + 'px'; };
-function tkRestoreDraft(k) { TK.shown = k.id; if (k.cm && $('tkCmT')) { $('tkCmT').value = k.cm; tkCmGrow(); } if (k.it && $('tkNewItem')) $('tkNewItem').value = k.it; if (k.focus && $(k.focus) && $('tkDet').contains($(k.focus))) $(k.focus).focus(); }
+function tkRestoreDraft(k) { TK.shown = k.id; if (k.cm && $('tkCmT')) { $('tkCmT').value = k.cm; tkCmGrow(); } if (k.it && $('tkNewItem')) $('tkNewItem').value = k.it;
+  if (k.dt !== null && $('tkDT') && !$('tkDT').readOnly) $('tkDT').value = k.dt; if (k.ds !== null && $('tkDDesc') && !$('tkDDesc').readOnly) $('tkDDesc').value = k.ds; if (k.dtm !== null && $('tkDTm')) $('tkDTm').value = k.dtm; if (k.focus && $(k.focus) && $('tkDet').contains($(k.focus))) $(k.focus).focus(); }
 function tkDetail() {
   const d = TK.det, t = d.task, me = tkMe(), ro = !canWrite, can = !ro && (admin || (t.by_uid && t.by_uid === me)), dis = can ? '' : ' disabled', done = // R114: a viewer reads only; a person the task is for changes the status, the checklist and comments (the server's rule)
     t.items_total ? Math.round(t.done_count / t.items_total * 100) : 0;
@@ -208,7 +212,8 @@ function tkMicStart(btn) { const Api = tkMicApi(), el = $(btn.dataset.mic); if (
 function tkMicInit() { const has = !!tkMicApi(); for (const b of $('tkNewDlg').querySelectorAll('.tk-mic')) { b.hidden = !has; if (!b.dataset.lb) b.dataset.lb = b.getAttribute('aria-label'); } $('tkMicLangBox').hidden = !has; if (has) $('tkMicLang').value = tkMicLang(); }
 
 /* ---------- new task ---------- */
-function tkNewOpen() { TK.nw = { ass: [], items: [], pri: 'normal', rep: 'never', st: 'todo' }; $('tkNewForm').reset(); $('tkNErr').textContent = ''; tkMicInit(); tkNewDraw(); $('tkNewDlg').showModal(); $('tkNT').focus(); }
+const tkRid = () => 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12); // F10-003: the id of one save (a retry sends the same one)
+function tkNewOpen() { TK.nw = { ass: [], items: [], pri: 'normal', rep: 'never', st: 'todo', rid: tkRid() }; $('tkNewForm').reset(); $('tkNErr').textContent = ''; tkMicInit(); tkNewDraw(); $('tkNewDlg').showModal(); $('tkNT').focus(); }
 function tkNewDraw() { const n = TK.nw; if (!n) return;
   if ($('tkNRep') && $('tkNRep').value) n.rep = $('tkNRep').value; // CT69: a repeat chosen in the form is kept when the form is drawn again
   $('tkNAss').innerHTML = n.ass.map(a => `<span class="tk-chip">${tkAv(a)} ${esc(a.name)} <button type="button" data-nrma="${esc(a.uid)}" aria-label="Remove ${esc(a.name)}">✕</button></span>`).join('') || '<span class="muted">No one yet</span>';
@@ -218,11 +223,12 @@ function tkNewDraw() { const n = TK.nw; if (!n) return;
   $('tkNRep').innerHTML = Object.keys(TKR).map(r => `<option value="${r}">${esc(TKR[r])}</option>`).join(''); $('tkNRep').value = n.rep; }
 async function tkNewSave(e) { e.preventDefault(); tkMicStop(true); const n = TK.nw, title = $('tkNT').value.trim();
   if (!title) { $('tkNErr').textContent = 'Enter a title for the task.'; return $('tkNT').focus(); }
+  if (!$('tkND').value && $('tkNTm').value) { $('tkNErr').textContent = 'Set a due date to go with the time.'; return $('tkND').focus(); } // F07-008: the date is the field to fix
   const b = { title, assignees: n.ass.map(a => a.uid), due: $('tkND').value || '', due_time: $('tkNTm').value || '', priority: n.pri, status: n.st,
-    project_id: $('tkNPj').value || '', repeat: $('tkNRep').value || 'never', description: $('tkNDesc').value.trim(), items: n.items.slice(), source: 'manual' };
+    project_id: $('tkNPj').value || '', repeat: $('tkNRep').value || 'never', description: $('tkNDesc').value.trim(), items: n.items.slice(), source: 'manual', rid: n.rid };
   const btn = $('tkNSave'); btn.disabled = true;
   try { const j = await tkPost('create', b); if (j && j.task) tkMerge(j.task); $('tkNewDlg').close(); toast('Task saved'); TK.nw = null; await tkLoad(true); }
-  catch (x) { $('tkNErr').textContent = tkErr(x); } finally { btn.disabled = false; } }
+  catch (x) { $('tkNErr').textContent = tkSaveErr(x); } finally { btn.disabled = false; } }
 
 /* ---------- entry points and handlers ---------- */
 VIEWS.tasks = () => { if (!TK.ready && !TK.busy) tkLoad(); else tkDraw(); };
@@ -230,8 +236,8 @@ function tkNewProject() { askName('New project name').then(async n => { n = Stri
   try { const j = await tkPost('project', { name: n }); if (j && j.project) { TK.proj = j.project.id; } toast(j && j.existed ? 'That project is already there' : 'Project added'); /* CT91: the same name made before is not called added again */ await tkLoad(true); } catch (e) { toast(tkErr(e)); } }); }
 function tkDetOp(el) { /* detail changes: a single field each */
   const id = TK.open, t = TK.det && TK.det.task; if (!id || !t) return;
-  if (el.id === 'tkDD') { const body = el.value ? { id, due: el.value } : { id, due: '', due_time: '' }; if (el.value && TK.pendTm) { body.due_time = TK.pendTm; TK.pendTm = ''; } return tkMut('update', body); } // CT55: a time typed before the date goes with the date
-  if (el.id === 'tkDTm') { if (!t.due && el.value) { TK.pendTm = el.value; return toast('Set the due date: the time is kept until you do.'); } return tkMut('update', { id, due_time: el.value }); }
+  if (el.id === 'tkDD') { const body = el.value ? { id, due: el.value } : { id, due: '', due_time: '' }; if (el.value && TK.pendTm && TK.pendTm.id === id) { body.due_time = TK.pendTm.tm; TK.pendTm = null; } return tkMut('update', body); } // CT55: a time typed before the date goes with the date of the same task only
+  if (el.id === 'tkDTm') { if (!t.due && el.value) { TK.pendTm = { id, tm: el.value }; return toast('Set the due date: the time is kept until you do.'); } return tkMut('update', { id, due_time: el.value }); }
   if (el.dataset.ritem) { const v = el.value.trim(); if (!v) return tkDraw(); return tkMut('item', { id, item_id: el.dataset.ritem, text: v }); } // CT52: a checklist item renamed
   if (el.id === 'tkDP') return tkMut('update', { id, project_id: el.value });
   if (el.id === 'tkDR') return tkMut('update', { id, repeat: el.value });

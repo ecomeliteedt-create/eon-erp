@@ -74,3 +74,20 @@ CREATE INDEX IF NOT EXISTS task_activity_task ON task_activity(task_id);
 -- Batch 8 (CT109): sort indexes for the task lists (additive; apply with CREATE ... IF NOT EXISTS only).
 CREATE INDEX IF NOT EXISTS tasks_updated ON tasks(updated_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS tasks_proj_updated ON tasks(project_id, updated_at DESC, id DESC);
+-- Rate limits (create, comment, checklist): one row per accepted change, kept for a minute or so. A delete does not remove it.
+CREATE TABLE IF NOT EXISTS task_rate (
+  uid     TEXT NOT NULL,
+  kind    TEXT NOT NULL,                     -- create | comment | item
+  task_id TEXT NOT NULL DEFAULT '',          -- the task for comment and item, '' for create
+  at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_rate_uid ON task_rate(uid, kind, at);
+-- A short record of each deleted task (the task and its activity are gone with it): who deleted it, and its title.
+CREATE TABLE IF NOT EXISTS task_deleted (
+  task_id TEXT NOT NULL,
+  title   TEXT,
+  by_uid  TEXT,
+  uid     TEXT NOT NULL,
+  at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_deleted_task ON task_deleted(task_id);

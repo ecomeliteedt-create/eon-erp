@@ -97,7 +97,7 @@ const base = `http://127.0.0.1:${port}`;
 const browser = await chromium.launch();
 
 async function open(width, height = 820, opts = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height }, isMobile: width <= 700, hasTouch: width <= 700 });
+  const ctx = await browser.newContext({ viewport: { width, height }, isMobile: width <= 700, hasTouch: width <= 700, deviceScaleFactor: opts.dsf || 1 });
   const page = await ctx.newPage(); const S = mockState(), errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
@@ -472,6 +472,74 @@ for (const w of [1890, 1280, 1024]) {
   await page.evaluate(() => { canWrite = false; TK.shown = ''; tkDraw(); }); await page.waitForTimeout(200);
   ok(await page.locator('#tkDet button[data-st=done]').isDisabled() && (await page.locator('#tkCmT').count()) === 0 && (await page.locator('#tkNewItem').count()) === 0, 'R114: a viewer reads only');
   ok(errors.length === 0, 'pending list: no JS errors ' + errors.join(' | '));
+  await close(); }
+
+/* 14. the fixes of the finder round (F07/F09/F10 client): offline message and retry, one request id per save, time kept for its own task,
+   the rail counts, the bell, the server clock for overdue, unsaved text over a 60 s redraw, a time without a date */
+{ const { page, S, errors, close } = await open(1366);
+  // F10-002: an offline save says it was not saved and keeps the form open with the typed text
+  const rids = []; page.on('request', r => { if (/\/api\/tasks\/create$/.test(r.url()) && r.method() === 'POST') { try { rids.push(JSON.parse(r.postData()).rid); } catch (e) { rids.push(null); } } });
+  await page.route('**/api/tasks/create', r => r.abort());
+  await page.locator('#tkNew').click(); await page.waitForTimeout(150);
+  await page.locator('#tkNT').fill('Offline made task'); await page.locator('#tkNSave').click(); await page.waitForTimeout(600);
+  ok(/Not saved: no connection/.test(await page.locator('#tkNErr').innerText()), 'F10-002: the offline save says it is not saved: ' + await page.locator('#tkNErr').innerText());
+  ok(await page.locator('#tkNewDlg').evaluate(d => d.open) && (await page.locator('#tkNT').inputValue()) === 'Offline made task', 'F10-002: the form stays open with the typed title');
+  // F10-003: the retry sends the same request id, and it is saved once
+  await page.unroute('**/api/tasks/create'); await page.locator('#tkNSave').click(); await page.waitForTimeout(600);
+  ok(rids.length >= 2 && rids[0] && rids.every(x => x === rids[0]), 'F10-003: the retry carries the same request id: ' + JSON.stringify(rids));
+  eq(S.tasks.filter(t => t.title === 'Offline made task').length, 1, 'F10-003: the task is saved once');
+  // F07-008: a time without a date: the date field is the one to fix, nothing is sent
+  await page.locator('#tkNew').click(); await page.waitForTimeout(150);
+  await page.locator('#tkNT').fill('Timed no date'); await page.locator('#tkNTm').fill('09:00'); const before = S.log.filter(l => l.startsWith('POST tasks/create')).length;
+  await page.locator('#tkNSave').click(); await page.waitForTimeout(300);
+  ok(/Set a due date to go with the time/.test(await page.locator('#tkNErr').innerText()) && S.log.filter(l => l.startsWith('POST tasks/create')).length === before, 'F07-008: the time without a date is not sent');
+  await page.locator('#tkNCancel').click(); await page.waitForTimeout(150);
+  // F10-008 / F07-003: a time typed for one task without a date does not go to the next one
+  await page.locator('.tk-card[data-id=t6]').click(); await page.waitForTimeout(300);
+  await page.locator('#tkDTm').fill('10:00'); await page.locator('#tkDTm').dispatchEvent('change'); await page.waitForTimeout(300);
+  await page.locator('#tkClose').click(); await page.waitForTimeout(150);
+  await page.locator('.tk-card[data-id=t8]').click(); await page.waitForTimeout(300);
+  await page.locator('#tkDD').fill(TODAY); await page.locator('#tkDD').dispatchEvent('change'); await page.waitForTimeout(400);
+  eq(S.tasks.find(t => t.id === 't8').due_time || '', '', 'F10-008: the time typed for t6 is not saved on t8');
+  await page.locator('#tkClose').click(); await page.waitForTimeout(150);
+  // F07-005: the description typed but not yet saved survives the 60 s redraw
+  await page.locator('.tk-card[data-id=t2]').click(); await page.waitForTimeout(300);
+  await page.locator('#tkDDesc').fill('Half typed description'); await page.evaluate(() => tkLoad(true)); await page.waitForTimeout(400);
+  eq(await page.locator('#tkDDesc').inputValue(), 'Half typed description', 'F07-005: the typed description survives a reload');
+  await page.locator('#tkClose').click(); await page.waitForTimeout(150);
+  // F07-001: the rail counts of a project include the tasks of the other projects
+  await page.locator('#tkRail [data-pj=p-godown]').click(); await page.waitForTimeout(400);
+  const photo = await page.locator('#tkRail [data-pj=p-photo] b').innerText();
+  ok(Number(photo) > 0, 'F07-001: Photo shoot shows its count while Godown is picked: ' + photo);
+  await page.locator('#tkRail [data-pj=""]').click(); await page.waitForTimeout(300);
+  // F10-005: the bell has the overdue tasks of the Tasks module
+  const bell = await page.evaluate(() => notes().map(n => n.t));
+  ok(bell.some(t => /overdue/.test(t)), 'F10-005: the bell counts the overdue tasks: ' + JSON.stringify(bell));
+  // F07-004: an answer for a task that is no longer open does not replace the open one (the slow answer comes last)
+  await page.route('**/api/tasks/get?id=t2*', async r => { await new Promise(x => setTimeout(x, 900)); const [st, out] = handle(S, 'GET', r.request().url(), null); await r.fulfill({ status: st, contentType: 'application/json', body: JSON.stringify(out) }); });
+  await page.locator('.tk-card[data-id=t2]').click(); await page.waitForTimeout(100);
+  await page.evaluate(() => tkLoad(true)); await page.waitForTimeout(150);
+  await page.locator('.tk-card[data-id=t3]').click(); await page.waitForTimeout(1500);
+  eq(await page.evaluate(() => [TK.open, TK.det && TK.det.task.id]), ['t3', 't3'], 'F07-004: the detail shows the task that is open');
+  await page.unroute('**/api/tasks/get?id=t2*');
+  // F10-007: the overdue test uses the server clock: a device an hour fast does not make a task due in ten minutes overdue
+  const hmServer = new Date(Date.now() + 600000 + 19800000).toISOString().slice(11, 16);
+  S.tasks.find(t => t.id === 't4').due_time = hmServer; S.tasks.find(t => t.id === 't4').due = TODAY;
+  await page.evaluate(() => { window.cfClockOff = 3600000; }); await page.evaluate(() => tkLoad(true)); await page.waitForTimeout(400);
+  eq(await page.evaluate(() => tkOver(TK.all.find(t => t.id === 't4'))), false, 'F10-007: not overdue by the server clock');
+  await page.evaluate(() => { window.cfClockOff = 0; });
+  await close();
+  if (errors.length) console.log('errors:', errors.join(' | ')); }
+
+/* 15. the offline save message on a phone (390 px and 360 px): screenshots for a look (FIX_SHOTS) */
+for (const w of [390, 360]) { const { page, errors, close } = await open(w, 800, { dsf: 2 });
+  await page.route('**/api/tasks/create', r => r.abort());
+  await page.locator('#tkNew').click(); await page.waitForTimeout(150);
+  await page.locator('#tkNT').fill('Offline made task'); await page.locator('#tkNSave').click(); await page.waitForTimeout(600);
+  ok(await page.locator('#tkNErr').isVisible(), 'phone ' + w + ': the offline message shows');
+  ok(await noSideScroll(page), 'phone ' + w + ': no sideways scroll on the form');
+  await page.screenshot({ path: path.join(process.env.FIX_SHOTS || SHOTS, 'fix-tasks-offline-' + w + '.png') });
+  ok(errors.length === 0, 'phone ' + w + ': no JS errors');
   await close(); }
 
 console.log(`tasks-ui browser: ${pass} passed, ${fail} failed`);

@@ -279,10 +279,10 @@ await test('R81: the people a task can be given to come from Tasks itself: me to
 
 await test('R23: one person makes 30 tasks, or writes 30 comments on a task, in a minute at most', async () => {
   const a = await app();
-  for (let i = 0; i < 30; i++) a.set("INSERT INTO tasks (id, title, status, priority, due, due_time, by_uid, created_at, updated_at, repeat, description, source) VALUES (?, 'Made-up', 'todo', 'normal', '', '', 'ua', ?, ?, 'never', '', 'manual')", 'tk_made_up_' + String(i).padStart(4, '0'), Date.now(), Date.now());
+  for (let i = 0; i < 30; i++) eq((await a.T('ua', 'create', { title: 'Made-up ' + i })).status, 200, 'the first 30 in a minute');
   eq((await a.T('ua', 'create', { title: 'One more' })).status, 429, 'the 31st in a minute waits'); eq((await a.T('ub', 'create', { title: 'Another person' })).status, 200, 'another person is not held up');
-  a.set('UPDATE tasks SET created_at = created_at - 61000'); const t = await a.T('ua', 'create', { title: 'A minute later' }); eq(t.status, 200);
-  for (let i = 0; i < 30; i++) a.set('INSERT INTO task_comments (task_id, uid, text, at) VALUES (?, ?, ?, ?)', t.body.task.id, 'ua', 'note ' + i, Date.now());
+  a.set('UPDATE tasks SET created_at = created_at - 61000'); a.set('UPDATE task_rate SET at = at - 61000'); const t = await a.T('ua', 'create', { title: 'A minute later' }); eq(t.status, 200);
+  for (let i = 0; i < 30; i++) eq((await a.T('ua', 'comment', { id: t.body.task.id, text: 'note ' + i })).status, 200, 'the first 30 comments');
   eq((await a.T('ua', 'comment', { id: t.body.task.id, text: 'too fast' })).status, 429);
 });
 
