@@ -2346,7 +2346,8 @@ const TASK_SELECT = `SELECT t.id, t.title, t.status, t.priority, t.due, t.due_ti
   t.created_at, t.updated_at, t.done_at, t.repeat, t.description, t.source, (SELECT COUNT(*) FROM task_comments c WHERE c.task_id = t.id) AS comment_count
   FROM tasks t LEFT JOIN task_projects p ON p.id = t.project_id`;
 // People, checklist, comments and activity of tasks: names are read from the users' records here, nothing else of them is.
-const taskPeopleQ = (env, ids) => env.DB.prepare(`SELECT a.task_id AS t, a.uid AS uid, COALESCE((SELECT json_extract(d.data, '$.name') FROM docs d WHERE d.col = 'ops' AND d.id = a.uid AND d.deleted = 0), 'Former user') AS name
+const taskPeopleQ = (env, ids) => env.DB.prepare(`SELECT a.task_id AS t, a.uid AS uid, COALESCE((SELECT json_extract(d.data, '$.name') FROM docs d WHERE d.col = 'ops' AND d.id = a.uid AND d.deleted = 0), 'Former user') AS name,
+  COALESCE((SELECT json_extract(d.data, '$.active') = 0 FROM docs d WHERE d.col = 'ops' AND d.id = a.uid AND d.deleted = 0), 0) AS paused
   FROM task_assignees a WHERE a.task_id IN (SELECT value FROM json_each(?1)) ORDER BY a.uid`).bind(ids);
 const taskItemsQ = (env, ids) => env.DB.prepare('SELECT task_id AS t, id, text, done FROM task_items WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, pos, id').bind(ids);
 const taskCommentsQ = (env, id) => env.DB.prepare(`SELECT c.id, c.uid, COALESCE((SELECT json_extract(d.data, '$.name') FROM docs d WHERE d.col = 'ops' AND d.id = c.uid AND d.deleted = 0), CASE WHEN c.uid = 'dev' THEN 'Admin' ELSE 'Former user' END) AS name, c.text, c.at
@@ -2354,7 +2355,7 @@ const taskCommentsQ = (env, id) => env.DB.prepare(`SELECT c.id, c.uid, COALESCE(
 const taskActivityQ = (env, id) => env.DB.prepare(`SELECT x.uid, x.name, x.what, x.at FROM (SELECT a.id, a.uid, COALESCE((SELECT json_extract(d.data, '$.name') FROM docs d WHERE d.col = 'ops' AND d.id = a.uid AND d.deleted = 0), CASE WHEN a.uid = 'dev' THEN 'Admin' ELSE 'Former user' END) AS name, a.what, a.at
   FROM task_activity a WHERE a.task_id = ?1 ORDER BY a.id DESC LIMIT ${TASK_MAX.activity + 1}) x ORDER BY x.id`).bind(id); // one more than is shown: the answer can say that older lines exist
 const taskJson = (r, people, items) => ({ id: r.id, title: r.title, status: r.status, priority: r.priority, due: r.due || '', due_time: r.due_time || '', project_id: r.project_id || null, project_name: r.project_name || null,
-  by_uid: r.by_uid, by_name: r.by_name, assignees: people.map(p => ({ uid: p.uid, name: p.name })), items: items.map(i => ({ id: i.id, text: i.text, done: !!i.done })),
+  by_uid: r.by_uid, by_name: r.by_name, assignees: people.filter(p => !p.paused).map(p => ({ uid: p.uid, name: p.name })) /* a switched-off person is not shown (they stay on the task) */, items: items.map(i => ({ id: i.id, text: i.text, done: !!i.done })),
   done_count: items.filter(i => i.done).length, items_total: items.length, comment_count: r.comment_count || 0, created_at: r.created_at, updated_at: r.updated_at, done_at: r.done_at || null,
   repeat: r.repeat || 'never', description: r.description || '', source: r.source || 'manual' });
 // One task, as the app shows it (3 statements in one batch; full: + comments and activity, 2 more).
@@ -2396,11 +2397,11 @@ async function taskVals(env, b, was) {
     const list = b.assignees == null ? [] : b.assignees;
     if (!Array.isArray(list) || list.length > TASK_MAX.assignees || list.some(x => typeof x !== 'string' || !ID_RE.test(x))) return { err: 'Choose up to 20 people from the list' };
     const uids = [...new Set(list)];
-    const on = new Map(was ? (await taskPeopleQ(env, JSON.stringify([was.id])).all()).results.map(p => [p.uid, p.name]) : []); // F08-002: people already on the task
-    const { results } = uids.length ? await env.DB.prepare(`SELECT d.id, json_extract(d.data, '$.name') AS name, COALESCE(json_extract(d.data, '$.active'), 1) != 0 AS act FROM docs d WHERE d.col = 'ops' AND d.deleted = 0 AND d.id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(uids)).all() : { results: [] };
-    const byId = new Map(results.map(r => [r.id, r]));
-    if (uids.some(uid => !((byId.get(uid) && byId.get(uid).act) || on.has(uid)))) return { err: 'Choose people who are on the list' };
-    o.assignees = uids.map(uid => ({ uid, name: String((byId.get(uid) && byId.get(uid).name) || on.get(uid) || uid) }));
+    const { results } = uids.length ? await env.DB.prepare(`SELECT d.id, json_extract(d.data, '$.name') AS name FROM docs d WHERE d.col = 'ops' AND d.deleted = 0 AND COALESCE(json_extract(d.data, '$.active'), 1) != 0 AND d.id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(uids)).all() : { results: [] };
+    const names = new Map(results.map(r => [r.id, r.name]));
+    const kept = new Map(was ? (await taskPeopleQ(env, JSON.stringify([was.id])).all()).results.filter(p => p.paused).map(p => [p.uid, p.name]) : []); // a switched-off person already on the task
+    if (uids.some(uid => !names.has(uid) && !kept.has(uid))) return { err: 'Choose people who are on the list' };
+    o.assignees = uids.map(uid => ({ uid, name: String(names.get(uid) || kept.get(uid) || uid) }));
   }
   if (!was) {
     const list = b.items == null ? [] : b.items;
@@ -2446,9 +2447,10 @@ async function taskUpdate(u, env, b) {
   if (m.project_id !== (was.project_id || null)) acts.push(m.project_id ? 'project changed to ' + await pname(m.project_id) : 'removed from its project');
   if (m.repeat !== (was.repeat || 'never')) acts.push('repeat changed to ' + m.repeat);
   if (o.assignees) {
-    const oldP = (await taskPeopleQ(env, JSON.stringify([was.id])).all()).results, oldIds = new Set(oldP.map(p => p.uid)), newIds = new Set(o.assignees.map(a => a.uid));
+    const oldP = (await taskPeopleQ(env, JSON.stringify([was.id])).all()).results, oldIds = new Set(oldP.map(p => p.uid));
+    const newIds = new Set([...o.assignees.map(a => a.uid), ...oldP.filter(p => p.paused).map(p => p.uid)]); // a switched-off person stays on the task
     o.assignees.filter(a => !oldIds.has(a.uid)).forEach(a => acts.push('assigned to ' + a.name));
-    oldP.filter(p => !newIds.has(p.uid)).forEach(p => acts.push('unassigned ' + p.name));
+    oldP.filter(p => !p.paused && !newIds.has(p.uid)).forEach(p => acts.push('unassigned ' + p.name));
     st.push(env.DB.prepare('DELETE FROM task_assignees WHERE task_id = ?1 AND uid NOT IN (SELECT value FROM json_each(?2))').bind(was.id, JSON.stringify([...newIds])));
     o.assignees.forEach(a => st.push(env.DB.prepare('INSERT OR IGNORE INTO task_assignees (task_id, uid) VALUES (?1, ?2)').bind(was.id, a.uid)));
   }
@@ -2507,10 +2509,16 @@ async function taskComment(u, env, b) {
   if (!text || cpLen(text) > TASK_MAX.commentText || TASK_CTRL_TEXT.test(text)) return taskErr('Write a comment (2,000 letters at most)');
   const now = Date.now();
   // the limit is checked and the comment saved in one statement: two at once cannot both pass the 500th place
-  const c = await env.DB.prepare(`INSERT INTO task_comments (task_id, uid, text, at) SELECT ?1, ?2, ?3, ?4 WHERE (SELECT COUNT(*) FROM task_comments WHERE task_id = ?1) < ${TASK_MAX.comments} RETURNING id, uid, text, at`)
-    .bind(was.id, u.op, text, now).first();
+  // one batch: the comment, its 'comment added' line and the updated_at bump. The line and the bump run only when this comment was saved
+  // (the insert is refused past 500), so a failed batch leaves neither the comment nor the line.
+  const saved = `EXISTS (SELECT 1 FROM task_comments WHERE task_id = ?1 AND uid = ?2 AND at = ?4 AND text = ?3)`;
+  const out = await env.DB.batch([
+    env.DB.prepare(`INSERT INTO task_comments (task_id, uid, text, at) SELECT ?1, ?2, ?3, ?4 WHERE (SELECT COUNT(*) FROM task_comments WHERE task_id = ?1) < ${TASK_MAX.comments} RETURNING id, uid, text, at`).bind(was.id, u.op, text, now),
+    env.DB.prepare(`INSERT INTO task_activity (task_id, uid, what, at) SELECT ?1, ?2, 'comment added', ?4 WHERE ${saved}`).bind(was.id, u.op, text, now),
+    env.DB.prepare(`UPDATE tasks SET updated_at = ?4 WHERE id = ?1 AND ${saved}`).bind(was.id, u.op, text, now)]);
+  const c = out[0].results && out[0].results[0];
   if (!c) return taskErr('This task has 500 comments already. Start a new task.');
-  await env.DB.batch([taskActQ(env, was.id, u.op, 'comment added', now), env.DB.prepare('UPDATE tasks SET updated_at = ?1 WHERE id = ?2').bind(now, was.id), taskRateQ(env, u.op, 'comment', was.id, now), taskRateTidy(env, now)]);
+  await env.DB.batch([taskRateQ(env, u.op, 'comment', was.id, now), taskRateTidy(env, now)]); // the comment line and the bump are in the batch above
   const nm = await env.DB.prepare(`SELECT COALESCE((SELECT json_extract(d.data, '$.name') FROM docs d WHERE d.col = 'ops' AND d.id = ?1 AND d.deleted = 0), CASE WHEN ?1 = 'dev' THEN 'Admin' ELSE 'Former user' END) AS name`).bind(u.op).first();
   return json({ comment: { id: c.id, uid: c.uid, name: nm.name, text: c.text, at: c.at } });
 }
@@ -2519,11 +2527,11 @@ async function taskCommentDel(u, env, b) {
   const was = await taskOf(env, u, b.id); if (!was) return taskGone();
   const cid = typeof b.comment_id === 'number' ? b.comment_id : /^\d{1,15}$/.test(String(b.comment_id)) ? Number(b.comment_id) : NaN;
   if (!Number.isSafeInteger(cid) || cid < 1) return taskErr('Bad comment');
-  const c = await env.DB.prepare('SELECT id, uid FROM task_comments WHERE id = ?1 AND task_id = ?2').bind(cid, was.id).first();
+  const c = await env.DB.prepare(`SELECT id, uid, (SELECT json_extract(d.data, '$.name') FROM docs d WHERE d.col = 'ops' AND d.id = task_comments.uid AND d.deleted = 0) AS author FROM task_comments WHERE id = ?1 AND task_id = ?2`).bind(cid, was.id).first();
   if (!c) return taskErr('This comment is not there any more');
   if (c.uid !== u.op && u.level !== 'admin') return fail(403, 'permission_denied', 'Only the person who wrote the comment, or an admin, can delete it');
   const now = Date.now();
-  await env.DB.batch([env.DB.prepare('DELETE FROM task_comments WHERE id = ?1 AND task_id = ?2').bind(cid, was.id), taskActQ(env, was.id, u.op, 'comment deleted', now), env.DB.prepare('UPDATE tasks SET updated_at = ?1 WHERE id = ?2').bind(now, was.id)]);
+  await env.DB.batch([env.DB.prepare('DELETE FROM task_comments WHERE id = ?1 AND task_id = ?2').bind(cid, was.id), taskActQ(env, was.id, u.op, 'comment by ' + (c.author || (c.uid === 'dev' ? 'Admin' : 'Former user')) + ' deleted', now), env.DB.prepare('UPDATE tasks SET updated_at = ?1 WHERE id = ?2').bind(now, was.id)]);
   return json({ ok: true, task: (await taskLoad(env, was.id, false)).task });
 }
 async function taskItemEdit(u, env, b) { // checklist: add (text), tick or untick (item_id, done), rename (item_id, text), remove (item_id, remove: true)

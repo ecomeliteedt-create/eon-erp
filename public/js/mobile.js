@@ -67,6 +67,21 @@ $('apTabs').onclick = e => { const b = e.target.closest('[data-os]'); if (!b) re
 const phone = () => matchMedia('(max-width:700px)').matches;
 HOOKS.push(() => document.querySelectorAll('#bnav a').forEach(a => a.classList.toggle('on', a.dataset.t === tab)));
 addEventListener('hashchange', () => document.querySelectorAll('#bnav a').forEach(a => a.classList.toggle('on', a.dataset.t === tab)));
+/* Phone bottom bar: ONE row. Chat and Tasks are in it whenever the user may open them; two other screens fill the rest of the bar
+   (in the bar's order, EDP and Yamuna Ji included); every other screen and More are in More. The bar has as many columns as it
+   has buttons, so a label keeps its width at 360 px and 390 px. Runs after the tab gate (refresh) on every render. */
+const BN_OTHERS = 2;
+function bnFit() {
+  const bar = $('bnav'); if (!bar) return;
+  const eonOff = bar.classList.contains('eonOff'); let others = 0, shown = 0;
+  for (const a of bar.querySelectorAll('a[data-t]')) {
+    let show = !a.classList.contains('hide') && !(eonOff && a.hasAttribute('data-eon'));  // the tab gate and the EON links (hidden while EON is closed)
+    if (show && a.id !== 'bnChat' && a.id !== 'bnTasks') { if (others < BN_OTHERS) others++; else show = false; }
+    a.classList.toggle('bnOver', !show); if (show) shown++;
+  }
+  bar.style.gridTemplateColumns = `repeat(${shown + 1},minmax(0,1fr))`; // +1: More
+}
+HOOKS.push(bnFit); addEventListener('hashchange', bnFit); bnFit();
 /* v1212b: "More" opens a menu of every screen the user may open (large buttons), plus search, settings and sign out.
    On phones the top tab bar is hidden, so this is the way to the screens that are not in the bottom bar. */
 const MN_IC = { dashboard: '⌂', overview: '▦', orders: '◫', reports: '📊', store: '🧵', returns: '↩', finance: '₹', admin: '🛠' };
