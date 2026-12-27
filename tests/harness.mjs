@@ -28,6 +28,7 @@ export function makeDb() {
   db.exec(readFileSync(path.join(root, 'schema-chat-f.sql'), 'utf8')); // team chat: one message per device message id
   db.exec(readFileSync(path.join(root, 'schema-chat-h.sql'), 'utf8')); // chat h: earlier messages hidden from a person added (again)
   db.exec(readFileSync(path.join(root, 'schema-writeids.sql'), 'utf8')); // T57: request ids of saves
+  db.exec(readFileSync(path.join(root, 'schema-tasks.sql'), 'utf8')); // Tasks, and the link to chat task cards (a chat card makes a Tasks item)
   return {
     raw: db,
     prepare: sql => new Stmt(db, sql),

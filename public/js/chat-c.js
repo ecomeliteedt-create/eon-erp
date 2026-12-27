@@ -28,7 +28,7 @@ TC_KIND.task = {
   html(c, m) {
     const t = m.meta || {}, done = t.st === 'done', x = t.st === 'x';
     return `<div class="tccard tcct${done ? ' done' : ''}${x ? ' x' : ''}">${tccChk(done, !x && !m.pend && (m.u === TC.me || t.to === TC.me || tccBoss(c)))}<div class="tccb"><small class="tcck">${x ? 'Task cancelled' : done ? 'Task done' : 'Task'}</small><b class="tcctt" data-noi18n>${esc(t.title || m.t)}</b>`
-      + `<small class="tccm"><span>For</span> ${tccName(c, t.to)}${t.due && !x ? ' · ' + tccDue(t) : ''}</small>${done && t.db ? `<small class="tccm"><span>Done by</span> ${tccName(c, t.db)}</small>` : ''}</div></div>`;
+      + `<small class="tccm"><span>For</span> ${tccName(c, t.to)}${t.due && !x ? ' · ' + tccDue(t) : ''}</small>${done && t.db ? `<small class="tccm"><span>Done by</span> ${tccName(c, t.db)}</small>` : ''}${t.tk && !m.pend && (m.u === TC.me || t.to === TC.me) ? `<button type="button" class="tccvw" data-tcc="tk" data-id="${esc(t.tk)}">Open in Tasks</button>` : ''}</div></div>`; // fix-chat-task-link: the task's item in Tasks (its creator and its assignee see it there)
   }
 };
 const tccCount = p => { const v = p.votes || {}, who = Object.keys(v); return { who, n: (p.opts || []).map((_, i) => who.filter(u => Array.isArray(v[u]) && v[u].includes(i)).length), mine: Array.isArray(v[TC.me]) ? v[TC.me] : [] }; };
@@ -75,6 +75,7 @@ $('tcMsgs').addEventListener('click', e => {
   const k = b.dataset.tcc;
   if (k === 'done' || k === 'open') tccSet(m.id, { do: k });
   else if (k === 'vote') tccVote(c, m, +b.dataset.i);
+  else if (k === 'tk') location.hash = 'tasks/' + b.dataset.id; // the Tasks item of this card (the Tasks screen opens it)
   else if (k === 'votes') { TCC.vid = m.id; $('tccVotesBody').innerHTML = ''; tccDrawVotes(c, m); $('tccVotesDlg').showModal(); }
 }, true);
 TC_ACT.push({ id: 'cmk', label: () => '☑ Make a task', show: (c, m) => !tcdRO(c) && !m.pend && !m.del && (m.kind || 'text') === 'text' && !!(m.t || m.img), run: (c, m) => tccForm({ k: 'task', c: c.id, re: m, title: tccOne(m.t).slice(0, TCC_TITLE) }) });
