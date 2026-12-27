@@ -572,7 +572,7 @@
               <button data-act="xls">Export Excel</button>
             </div>
           </div>
-          <div class="fintbl">${YJ.table('fin', cols, tableRows, { max: '62vh', empty: 'No rolls match the filter. Rolls come in from Checking, Job Receive and Sale Return.' })}</div>
+          <div class="fintbl">${YJ.table('fin', cols, tableRows, { max: '62vh', pager: YJ.pagerOf(st), empty: 'No rolls match the filter. Rolls come in from Checking, Job Receive and Sale Return.' })}</div>
         </div>`;
       }
 

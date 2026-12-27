@@ -263,6 +263,8 @@
     const goEl = t.closest('[data-go]');
     if (goEl) { e.preventDefault(); const d = goEl.closest('dialog.yjdlg'); if (d) d.close(); YJ.go(goEl.dataset.go); return; }
     if (t.closest('dialog.yjdlg')) return; // the rest is for the screen; a popup handles its own clicks (YJ.dialog)
+    const pgn = t.closest('[data-pgnav]');
+    if (pgn && cur) { const tb = YJ._tables[pgn.dataset.tbl], P = tb && tb.opts.pager; if (P) { P.pg = (P.pg || 1) + (+pgn.dataset.pgnav); redraw(); } return; }
     const sort = t.closest('th[data-sort]');
     if (sort) { const id = sort.dataset.tbl, k = sort.dataset.sort, c0 = YJ._sort[id]; YJ._sort[id] = { k, d: c0 && c0.k === k && c0.d === 'asc' ? 'desc' : 'asc' }; redraw(); return; }
     const seg = t.closest('[data-seg],[data-chip]');
@@ -275,6 +277,8 @@
   // something typed or chosen on the screen itself (not in a search box): newer data must not wipe it
   const mark = e => { if (cur && cur.ctx.el.contains(e.target) && !(e.target.matches && e.target.matches('[data-search]'))) touched = true; };
   document.addEventListener('input', mark, true); document.addEventListener('change', mark, true);
+  // rows a page (200 / 500): back to page 1 with the new size
+  document.addEventListener('change', e => { const ps = e.target.matches && e.target.matches('[data-pgsize]') ? e.target : null; if (!ps || !cur) return; const tb = YJ._tables[ps.dataset.tbl], P = tb && tb.opts.pager; if (P) { P.ps = +ps.value === 500 ? 500 : 200; P.pg = 1; redraw(); } });
   document.addEventListener('input', e => { const s = e.target.closest && e.target.closest('#v-yamuna [data-search]'); if (s && cur) { cur.ctx.state[s.dataset.search] = s.value; redraw(); } });
   document.addEventListener('keydown', e => {
     if (!inYj(e.target)) return;

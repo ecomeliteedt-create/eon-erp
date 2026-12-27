@@ -150,12 +150,14 @@
   let tableNo = 0;
   YJ.tableFirst = 200; YJ.tablePart = 400;
   // the rest of a long table: added to the table it belongs to (if that table is still on the screen), a part at a time
-  function moreRows(id, tk, rows, rowHtml, from) {
+  function moreRows(id, tk, rows, rowHtml, from, end) {
     const box = document.querySelector('.yjtbl[data-yjt="' + tk + '"]'), tb = box && box.querySelector('tbody'); if (!tb) return;
-    const to = Math.min(rows.length, from + YJ.tablePart); let h = ''; for (let i = from; i < to; i++) h += rowHtml(rows[i], i);
+    const to = Math.min(end, from + YJ.tablePart); let h = ''; for (let i = from; i < to; i++) h += rowHtml(rows[i], i);
     tb.insertAdjacentHTML('beforeend', h);
-    if (to < rows.length) setTimeout(() => moreRows(id, tk, rows, rowHtml, to), 0); else box.removeAttribute('data-more');
+    if (to < end) setTimeout(() => moreRows(id, tk, rows, rowHtml, to, end), 0); else box.removeAttribute('data-more');
   }
+  // the screen's own page state: { pg: page (from 1), ps: rows a page (200 or 500) }; kept on the screen's state so a redraw keeps the page
+  YJ.pagerOf = st => st.pgr || (st.pgr = { pg: 1, ps: 200 });
   YJ.table = function (id, cols, rows, opts) {
     opts = opts || {};
     cols = cols.filter(c => !c.money || YJ.canMoney());
@@ -168,12 +170,22 @@
     const rowHtml = (r, i) => `<tr${r.cls ? ` class="${esc(r.cls)}"` : ''}${opts.onRow ? ` data-row="${i}" data-tbl="${esc(id)}" tabindex="0"` : ''}>${cols.map(c => `<td class="${c.n ? 'n' : ''}${c.c ? ' c' : ''}">${c.r(r)}</td>`).join('')}</tr>`;
     // a long list: the first rows are drawn at once and the rest are added right after, in parts, so the screen shows without a wait
     // (the same rows in the same order; sorting, search, totals and exports use the full list from the start)
-    const tk = ++tableNo, first = rs2.length > YJ.tableFirst ? YJ.tableFirst : rs2.length;
-    const body = rs2.slice(0, first).map(rowHtml).join('');
-    if (first < rs2.length) setTimeout(() => moreRows(id, tk, rs2, rowHtml, first), 0);
-    const empty = rs2.length ? '' : `<tr><td colspan="${cols.length}" class="c note">${esc(opts.empty || 'No rows match the filter.')}</td></tr>`;
-    const foot = opts.foot && rs2.length ? `<tfoot><tr>${cols.map((c, i) => `<td class="${c.n ? 'n' : ''}">${opts.foot[i] == null ? '' : opts.foot[i]}</td>`).join('')}</tr></tfoot>` : '';
-    return `<div class="scroll yjtbl${opts.dense ? ' dense' : ''}" tabindex="0" data-yjt="${tk}"${first < rs2.length ? ' data-more="1"' : ''} style="max-height:${opts.max || '62vh'}"><table><thead><tr>${head}</tr></thead><tbody>${body}${empty}</tbody>${foot}</table></div>`;
+    // opts.pager (YJ.pagerOf(st)): only the rows of the page are drawn; the totals, export (YJ.tableData) and row numbers use the full list
+    const P = opts.pager || null, n = rs2.length, size = P && P.ps === 500 ? 500 : 200;
+    let from = 0, end = n, pager = '';
+    if (P) {
+      if (P.n !== n) { P.pg = 1; P.n = n; }   // a different list (filter, search, period): back to page 1
+      const pages = Math.max(1, Math.ceil(n / size));
+      P.pg = Math.min(Math.max(1, P.pg || 1), pages);
+      from = (P.pg - 1) * size; end = Math.min(n, from + size);
+      if (n > 200) pager = `<div class="yjpager"><span>Rows ${n ? from + 1 : 0}–${end} of ${n}</span> · <button type="button" data-pgnav="-1" data-tbl="${esc(id)}" ${P.pg <= 1 ? 'disabled' : ''}>Previous</button> <button type="button" data-pgnav="1" data-tbl="${esc(id)}" ${P.pg >= pages ? 'disabled' : ''}>Next</button> <label>Rows a page <select data-pgsize data-tbl="${esc(id)}">${[200, 500].map(v => `<option value="${v}" ${size === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>`;
+    }
+    const tk = ++tableNo, first = end - from > YJ.tableFirst ? from + YJ.tableFirst : end;
+    const body = rs2.slice(from, first).map((r, k) => rowHtml(r, from + k)).join('');
+    if (first < end) setTimeout(() => moreRows(id, tk, rs2, rowHtml, first, end), 0);
+    const empty = n ? '' : `<tr><td colspan="${cols.length}" class="c note">${esc(opts.empty || 'No rows match the filter.')}</td></tr>`;
+    const foot = opts.foot && n ? `<tfoot><tr>${cols.map((c, i) => `<td class="${c.n ? 'n' : ''}">${opts.foot[i] == null ? '' : opts.foot[i]}</td>`).join('')}</tr></tfoot>` : '';
+    return `<div class="scroll yjtbl${opts.dense ? ' dense' : ''}" tabindex="0" data-yjt="${tk}"${first < end ? ' data-more="1"' : ''} style="max-height:${opts.max || '62vh'}"><table><thead><tr>${head}</tr></thead><tbody>${body}${empty}</tbody>${foot}</table></div>${pager}`;
   };
   YJ._tables = TABLES; YJ._sort = SORT;
   // the rows of a drawn table as plain text, in the order shown: YJ.tableData('grey') -> { head: [...], body: [[...], ...] }

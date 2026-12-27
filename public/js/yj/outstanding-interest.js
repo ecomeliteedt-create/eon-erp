@@ -209,7 +209,7 @@
       ];
       if (!isR) cols.push({ k: 'ms', l: 'MSME 45 days / 180 days', v: r => r.days, r: msmeMark });
       cols.push({ k: 'act', l: '', x: false, r: r => rowActs(r, st.side) });
-      table = YJ.table('od-bill', cols, rows, { empty: 'No bill matches this filter.' });
+      table = YJ.table('od-bill', cols, rows, { empty: 'No bill matches this filter.', pager: YJ.pagerOf(st) });
       foot = totalsBar(rows, dn, true, isR);
       note = isR
         ? `Due date = bill date + धारा days. Interest = overdue amount × (monthly % ÷ 30) × days after due date, counted again on each part payment. Ageing counts days from the bill date. Interest debit notes are shown but are not overdue bills.`
