@@ -1371,7 +1371,7 @@ async function chatPeople(env) {
   const RD = {}, out = {};
   for (const r of roles) try { RD[r.id] = JSON.parse(r.data); } catch (e) {}
   for (const r of ops) { let o; try { o = JSON.parse(r.data); } catch (e) { continue; }
-    if (!o || o.active === false || o.active === 0) continue; // CT5: active 0 (numeric, as the ops rows often hold it) is deactivated too
+    if (!o || o.active === false || o.active === 0 || o.active === 'false' || o.removed) continue; // CT5: active 0 (numeric, as the ops rows often hold it) is deactivated too; F04-003: a removed user, and the text 'false'
     const RO = rightsOf(o, RD[o.role || 'staff'] || null); if (levelOf(o) === 'admin' || ((RO.R.chat || '').includes('v') && cosOf(o, RO.R, levelOf(o)).has('chat'))) out[r.id] = String(o.name || ''); }
   return out;
 }
@@ -1402,6 +1402,7 @@ const CHAT_UID_OK = `(SELECT ?2 WHERE (SELECT COUNT(*) FROM chat_msgs WHERE uid 
 // after the members' rows are marked as gone. A closed poll keeps its final result.
 const CHAT_POLL_OPEN = "kind = 'poll' AND del = 0 AND COALESCE(json_extract(meta, '$.closed'), 1) = 0";
 const chatVotesGone = (env, c, ids) => [
+  env.DB.prepare('DELETE FROM chat_reacts WHERE chat = ?1 AND uid IN (SELECT value FROM json_each(?2))').bind(c, ids), // F02-004: their reactions go too
   env.DB.prepare(`UPDATE chat_msgs SET meta = json_set(meta, '$.votes', json((SELECT COALESCE(json_group_object(v.uid, json(v.opts)), '{}') FROM chat_votes v WHERE v.msg = chat_msgs.id AND v.uid IN (SELECT uid FROM chat_members WHERE chat = ?1 AND gone = 0)))),
     ver = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND ${CHAT_POLL_OPEN} AND id IN (SELECT msg FROM chat_votes WHERE chat = ?1 AND uid IN (SELECT value FROM json_each(?2)))`).bind(c, ids),
   env.DB.prepare(`DELETE FROM chat_votes WHERE chat = ?1 AND uid IN (SELECT value FROM json_each(?2)) AND msg IN (SELECT id FROM chat_msgs WHERE chat = ?1 AND ${CHAT_POLL_OPEN})`).bind(c, ids)];
@@ -1464,7 +1465,19 @@ const chatImgOk = s => { const i = s.indexOf(','), mime = s.slice(5, i).split(';
   if (mime === 'image/png') return h.startsWith('\x89PNG\r\n\x1a\n');
   if (mime === 'image/webp') return h.startsWith('RIFF') && h.slice(8, 12) === 'WEBP';
   return false; };
+// F01-001 / F06-001 / F06-002: a sender's own message moves the sender's read mark up to it ONLY when nothing from others is unread
+// (the same guard as the forward path). Otherwise the mark stays, so the sender does not read messages they never opened.
+const CHAT_SENDER_SEEN = 'UPDATE chat_members SET seen = (SELECT last FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND uid = ?2 AND NOT EXISTS (SELECT 1 FROM chat_msgs x WHERE x.chat = ?1 AND x.id > chat_members.seen AND x.uid != ?2 AND x.del = 0 AND ' + chatVis('x', '?2') + ')';
+// F02-002: the bytes of a file or voice note are removed when its message is not saved, so a refused send uses no upload slot.
 async function chatSend(u, env, b) {
+  const track = {}; let res;
+  try { res = await chatSendRun(u, env, b, track); }
+  catch (e) { await chataDropOrphan(env, track.fid); throw e; }
+  await chataDropOrphan(env, track.fid); // a file that is referenced by a saved message stays; any other piece goes
+  return res;
+}
+const chataDropOrphan = (env, fid) => fid ? env.DB.prepare("DELETE FROM chat_files WHERE fid = ?1 AND NOT EXISTS (SELECT 1 FROM chat_msgs m WHERE m.kind IN ('file','voice') AND json_extract(m.meta,'$.fid') = ?1)").bind(fid).run() : null;
+async function chatSendRun(u, env, b, track) {
   const room = await chatRoom(env, u, b.c); if (!room) return chatGone();
   let text = typeof b.text === 'string' ? b.text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim() : '';
   if (b.text != null && typeof b.text !== 'string') return fail(400, 'invalid_argument', 'Bad message');
@@ -1478,6 +1491,7 @@ async function chatSend(u, env, b) {
   const one = id => env.DB.prepare(CHAT_MSG('?2') + ' WHERE m.id = ?1').bind(id, u.op).first();
   if (cid) { const had = await env.DB.prepare('SELECT id FROM chat_msgs WHERE chat = ? AND uid = ? AND cid = ?').bind(room.id, u.op, cid).first(); if (had) return json({ ok: true, msg: chatMsg(await one(had.id)) }); }
   if (kind !== 'text') { const r = await CHAT_KINDS[kind](u, env, room, b); if (!r || r.err) return fail(400, 'invalid_argument', (r && r.err) || 'Bad message');
+    if (r.meta && typeof r.meta.fid === 'string') track.fid = r.meta.fid;
     text = String(r.text || '').slice(0, CHAT_TEXT); meta = JSON.stringify(r.meta ?? null); if (meta.length > CHAT_META) return fail(413, 'too_large', 'The message is too large'); }
   else if (!text && !img) return fail(400, 'invalid_argument', 'Write a message');
   if (kind === 'text') for (const f of CHAT_TEXT_META) { const r = await f(u, env, room, b, text); if (r && r.err) return fail(400, 'invalid_argument', r.err); if (r && r.meta) meta = JSON.stringify({ ...(chatMeta(meta) || {}), ...r.meta }); } // chat b (base change): a text message may carry checked extras (mentions)
@@ -1490,7 +1504,7 @@ async function chatSend(u, env, b) {
   const st = [chatBump(env, room.id),
     env.DB.prepare(`INSERT INTO chat_msgs (chat, uid, at, body, img, re, ver, cid, kind, meta) VALUES ((SELECT chat FROM chat_members WHERE chat = ?1 AND uid = ?2 AND gone = 0), ${CHAT_UID_OK}, ?3, ?4, ?5, ?6, (SELECT ver FROM chat_rooms WHERE id = ?1), ?7, ?8, ?9)`).bind(room.id, u.op, now, text, img ? 1 : 0, re, cid, kind, meta), // still a member and under the per-minute limits at the moment of saving, or the whole batch fails (chat and uid are NOT NULL)
     env.DB.prepare('UPDATE chat_rooms SET last = (SELECT MAX(id) FROM chat_msgs WHERE chat = ?1) WHERE id = ?1').bind(room.id),
-    env.DB.prepare('UPDATE chat_members SET seen = (SELECT last FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND uid = ?2').bind(room.id, u.op)]; // the sender has read up to their own message
+    env.DB.prepare(CHAT_SENDER_SEEN).bind(room.id, u.op)]; // the sender has read up to their own message, only when nothing of others is unread (F01-001)
   if (img) st.push(env.DB.prepare('INSERT INTO chat_imgs (msg, chat, data) SELECT last, id, ?2 FROM chat_rooms WHERE id = ?1').bind(room.id, img));
   st.push(env.DB.prepare('SELECT last FROM chat_rooms WHERE id = ?').bind(room.id));
   let res; try { res = await env.DB.batch(st); }
@@ -1524,7 +1538,7 @@ async function chatDel(u, env, b) {
   if (!m) return fail(404, 'not_found', 'Message not found');
   // an admin who is a member of a group may remove any message in it (moderation); the chat is kept as the group it is
   if (m.uid !== u.op && !(u.level === 'admin' && x.room && x.room.kind === 'g')) return fail(403, 'permission_denied', 'You can delete only your own messages');
-  if (!m.del) await env.DB.batch([chatBump(env, m.chat), env.DB.prepare('UPDATE chat_msgs SET del = 1, body = NULL, meta = NULL, img = 0, ver = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE id = ?2').bind(m.chat, n), env.DB.prepare('DELETE FROM chat_imgs WHERE msg = ?').bind(n),
+  if (!m.del) await env.DB.batch([chatBump(env, m.chat), env.DB.prepare('UPDATE chat_msgs SET del = 1, body = NULL, meta = NULL, ver = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE id = ?2').bind(m.chat, n), env.DB.prepare('DELETE FROM chat_imgs WHERE msg = ?').bind(n),
     // CT11: the chat's newest pointer must not stay on the deleted message (the list would show "message deleted" for ever)
     env.DB.prepare('UPDATE chat_rooms SET last = COALESCE((SELECT MAX(id) FROM chat_msgs WHERE chat = ?1 AND del = 0), 0) WHERE id = ?1 AND last = ?2').bind(m.chat, n),
     // CT10: what the message kept (reactions, pin, task, poll votes) goes in the same batch as the delete, not after it
@@ -1557,8 +1571,11 @@ async function chatGroup(u, env, b) {
   return json({ ok: true, c: id });
 }
 // Rename, add or remove members: the group's creator, or an app admin who is a member of it.
+// F04-002: a group whose owner is paused or deleted goes to the next eligible member (the same rule as chatHeir), before the owner check.
+const chatHeirIdle = (env, c) => env.DB.prepare("UPDATE chat_rooms SET by = COALESCE((SELECT uid FROM chat_members WHERE chat = ?1 AND gone = 0 ORDER BY " + CHAT_HEIR_RANK + " DESC, at, uid LIMIT 1), by) WHERE id = ?1 AND EXISTS (SELECT 1 FROM docs d WHERE d.col = 'ops' AND d.id = chat_rooms.by AND (d.deleted = 1 OR COALESCE(json_extract(d.data, '$.active'), 1) IN (0, 'false')))").bind(c);
 async function chatEdit(u, env, b) {
-  const room = await chatRoom(env, u, b.c); if (!room) return chatGone();
+  let room = await chatRoom(env, u, b.c); if (!room) return chatGone();
+  await chatHeirIdle(env, room.id).run(); room = await chatRoom(env, u, b.c) || room; // F04-002
   if (!(await chatbRate(env, u, 'edit', CHATB_EDIT_PER_MIN))) return chatbBusy(); // CT73
   if (room.kind !== 'g') return fail(400, 'invalid_argument', 'Only a group can be changed');
   if (room.by !== u.op && u.level !== 'admin') return fail(403, 'permission_denied', 'Only the person who made the group, or an admin in it, can change it');
@@ -1639,7 +1656,7 @@ async function chataStore(u, env, room, b, kind) {
   const now = Date.now(), c = await env.DB.prepare("SELECT SUM(at > ?2) AS m, SUM(at > ?2 AND kind IN ('file','voice')) AS fm, SUM(kind IN ('file','voice')) AS fd FROM chat_msgs WHERE uid = ?1 AND at > ?3").bind(u.op, now - 60000, now - 86400000).first();
   if ((c.m || 0) >= CHAT_PER_MIN || (c.fm || 0) >= CHATA_PER_MIN) return { err: 'Too many files in a short time. Wait a minute and try again.' };
   if ((c.fd || 0) >= CHATA_PER_DAY) return { err: 'You have sent ' + CHATA_PER_DAY + ' files today. Try again tomorrow.' };
-  if (b.re != null && !(await chatReOk(env, u, room.id, b.re))) return { err: 'The message you reply to is not in this chat' };
+  if (b.re != null && !(await chatReOk(env, u, room.id, b.re, true))) return { err: 'The message you reply to is not in this chat' }; // F01-002: a deleted message cannot be answered, checked before any bytes are kept
   const fid = chatNew();
   // pieces that no message points to (a send that failed half way, a deleted message) are cleared, an hour old at least
   await env.DB.prepare("DELETE FROM chat_files WHERE at < ? AND NOT EXISTS (SELECT 1 FROM chat_msgs m WHERE m.kind IN ('file','voice') AND json_extract(m.meta,'$.fid') = chat_files.fid)").bind(now - 3600000).run();
@@ -1693,11 +1710,15 @@ const CHAT_TEXT_META = [], CHAT_AT_END = '(?![\\p{L}\\p{M}\\p{N}_])'; // CT87
 const CHATB_EDIT_PER_MIN = 30, CHATB_OPEN_PER_MIN = 60, CHATB_DSEARCH_PER_MIN = 120; // CT73
 const CHATB_EMOJI = ['👍', '✅', '❤️', '😂', '🙏', '❗'], CHATB_PINS = 5, CHATB_AT = 20, CHATB_REACT_PER_MIN = 40, CHATB_PIN_PER_MIN = 20, CHATB_FWD_TO = 5, CHATB_RX_SPAN = 400;
 // At most `max` of action k per user per minute: true = allowed (and counted).
+// F02-006: a sliding minute: this minute's count plus the part of the last minute that is still in the last 60 seconds (not a clock minute,
+// which let twice the limit through around the minute boundary).
 async function chatbRate(env, u, k, max) {
-  const slot = Math.floor(Date.now() / 60000);
+  const now = Date.now(), slot = Math.floor(now / 60000);
   const res = await env.DB.batch([env.DB.prepare('DELETE FROM chat_rate WHERE uid = ? AND slot < ?').bind(u.op, slot - 2),
-    env.DB.prepare('INSERT INTO chat_rate (uid, k, slot, n) VALUES (?, ?, ?, 1) ON CONFLICT(uid, k, slot) DO UPDATE SET n = n + 1 RETURNING n').bind(u.op, k, slot)]);
-  return ((res[1].results[0] || {}).n || 1) <= max;
+    env.DB.prepare('INSERT INTO chat_rate (uid, k, slot, n) VALUES (?, ?, ?, 1) ON CONFLICT(uid, k, slot) DO UPDATE SET n = n + 1 RETURNING n').bind(u.op, k, slot),
+    env.DB.prepare('SELECT n FROM chat_rate WHERE uid = ? AND k = ? AND slot = ?').bind(u.op, k, slot - 1)]);
+  const cur = (res[1].results[0] || {}).n || 1, prev = (res[2].results[0] || {}).n || 0;
+  return cur + prev * (1 - (now % 60000) / 60000) <= max;
 }
 const chatbBusy = () => fail(429, 'rate_limited', 'Too many in a short time. Wait a minute and try again.');
 // Who may pin or unpin: in a group the person who looks after it or an app admin in it (the rule of chatEdit); in a chat of two, either person.
@@ -1762,7 +1783,9 @@ CHAT_POST.react = async (u, env, b) => {
 // POST /api/chat/pin { id, on }: pin or unpin a message (CHATB_PINS per chat at most).
 CHAT_POST.pin = async (u, env, b) => {
   const x = await chatOfMsg(env, u, b.id); if (!x) return fail(404, 'not_found', 'Message not found');
-  const { m, room } = x, on = b.on !== false && b.on !== 0;
+  const { m, room } = x; // F02-005: the flag is a real boolean (or 0 / 1); anything else is refused, not read as pin
+  if (b.on !== undefined && b.on !== true && b.on !== false && b.on !== 0 && b.on !== 1) return fail(400, 'invalid_argument', 'Bad request');
+  const on = b.on !== false && b.on !== 0;
   if (!chatbBoss(u, room)) return fail(403, 'permission_denied', 'Only the person who looks after the group, or an admin in it, can pin messages');
   if (on && m.del) return fail(404, 'not_found', 'Message not found');
   if (!(await chatbRate(env, u, 'pin', CHATB_PIN_PER_MIN))) return chatbBusy();
@@ -1771,7 +1794,7 @@ CHAT_POST.pin = async (u, env, b) => {
   if (had) return json({ ok: true, on: true });
   const res = await env.DB.batch([
     env.DB.prepare('DELETE FROM chat_pins WHERE chat = ?1 AND msg IN (SELECT id FROM chat_msgs WHERE chat = ?1 AND del = 1)').bind(room.id), // pins of messages deleted since
-    env.DB.prepare('INSERT OR IGNORE INTO chat_pins (chat, msg, by, at) SELECT ?1, ?2, ?3, ?4 WHERE (SELECT COUNT(*) FROM chat_pins WHERE chat = ?1) < ?5 AND EXISTS (SELECT 1 FROM chat_members WHERE chat = ?1 AND uid = ?3 AND gone = 0)').bind(room.id, m.id, u.op, Date.now(), CHATB_PINS), // CT64
+    env.DB.prepare('INSERT OR IGNORE INTO chat_pins (chat, msg, by, at) SELECT ?1, ?2, ?3, ?4 WHERE (SELECT COUNT(*) FROM chat_pins p JOIN chat_msgs x ON x.id = p.msg WHERE p.chat = ?1 AND ' + chatVis('x', '?3') + ') < ?5 AND EXISTS (SELECT 1 FROM chat_members WHERE chat = ?1 AND uid = ?3 AND gone = 0)').bind(room.id, m.id, u.op, Date.now(), CHATB_PINS), // CT64
     env.DB.prepare(`UPDATE chat_rooms SET ver = ${CHAT_NEXT} WHERE id = ?1 AND EXISTS (SELECT 1 FROM chat_pins WHERE chat = ?1 AND msg = ?2)`).bind(room.id, m.id), // the bump only when the pin is there (the cap may have refused it)
     env.DB.prepare('SELECT 1 AS y FROM chat_pins WHERE chat = ? AND msg = ?').bind(room.id, m.id)]);
   if (!res[3].results.length) return fail(400, 'invalid_argument', 'A chat can have ' + CHATB_PINS + ' pinned messages at most. Unpin one first.');
@@ -1862,7 +1885,7 @@ async function chatcCard(u, env, room, b, kind, text, meta, more, guard = '1', r
   let res; try { res = await env.DB.batch([chatBump(env, room.id),
     env.DB.prepare('INSERT INTO chat_msgs (chat, uid, at, body, img, re, ver, cid, kind, meta) SELECT ?1, ?2, ?3, ?4, 0, ?5, (SELECT ver FROM chat_rooms WHERE id = ?1), ?6, ?7, ?8 WHERE EXISTS (SELECT 1 FROM chat_members WHERE chat = ?1 AND uid = ?2 AND gone = 0) AND (SELECT COUNT(*) FROM chat_msgs WHERE uid = ?2 AND at > ?9 - 60000) < ' + CHAT_PER_MIN + ' AND ' + guard).bind(room.id, u.op, now, text, re, cid, kind, JSON.stringify(meta), now), // CT9: membership and the per-minute limit are checked in the save itself
     env.DB.prepare('UPDATE chat_rooms SET last = (SELECT MAX(id) FROM chat_msgs WHERE chat = ?1) WHERE id = ?1').bind(room.id),
-    env.DB.prepare('UPDATE chat_members SET seen = (SELECT last FROM chat_rooms WHERE id = ?1) WHERE chat = ?1 AND uid = ?2').bind(room.id, u.op),
+    env.DB.prepare(CHAT_SENDER_SEEN).bind(room.id, u.op),
     ...more(now), env.DB.prepare('SELECT last FROM chat_rooms WHERE id = ?').bind(room.id)]); }
   catch (e) { // the same card arrived twice at the same moment (index chat_msgs_cid): nothing of this batch was saved; answer with the one that was
     const had = cid ? await env.DB.prepare('SELECT id FROM chat_msgs WHERE chat = ? AND uid = ? AND cid = ?').bind(room.id, u.op, cid).first() : null;
@@ -1873,7 +1896,8 @@ async function chatcCard(u, env, room, b, kind, text, meta, more, guard = '1', r
   const got = await chatcOne(env, u, res[res.length - 1].results[0].last);
   if (!got || got.uid !== u.op || got.at !== now) { // the card was not saved (membership or limit changed at that moment): say so, do not answer with another message
     if (!(await chatRoom(env, u, room.id))) return chatGone();
-    return fail(429, 'rate_limited', refused); }
+    const again = await env.DB.prepare('SELECT COUNT(*) AS n FROM chat_msgs WHERE uid = ? AND at > ?').bind(u.op, now - 60000).first();
+    return fail(429, 'rate_limited', again.n >= CHAT_PER_MIN ? 'Too many messages in a short time. Wait a minute and try again.' : refused); } // F03-002: the cap text only when the cap is the cause
   return json({ ok: true, msg: chatMsg(got) });
 }
 // The card's message takes the task's present state (and the chat's new change number), in the same batch as the change.
@@ -1891,7 +1915,7 @@ async function chatcTaskNew(u, env, b) {
   // CT82: the cap is counted in the same save as the card (a card that would make the chat go over it is not saved)
   const capOk = `(SELECT COUNT(*) FROM chat_tasks t JOIN chat_msgs x ON x.id = t.msg AND x.del = 0 WHERE t.chat = ?1 AND t.st = 'open') < ${CHATC.OPEN}`;
   return await chatcCard(u, env, room, b, 'task', title, { title, to: b.to, due, st: 'open', db: null, da: null }, now => [
-    env.DB.prepare("INSERT INTO chat_tasks (msg, chat, by, to_uid, title, due, st, at, ver) SELECT last, id, ?2, ?3, ?4, ?5, 'open', ?6, ver FROM chat_rooms WHERE id = ?1").bind(room.id, u.op, b.to, title, due, now)], capOk,
+    env.DB.prepare("INSERT INTO chat_tasks (msg, chat, by, to_uid, title, due, st, at, ver) SELECT last, id, ?2, ?3, ?4, ?5, 'open', ?6, ver FROM chat_rooms WHERE id = ?1 AND EXISTS (SELECT 1 FROM chat_msgs x WHERE x.id = chat_rooms.last AND x.kind = 'task' AND x.uid = ?2 AND x.at = ?6)").bind(room.id, u.op, b.to, title, due, now)], capOk, // F03-001: only for the card that was saved just now
     'This chat already has ' + CHATC.OPEN + ' open tasks. Finish or cancel some first.');
 }
 // Change a task. do: 'done' / 'open' (the assignee or the creator), 'edit' (title, to, due) / 'cancel' (the creator only).
@@ -1978,6 +2002,7 @@ async function chatcVote(u, env, b) {
 async function chatcPollClose(u, env, b) {
   const p = await chatcPoll(env, u, b.id); if (!p) return fail(404, 'not_found', 'Poll not found');
   if (p.m.uid !== u.op && !(await chatcKeeper(env, u, p.room))) return fail(403, 'permission_denied', 'Only the person who made the poll, or the group admin, can close it'); // CT7
+  if (!p.meta.closed) { const busy = await chatcBusy(env, u); if (busy) return busy; } // F03-003
   if (!p.meta.closed) await env.DB.batch([chatBump(env, p.m.chat), env.DB.prepare("UPDATE chat_msgs SET meta = json_set(meta, '$.closed', 1), ver = (SELECT ver FROM chat_rooms WHERE id = ?2) WHERE id = ?1 AND del = 0").bind(p.m.id, p.m.chat)]);
   return json({ ok: true, msg: chatMsg(await chatcOne(env, u, p.m.id)) });
 }
@@ -2049,10 +2074,12 @@ const chatdMayPost = async (env, u, c) => { if (u.level === 'admin') return true
   CHAT_POST.edit = async (u, env, b) => { const a = await chatdAnn(env, u, b.c);
     if (a && a.evr && ((Array.isArray(b.add) && b.add.length) || (Array.isArray(b.remove) && b.remove.length))) return fail(400, 'invalid_argument', 'This chat is for everyone: people are in it automatically');
     if (a && u.level !== 'admin') return fail(403, 'permission_denied', 'Only an admin can change an announcement chat'); // CT105
-    if (a && Array.isArray(b.remove) && b.remove.includes(a.by)) { const o = a.by === 'dev' ? { role: 'super' } : await opRow(env, a.by);
-      if (o && o.active !== false && o.active !== 0 && levelOf(o) === 'admin') return fail(400, 'invalid_argument', 'The person who looks after this announcement chat cannot be removed');
-      await env.DB.batch([chatBump(env, b.c), env.DB.prepare('UPDATE chat_rooms SET by = ?2 WHERE id = ?1').bind(b.c, u.op)]); } // CT105: no longer an admin: the admin who removes them looks after the chat from now on
-    return edit(u, env, b); };
+    const takeOver = a && Array.isArray(b.remove) && b.remove.includes(a.by);
+    if (takeOver) { const o = a.by === 'dev' ? { role: 'super' } : await opRow(env, a.by);
+      if (o && o.active !== false && o.active !== 0 && levelOf(o) === 'admin') return fail(400, 'invalid_argument', 'The person who looks after this announcement chat cannot be removed'); }
+    const r = await edit(u, env, b); // F04-001: the owner moves only when the edit itself is accepted
+    if (takeOver && r.status === 200) await env.DB.batch([chatBump(env, b.c), env.DB.prepare('UPDATE chat_rooms SET by = ?2 WHERE id = ?1').bind(b.c, u.op)]); // CT105: no longer an admin: the admin who removes them looks after the chat from now on
+    return r; };
   const pin = CHAT_POST.pin;
   CHAT_POST.pin = async (u, env, b) => { if (u.level !== 'admin') { const x = await chatOfMsg(env, u, b.id); if (x && await chatdAnn(env, u, x.m.chat)) return fail(403, 'permission_denied', 'Only an admin can pin messages in an announcement chat'); } return pin(u, env, b); };
 }
@@ -2093,20 +2120,27 @@ CHAT_EVENTS.push(async (u, env, x) => {
 // one ask is bounded whatever the size of the table, and a rare word costs several asks instead of one long one.
 const CHATD_WIN = 2000, CHATD_HITS = 30, CHATD_Q = 60;
 CHAT_GET.dsearch = async (u, env, url) => {
-  const q = String(url.searchParams.get('q') || '').replace(/\s+/g, ' ').trim().replace(/[A-Z]/g, c => c.toLowerCase());
+  // F06-003 / F06-004: the words are matched in JavaScript on the window: runs of spaces are one space, and the case is folded for every letter (SQL lower() is A-Z only)
+  const norm = v => String(v).replace(/\s+/g, ' ').toLowerCase();
+  const q = norm(url.searchParams.get('q') || '').trim();
   if (q.length < 2) return fail(400, 'invalid_argument', 'Type at least 2 letters');
   if (q.length > CHATD_Q) return fail(400, 'invalid_argument', 'Search for ' + CHATD_Q + ' letters at most');
   let top = chatInt(url.searchParams.get('before') || '0');
   if (top <= 0) top = (await env.DB.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS n FROM chat_msgs').first()).n;
   if (!(await chatbRate(env, u, 'dsearch', CHATB_DSEARCH_PER_MIN))) return chatbBusy(); // CT73
   const lo = Math.max(1, top - CHATD_WIN);
-  const { results } = await env.DB.prepare(`SELECT m.id, m.chat, m.uid, m.at, m.body FROM chat_msgs m JOIN chat_members mm ON mm.chat = m.chat AND mm.uid = ?1 AND mm.gone = 0
-    WHERE m.id >= ?2 AND m.id < ?3 AND m.del = 0 AND ${chatVis('m', '?1')} AND ((m.body IS NOT NULL AND instr(replace(replace(replace(lower(m.body), char(10), ' '), char(13), ' '), char(9), ' '), ?4) > 0)
-      OR (m.kind = 'file' AND instr(lower(json_extract(m.meta, '$.name')), ?4) > 0) OR (m.kind = 'poll' AND EXISTS (SELECT 1 FROM json_each(m.meta, '$.opts') o WHERE instr(lower(o.value), ?4) > 0))) ORDER BY m.id DESC LIMIT ?5`).bind(u.op, lo, top, q, CHATD_HITS + 1).all();
-  const full = results.length > CHATD_HITS, rows = results.slice(0, CHATD_HITS);
+  const { results: window } = await env.DB.prepare(`SELECT m.id, m.chat, m.uid, m.at, m.body, m.kind, m.meta FROM chat_msgs m JOIN chat_members mm ON mm.chat = m.chat AND mm.uid = ?1 AND mm.gone = 0
+    WHERE m.id >= ?2 AND m.id < ?3 AND m.del = 0 AND ${chatVis('m', '?1')} AND (m.body IS NOT NULL OR m.kind IN ('file', 'poll')) ORDER BY m.id DESC`).bind(u.op, lo, top).all();
+  const hitsAll = window.filter(r => {
+    if (r.body != null && norm(r.body).includes(q)) return true;
+    const mt = chatMeta(r.meta);
+    if (r.kind === 'file') return !!mt && typeof mt.name === 'string' && norm(mt.name).includes(q);
+    if (r.kind === 'poll') return !!mt && Array.isArray(mt.opts) && mt.opts.some(o => norm(o).includes(q));
+    return false; });
+  const full = hitsAll.length > CHATD_HITS, rows = hitsAll.slice(0, CHATD_HITS);
   const half = (s, i) => i > 0 && i < s.length && /[\ud800-\udbff]/.test(s[i - 1]) && /[\udc00-\udfff]/.test(s[i]); // i would cut an emoji (two code units) in two
-  const hits = rows.map(r => { const body = String(r.body), i = Math.max(0, body.replace(/[A-Z]/g, c => c.toLowerCase()).replace(/[\n\r\t]/g, ' ').indexOf(q)); let a = Math.max(0, i - 40), z = Math.min(body.length, i + q.length + 80); if (half(body, a)) a--; if (half(body, z)) z++;
-    return { id: r.id, c: r.chat, u: r.uid, at: r.at, s: (a ? '…' : '') + body.slice(a, z).replace(/\s+/g, ' ') + (z < body.length ? '…' : '') }; });
+  const hits = rows.map(r => { const nb = String(r.body == null ? '' : r.body).replace(/\s+/g, ' '), i = Math.max(0, norm(nb).indexOf(q)); let a = Math.max(0, i - 40), z = Math.min(nb.length, i + q.length + 80); if (half(nb, a)) a--; if (half(nb, z)) z++;
+    return { id: r.id, c: r.chat, u: r.uid, at: r.at, s: (a ? '…' : '') + nb.slice(a, z) + (z < nb.length ? '…' : '') }; });
   return json({ q, hits, next: full ? rows[rows.length - 1].id : lo > 1 ? lo : 0 });
 };
 // ---- end chat d ----
@@ -2146,8 +2180,8 @@ CHAT_POST.emute = async (u, env, b) => {
 // POST /api/chat/etyping { c, on: false to say "stopped" }: I am typing in this chat. The device sends it every 4 s at most while keys are pressed.
 CHAT_POST.etyping = async (u, env, b) => {
   const room = await chatRoom(env, u, b.c); if (!room) return chatGone();
-  if (!(await chatbRate(env, u, 'typ', 30))) return json({ ok: true }); // at most 30 typing notes a minute, on and off alike
   const now = Date.now(), on = b.on !== false && b.on !== 0, k = room.id + '|' + u.op, last = CHAT_E.typ.get(k) || 0;
+  if (on && !(await chatbRate(env, u, 'typ', 30))) return json({ ok: true }); // at most 30 typing notes a minute; "stopped" (F05-006) is never dropped by the limit
   if (on && now - last < CHAT_E.TYPE_GAP) return json({ ok: true }); // said a moment ago. CT22: "stopped" is always written: another instance may have started typing since this one last saw it
   if (CHAT_E.typ.size > 5000) CHAT_E.typ.clear(); CHAT_E.typ.set(k, on ? now : -1);
   await env.DB.prepare(`INSERT INTO chat_e_typing (chat, uid, at) VALUES (?1, ?2, ?3) ON CONFLICT(chat, uid) DO UPDATE SET at = excluded.at
@@ -2167,7 +2201,8 @@ const chatEMention = (meta, me) => { if (!meta || typeof meta !== 'object') retu
 const chatEEvents = async (u, env, x) => {
   try {
     const now = Date.now(), me = u.op, st = [], ev = [], live = x.live || [];
-    if (!x.bg && now - (CHAT_E.pres.get(me) || 0) >= CHAT_E.PRES) { if (CHAT_E.pres.size > 5000) CHAT_E.pres.clear(); CHAT_E.pres.set(me, now); // at most one presence write a minute per user; x.bg: a page that is not in front asks too (for pop-ups), and that is not "online"
+    const presDue = !x.bg && now - (CHAT_E.pres.get(me) || 0) >= CHAT_E.PRES; // at most one presence write a minute per user; x.bg: a page that is not in front asks too (for pop-ups), and that is not "online"
+    if (presDue) { // F05-010: the throttle is recorded after the batch below has saved it
       st.push(env.DB.prepare('INSERT INTO chat_e_pres (uid, at) VALUES (?1, ?2) ON CONFLICT(uid) DO UPDATE SET at = excluded.at WHERE excluded.at - chat_e_pres.at >= ?3').bind(me, now, CHAT_E.PRES - 5000)); }
     const i0 = st.length;
     // who is typing in a chat of mine (both of us members now)
@@ -2179,6 +2214,7 @@ const chatEEvents = async (u, env, x) => {
       st.push(env.DB.prepare('SELECT p.uid, p.at FROM chat_e_pres p WHERE p.uid != ?1 AND p.uid IN (SELECT m.uid FROM chat_members m WHERE m.gone = 0 AND m.chat IN (SELECT value FROM json_each(?2)))').bind(me, ids));
       st.push(env.DB.prepare('SELECT chat, until FROM chat_e_mute WHERE uid = ?1 AND chat IN (SELECT value FROM json_each(?2))').bind(me, ids)); }
     const res = await env.DB.batch(st), typ = res[i0].results.map(r => [r.chat, r.uid, r.at]), on = {};
+    if (presDue) { if (CHAT_E.pres.size > 5000) CHAT_E.pres.clear(); CHAT_E.pres.set(me, now); }
     for (const r of res[i0 + 1].results.concat(live.length ? res[i0 + 2].results : [])) on[r.uid] = r.at;
     if (!x.bg || typ.length || Object.keys(on).length) ev.push({ k: 'epres', now, on, typ }); // CT81
     const m = {}; if (live.length) for (const r of res[i0 + 3].results) if (r.until === 0 || r.until > now) m[r.chat] = r.until;
