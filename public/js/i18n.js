@@ -2216,6 +2216,10 @@
     "Enter sends. Shift+Enter makes a new line.|Enter से भेजें। Shift+Enter से नई पंक्ति।|Enter થી મોકલો. Shift+Enter થી નવી લીટી.",
     "No users yet. An admin adds users in Admin Panel → Users & PIN.|अभी कोई यूज़र नहीं। एडमिन, एडमिन पैनल → यूज़र और PIN में यूज़र जोड़ता है।|હજી કોઈ યુઝર નથી. એડમિન, એડમિન પેનલ → યુઝર અને PIN માં યુઝર ઉમેરે છે.",
     "There are more than 2,000 tasks: the oldest are not shown or counted here. Choose a project, or delete finished tasks.|2,000 से ज़्यादा टास्क हैं: सबसे पुराने यहाँ न दिखाए गए हैं न गिने गए हैं। कोई प्रोजेक्ट चुनें, या पूरे हो चुके टास्क हटाएँ।|2,000 થી વધુ ટાસ્ક છે: સૌથી જૂના અહીં બતાવ્યા કે ગણ્યા નથી. કોઈ પ્રોજેક્ટ પસંદ કરો, અથવા પૂરા થયેલા ટાસ્ક કાઢી નાખો.",
+    "Do not disturb|परेशान न करें|ખલેલ ન પાડો",
+    "Pop-up and bell alerts for Tasks stay off for you while this is on. The list and the overdue count still work.|जब तक यह चालू है, आपके लिए टास्क के पॉप-अप और घंटी के अलर्ट बंद रहेंगे। सूची और अतिदेय गिनती चलती रहेगी।|આ ચાલુ હોય ત્યાં સુધી તમારા માટે ટાસ્કના પોપ-અપ અને ઘંટીના એલર્ટ બંધ રહેશે. યાદી અને મુદત વીતેલી ગણતરી ચાલુ રહેશે.",
+    "Do not disturb is on for Tasks|टास्क के लिए परेशान न करें चालू है|ટાસ્ક માટે ખલેલ ન પાડો ચાલુ છે",
+    "Do not disturb is off|परेशान न करें बंद है|ખલેલ ન પાડો બંધ છે",
     "Choose a due date between 2020 and 2099|2020 और 2099 के बीच की नियत तारीख चुनें|2020 અને 2099 વચ્ચેની નિયત તારીખ પસંદ કરો"
   ].join("\n");
   const LANGS = ['hi', 'gu'], MAP = { hi: new Map(), gu: new Map() };

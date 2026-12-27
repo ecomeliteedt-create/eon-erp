@@ -109,6 +109,22 @@ function tkRail(C) {
     (canWrite ? `<button type="button" class="tk-add" id="tkNewProj">+ New project</button>` : '');
   $('tkProjSel').innerHTML = `<option value="">All projects</option>` + TK.projects.map(p => `<option value="${esc(p.id)}"${TK.proj === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('') + (canWrite ? '<option value="__new">+ New project…</option>' : '');
 }
+/* Do not disturb (owner, 26 Dec 2026): a per-person switch. It is kept on the person's own user record (ops field tkDnd, set
+   only by POST tasks/dnd). While it is on, that person gets no Tasks pop-up or bell alert; the list and the overdue count still work.
+   tkAlertOn(uid) is the check every Tasks alert must pass before it is shown or queued for that person. */
+const tkDndOn = uid => { const o = typeof D === 'object' && D && D.ops && uid ? D.ops[uid] : null; return !!o && o.tkDnd === true; };
+const tkAlertOn = uid => !!uid && !tkDndOn(uid);
+function tkDndDraw() {
+  const b = $('tkDnd'); if (!b) return;
+  const on = tkDndOn(tkMe()); b.setAttribute('aria-checked', String(on)); b.classList.toggle('on', on);
+}
+async function tkDndSet(on) {
+  const me = tkMe(); if (!me || !D.ops || !D.ops[me]) return;
+  const prev = !!D.ops[me].tkDnd;
+  D.ops[me] = { ...D.ops[me], tkDnd: on }; tkDndDraw(); // shown at once; put back if the server refuses
+  try { await tkPost('dnd', { on }); toast(on ? 'Do not disturb is on for Tasks' : 'Do not disturb is off'); }
+  catch (e) { D.ops[me] = { ...D.ops[me], tkDnd: prev }; tkDndDraw(); toast(tkErr(e)); }
+}
 function tkDraw() {
   if (TK.who && tkMe() && TK.who !== tkMe()) { // CT1: another person is signed in on this tab: the last person's tasks are not shown to them
     TK.all = []; TK.every = null; TK.list = []; TK.projects = []; TK.people = null; TK.peopleAt = 0; TK.det = null; TK.open = ''; TK.ready = false; TK.err = ''; TK.nw = null; TK.who = ''; TK.shown = ''; tkLoad(true); }
@@ -225,7 +241,7 @@ async function tkNewSave(e) { e.preventDefault(); tkMicStop(true); const n = TK.
   catch (x) { $('tkNErr').textContent = tkErr(x); } finally { btn.disabled = false; } }
 
 /* ---------- entry points and handlers ---------- */
-VIEWS.tasks = () => { if (!TK.ready && !TK.busy) tkLoad(); else tkDraw(); };
+VIEWS.tasks = () => { tkDndDraw(); if (!TK.ready && !TK.busy) tkLoad(); else tkDraw(); }; // the switch shows its saved state on every visit
 function tkNewProject() { askName('New project name').then(async n => { n = String(n || '').replace(/\s+/g, ' ').trim(); if (!n) return;
   try { const j = await tkPost('project', { name: n }); if (j && j.project) { TK.proj = j.project.id; } toast(j && j.existed ? 'That project is already there' : 'Project added'); /* CT91: the same name made before is not called added again */ await tkLoad(true); } catch (e) { toast(tkErr(e)); } }); }
 function tkDetOp(el) { /* detail changes: a single field each */
@@ -291,6 +307,7 @@ function tkDetOp(el) { /* detail changes: a single field each */
   { const L = $('tkPplList'), q = document.createElement('input'); q.type = 'search'; q.id = 'tkPplQ'; q.placeholder = 'Search people'; q.setAttribute('aria-label', 'Search people'); q.autocomplete = 'off'; L.before(q);  // CT102: a search box above the people
     q.addEventListener('input', () => { const s = q.value.trim().toLowerCase(); [...L.children].forEach(l => { l.hidden = !!s && !(l.textContent || '').toLowerCase().includes(s); }); });
     L.addEventListener('change', e => { if (e.target.checked && L.querySelectorAll('input:checked').length > 20) { e.target.checked = false; toast('A task can have 20 people at most.'); } }); } // CT102: the same 20 as the server
+  $('tkDnd').addEventListener('click', () => tkDndSet(!tkDndOn(tkMe())));
   $('tkNewDlg').addEventListener('click', e => { if (e.target === $('tkNewDlg')) { $('tkNewDlg').close(); TK.nw = null; } });
   $('tkNewDlg').addEventListener('close', () => { tkMicStop(true); TK.nw = null; });
   $('tkNewDlg').addEventListener('change', e => { if (e.target.id !== 'tkMicLang') return; try { localStorage.setItem('tkMicLang', e.target.value); } catch (x) { /* kept for this visit only */ } tkMicStop(true); }); // the speaking language is remembered on this device // Escape closes it too: the draft is not kept
