@@ -1143,6 +1143,7 @@ button.tccchk:hover::before{box-shadow:0 0 0 4px color-mix(in srgb,var(--ind) 18
 /* chat all: the parts together (js/chat-all.js) */
 /* the chat list: Tasks and "Search in messages" share the second row */
 .tcdsr{display:flex;gap:8px;flex-wrap:wrap}.tcdsr button,.tcdsr #tccTasks{flex:1 1 auto;width:auto;min-height:40px;padding:4px 10px;justify-content:center;text-align:center;font-weight:500;color:var(--mute);background:var(--soft);white-space:nowrap}.tcdsr #tccTasks{color:var(--ink)}
+.tcdfl{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:8px 0}.tcdfl label{display:grid;gap:2px;min-width:0;flex:1 1 150px;font-size:12px;color:var(--mute)}.tcdfl select,.tcdfl input{width:100%;min-width:0;min-height:40px;box-sizing:border-box}.tcdfl button{flex:0 0 auto;min-height:40px;padding:4px 12px;color:var(--mute);background:var(--soft)}
 .tclh input{min-width:0}
 /* the open chat's header: one line under the name (typing, else announcements, else online / members) */
 .tchh,.tcht{min-width:0}.tch>.ib,.tchb{flex:none}.tcht:has(.tcdsub) small[data-noi18n],.tcht.tcehas .tcdsub{display:none}

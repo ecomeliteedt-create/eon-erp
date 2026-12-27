@@ -2091,20 +2091,35 @@ CHAT_EVENTS.push(async (u, env, x) => {
 // and keeps those of chats I am a member of whose text holds the words; `next` is where the following ask goes on. So the work of
 // one ask is bounded whatever the size of the table, and a rare word costs several asks instead of one long one.
 const CHATD_WIN = 2000, CHATD_HITS = 30, CHATD_Q = 60;
+// Search filters (CT-search): who = a sender's id; from / to = days in India time (YYYY-MM-DD, both days included). A bad value gives a message
+// (string); no filter gives who '', from -1, to -1. A day starts at IST midnight (the app's usual +5:30), so the day of a message is its IST day.
+const chatdDay = s => { if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null; const t = Date.parse(s + 'T00:00:00Z') - 19800000; return isNaN(t) || new Date(t + 19800000).toISOString().slice(0, 10) !== s ? null : t; };
+function chatdFilters(url) {
+  const who = String(url.searchParams.get('who') || '').trim(), fr = String(url.searchParams.get('from') || '').trim(), to = String(url.searchParams.get('to') || '').trim();
+  if (who && !ID_RE.test(who)) return 'Choose a person from the list';
+  const from = fr ? chatdDay(fr) : null, until = to ? chatdDay(to) : null;
+  if ((fr && from === null) || (to && until === null)) return 'Use a date like 2026-12-27';
+  if (from !== null && until !== null && from > until) return 'The from date is after the to date';
+  return { who, from: from === null ? -1 : from, to: until === null ? -1 : until + 86400000 }; // to: the day after the to date (the end, not included)
+}
 CHAT_GET.dsearch = async (u, env, url) => {
   const q = String(url.searchParams.get('q') || '').replace(/\s+/g, ' ').trim().replace(/[A-Z]/g, c => c.toLowerCase());
-  if (q.length < 2) return fail(400, 'invalid_argument', 'Type at least 2 letters');
+  const f = chatdFilters(url); // who / from / to (the person and the day filters): see chatdFilters
+  if (typeof f === 'string') return fail(400, 'invalid_argument', f);
+  if (q.length && q.length < 2 || (!q.length && !f.who && f.from < 0 && f.to < 0)) return fail(400, 'invalid_argument', 'Type at least 2 letters');
   if (q.length > CHATD_Q) return fail(400, 'invalid_argument', 'Search for ' + CHATD_Q + ' letters at most');
   let top = chatInt(url.searchParams.get('before') || '0');
   if (top <= 0) top = (await env.DB.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS n FROM chat_msgs').first()).n;
   if (!(await chatbRate(env, u, 'dsearch', CHATB_DSEARCH_PER_MIN))) return chatbBusy(); // CT73
   const lo = Math.max(1, top - CHATD_WIN);
   const { results } = await env.DB.prepare(`SELECT m.id, m.chat, m.uid, m.at, m.body FROM chat_msgs m JOIN chat_members mm ON mm.chat = m.chat AND mm.uid = ?1 AND mm.gone = 0
-    WHERE m.id >= ?2 AND m.id < ?3 AND m.del = 0 AND ${chatVis('m', '?1')} AND ((m.body IS NOT NULL AND instr(replace(replace(replace(lower(m.body), char(10), ' '), char(13), ' '), char(9), ' '), ?4) > 0)
-      OR (m.kind = 'file' AND instr(lower(json_extract(m.meta, '$.name')), ?4) > 0) OR (m.kind = 'poll' AND EXISTS (SELECT 1 FROM json_each(m.meta, '$.opts') o WHERE instr(lower(o.value), ?4) > 0))) ORDER BY m.id DESC LIMIT ?5`).bind(u.op, lo, top, q, CHATD_HITS + 1).all();
+    WHERE m.id >= ?2 AND m.id < ?3 AND m.del = 0 AND ${chatVis('m', '?1')} AND (?6 = '' OR m.uid = ?6) AND (?7 < 0 OR m.at >= ?7) AND (?8 < 0 OR m.at < ?8)
+      AND (?4 = '' OR (((m.body IS NOT NULL AND instr(replace(replace(replace(lower(m.body), char(10), ' '), char(13), ' '), char(9), ' '), ?4) > 0)
+      OR (m.kind = 'file' AND instr(lower(json_extract(m.meta, '$.name')), ?4) > 0) OR (m.kind = 'poll' AND EXISTS (SELECT 1 FROM json_each(m.meta, '$.opts') o WHERE instr(lower(o.value), ?4) > 0))))) ORDER BY m.id DESC LIMIT ?5`)
+    .bind(u.op, lo, top, q, CHATD_HITS + 1, f.who, f.from, f.to).all();
   const full = results.length > CHATD_HITS, rows = results.slice(0, CHATD_HITS);
   const half = (s, i) => i > 0 && i < s.length && /[\ud800-\udbff]/.test(s[i - 1]) && /[\udc00-\udfff]/.test(s[i]); // i would cut an emoji (two code units) in two
-  const hits = rows.map(r => { const body = String(r.body), i = Math.max(0, body.replace(/[A-Z]/g, c => c.toLowerCase()).replace(/[\n\r\t]/g, ' ').indexOf(q)); let a = Math.max(0, i - 40), z = Math.min(body.length, i + q.length + 80); if (half(body, a)) a--; if (half(body, z)) z++;
+  const hits = rows.map(r => { const body = String(r.body || ''), i = Math.max(0, body.replace(/[A-Z]/g, c => c.toLowerCase()).replace(/[\n\r\t]/g, ' ').indexOf(q)); let a = Math.max(0, i - 40), z = Math.min(body.length, i + q.length + 80); if (half(body, a)) a--; if (half(body, z)) z++;
     return { id: r.id, c: r.chat, u: r.uid, at: r.at, s: (a ? '…' : '') + body.slice(a, z).replace(/\s+/g, ' ') + (z < body.length ? '…' : '') }; });
   return json({ q, hits, next: full ? rows[rows.length - 1].id : lo > 1 ? lo : 0 });
 };
