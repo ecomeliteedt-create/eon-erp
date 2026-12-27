@@ -149,7 +149,8 @@ function tcdDrawRes() {
 }
 // One go: ask the server; while a window of messages had no hit and older ones remain, go on (a few asks at most), then show.
 async function tcdSearch(more) {
-  const q = TCD.sq, seq = ++TCD.sseq; if (!more) { TCD.sres = []; TCD.snext = 0; } TCD.serr = '';
+  if (more && TCD.sqFor !== TCD.sq) more = false; // F06-008: the words were changed since these results: Show more starts the new words from the newest
+  const q = TCD.sq, seq = ++TCD.sseq; if (!more) { TCD.sres = []; TCD.snext = 0; TCD.sqFor = q; } TCD.serr = '';
   if (q.length < 2) { TCD.sbusy = false; return tcdDrawRes(); }
   TCD.sbusy = true; tcdDrawRes();
   try { for (let n = 0, got = 0; n < 8; n++) {

@@ -2050,7 +2050,7 @@
     "🔔 Unmute|🔔 म्यूट हटाएँ|🔔 મ્યૂટ હટાવો",
     "🔕 Chat muted|🔕 चैट म्यूट की गई|🔕 ચેટ મ્યૂટ કરી",
     "🔔 Chat unmuted|🔔 चैट का म्यूट हटाया|🔔 ચેટનું મ્યૂટ હટાવ્યું",
-    "A muted chat gives no pop-ups and is not counted on the Chat button. Its unread count still shows in the chat list. A message that mentions you still notifies you.|म्यूट की गई चैट की सूचना नहीं आती और वह चैट बटन की गिनती में नहीं जुड़ती। बिना पढ़े संदेशों की गिनती चैट सूची में दिखती रहती है। जिस संदेश में आपका ज़िक्र हो, उसकी सूचना फिर भी आती है।|મ્યૂટ કરેલી ચેટની સૂચના આવતી નથી અને તે ચેટ બટનની ગણતરીમાં ઉમેરાતી નથી. ન વાંચેલા સંદેશની ગણતરી ચેટ યાદીમાં દેખાતી રહે છે. જે સંદેશમાં તમારો ઉલ્લેખ હોય તેની સૂચના તો પણ આવે છે.",
+    "A muted chat gives no pop-ups. Its unread count still shows in the chat list. A message that mentions you still notifies you and still counts on the Chat button.|म्यूट की गई चैट पर पॉप-अप नहीं आते। उसके बिना पढ़े संदेश चैट की सूची में अब भी दिखते हैं। जो संदेश आपका नाम लेता है, उसकी सूचना अब भी आती है और चैट बटन पर भी गिना जाता है।|મ્યૂટ કરેલી ચેટમાં પૉપ-અપ આવતા નથી. તેના ન વાંચેલા સંદેશા ચેટ યાદીમાં હજી દેખાય છે. જે સંદેશ તમારું નામ લે છે તેની સૂચના હજી આવે છે અને ચેટ બટન પર ગણાય છે.",
     "This chat is muted until you turn it back on.|यह चैट तब तक म्यूट है जब तक आप इसे वापस चालू न करें।|તમે પાછું ચાલુ ન કરો ત્યાં સુધી આ ચેટ મ્યૂટ છે.",
     "This chat is muted until {0}.|यह चैट {0} तक म्यूट है।|આ ચેટ {0} સુધી મ્યૂટ છે.",
     /* chat, all parts together (and words of the base chat that had none) */
@@ -2099,6 +2099,9 @@
     "This device cannot play this voice note.|यह डिवाइस इस वॉइस नोट को नहीं चला सकता।|આ ડિવાઇસ આ વૉઇસ નોટ ચલાવી શકતું નથી.",
     "This kind of file cannot be sent. Allowed: PDF, Excel, CSV, Word, PowerPoint, text, ZIP and photos.|इस तरह की फ़ाइल नहीं भेजी जा सकती। भेज सकते हैं: PDF, Excel, CSV, Word, PowerPoint, टेक्स्ट, ZIP और फोटो।|આ પ્રકારની ફાઇલ મોકલી શકાતી નથી. મોકલી શકાય: PDF, Excel, CSV, Word, PowerPoint, ટેક્સ્ટ, ZIP અને ફોટા.",
     "This file is empty.|यह फ़ाइल खाली है।|આ ફાઇલ ખાલી છે.",
+    "The file was not sent: you left the chat while it was read. Open that chat and add the file again.|फ़ाइल नहीं भेजी गई: फ़ाइल पढ़ते समय आप चैट से बाहर चले गए। वह चैट खोलें और फ़ाइल फिर से जोड़ें।|ફાઇલ મોકલાઈ નથી: ફાઇલ વંચાતી હતી ત્યારે તમે ચેટ છોડી દીધી. તે ચેટ ખોલો અને ફાઇલ ફરી ઉમેરો.",
+    "Wait a moment. That task is still being saved.|ज़रा रुकें। वह टास्क अभी सेव हो रहा है।|એક ક્ષણ રાહ જુઓ. તે ટાસ્ક હજી સેવ થઈ રહ્યું છે.",
+    "New mention in {0}|{0} में नया उल्लेख|{0} માં નવો ઉલ્લેખ",
     "The file could not be read.|फ़ाइल पढ़ी नहीं जा सकी।|ફાઇલ વાંચી શકાઈ નહીં.",
     "The file is too large (3 MB at most). This one is {0} MB.|फ़ाइल बहुत बड़ी है (अधिकतम 3 MB)। यह {0} MB की है।|ફાઇલ ખૂબ મોટી છે (વધુમાં વધુ 3 MB). આ {0} MB ની છે.",
     "The microphone is not allowed. Allow it for this site in the browser settings, then try again.|माइक्रोफ़ोन की अनुमति नहीं है। ब्राउज़र की सेटिंग में इस साइट के लिए अनुमति दें, फिर कोशिश करें।|માઇક્રોફોનની મંજૂરી નથી. બ્રાઉઝરના સેટિંગમાં આ સાઇટ માટે મંજૂરી આપો, પછી ફરી પ્રયત્ન કરો.",

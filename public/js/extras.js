@@ -89,10 +89,13 @@ function notes() {
   const seen = lsGet('erpSeenAt', 0), fresh = V.txns.filter(t => (t.at || 0) > seen && t.by !== me && !(sess && sess.k === 'op' && t.op === sess.id) && live(t) && canS(t.type) && (!myFacs || (t.lines || []).some(l => myFacs.includes(l.loc) || myFacs.includes(l.to)))); /* R337: live entries in the staff member's facilities only */
   if (seen && fresh.length) N.push({ c: 'st-ok', t: `${fresh.length} new entr${fresh.length > 1 ? 'ies' : 'y'} by your team since you last looked`, go: () => { if (admin) { location.hash = 'admin/act'; } else location.hash = fresh.some(t => t.type === 'in') && tabOK('inward') ? 'inward' : fresh.some(t => t.type === 'out') && tabOK('outward') ? 'outward' : tabOK('ops') ? 'ops' : 'dashboard'; } }); // staff cannot open the admin page
   if (typeof TK !== 'undefined' && TK.ready && Array.isArray(TK.all)) { const od = (TK.every || TK.all).filter(tkOver).length; if (od) N.push({ c: 'st-low', t: `${od} task${od > 1 ? 's are' : ' is'} overdue`, go: () => { TK.chip = 'overdue'; location.hash = 'tasks'; tkDraw(); tkLoad(true); } }); } // F10-005: the Tasks module's overdue work reaches the bell
+  if (typeof tcNotes === 'function') N.push(...tcNotes()); // F06-006: the chats where someone called me by name (chat.js)
   return N;
 }
 let NN = [];
-HOOKS.push(() => { NN = notes(); $('bellN').textContent = NN.length; $('bellN').hidden = !NN.length || !ntOn(); if (!$('bellBox').hidden) drawBell(); ntAlert(); });
+function ntRefresh() { NN = notes(); $('bellN').textContent = NN.length; $('bellN').hidden = !NN.length || !ntOn(); if (!$('bellBox').hidden) drawBell(); ntAlert(); ntBadge(); }
+window.ntRefresh = ntRefresh; // chat.js calls it when the chat counters change
+HOOKS.push(ntRefresh);
 function drawBell() { $('bellBox').innerHTML = `<div class="bh"><span>Notifications</span><button class="ntsw ${ntOn() ? 'on' : ''}" data-ntsw aria-label="Turn notifications ${ntOn() ? 'off' : 'on'}">${ntOn() ? 'On' : 'Off'}</button></div>` + (ntOn() ? '' : '<p class="note" style="padding:4px 14px">Notifications are off: no count on the bell and no pop-ups.</p>') + (NN.map((n, i) => `<button data-ni="${i}"><span class="st ${n.c}" style="padding:2px 8px">●</span> ${esc(n.t)}</button>`).join('') || '<p class="note" style="padding:10px 14px">All clear. Nothing needs attention.</p>'); }
 $('bell').onclick = e => { e.stopPropagation(); const b = $('bellBox'); b.hidden = !b.hidden; if (!b.hidden) { drawBell(); lsSet('erpSeenAt', Date.now()); } };
 $('bellBox').onclick = e => { if (e.target.closest('[data-ntsw]')) { e.stopPropagation(); ntSet(!ntOn()); return; } const b = e.target.closest('[data-ni]'); if (!b) return; $('bellBox').hidden = true; NN[+b.dataset.ni].go(); };
@@ -206,7 +209,8 @@ function ntSet(on) {
   $('bellN').hidden = !NN.length || !on; if (!$('bellBox').hidden) drawBell(); drawNt(); ntBadge();
   toast(on ? '🔔 Notifications on' : '🔕 Notifications off');
 }
-function ntBadge() { DESK?.app?.dock?.setBadge(ntOn() && NN.length ? String(NN.length) : '').catch(() => {}); }
+function ntBadge() { const cn = typeof tcOn === 'function' && tcOn() && typeof tcUnread === 'function' ? tcUnread() : 0, n = NN.length + cn; // F06-005: the chat unread count is on the app icon too
+  DESK?.app?.dock?.setBadge(ntOn() && n ? String(n) : '').catch(() => {}); }
 // Android Chrome refuses new Notification() in a page: there the service worker shows it
 function webPop(o) { try { new Notification('Store ERP', o); } catch (e) { try { navigator.serviceWorker.getRegistration().then(r => r && r.showNotification('Store ERP', o)).catch(() => {}); } catch (x) {} } }
 function ntPop(text) {
@@ -216,7 +220,7 @@ function ntPop(text) {
 function ntAlert() {
   ntBadge();
   if (booting) return; // the data is not here yet: an empty list now would make every notification look new after each refresh
-  const now = NN.map(n => n.t), had = lsGet('erpNotified', null);
+  const now = NN.filter(n => !n.chat).map(n => n.t), had = lsGet('erpNotified', null); // chat entries (chat.js) have their own pop-ups
   lsSet('erpNotified', now);
   if (!ntOn() || had === null) return;           // first run: remember, don't alert
   const fresh = now.filter(t => !had.includes(t));

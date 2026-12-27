@@ -153,7 +153,7 @@ const TC_FWD = { text: true };
   async function setPin(c, id, on, m) {
     if (on && pinsOf(c).length >= PIN_MAX) return toast('A chat can have 5 pinned messages at most. Unpin one first.');
     try { await tcApi('pin', { id, on });
-      B.pins[c.id] = on ? [{ id, u: m.u, kind: m.kind || 'text', t: String(m.t || '').slice(0, 140), img: m.img ? 1 : 0, by: TC.me, at: Date.now() }, ...pinsOf(c).filter(p => p.id !== id)] : pinsOf(c).filter(p => p.id !== id);
+      B.pins[c.id] = on ? [{ id, u: m.u, kind: m.kind || 'text', t: tcCut(String(m.t || ''), 140), img: m.img ? 1 : 0, by: TC.me, at: Date.now() }, ...pinsOf(c).filter(p => p.id !== id)] : pinsOf(c).filter(p => p.id !== id);
       if (on) B.pi[c.id] = 0; toast(on ? 'Message pinned' : 'Message unpinned'); tcDraw(); tcNow(); }
     catch (x) { toast(failMsg(x)); tcNow(); }
   }
