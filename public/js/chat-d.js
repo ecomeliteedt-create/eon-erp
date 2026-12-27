@@ -5,7 +5,7 @@
       device holds and may show: no right, no record on the device → a plain message, nothing is fetched for the card.
    2. Announcements: a chat where only admins and its own admin write; the others see a note in place of the message box.
    3. Search in messages: asks the server (my chats only), shows the hits by chat, and jumps to the message. */
-const TCD = { hits: [], sq: '', sres: [], snext: 0, sbusy: false, sseq: 0, st: 0, sug: [], sugFor: '', ad: { q: '', pick: new Set() } };
+const TCD = { hits: [], sq: '', sres: [], snext: 0, sbusy: false, sseq: 0, swho: '', sfrom: '', sto: '', st: 0, sug: [], sugFor: '', ad: { q: '', pick: new Set() } };
 const TCD_PAGES = 50; // jump to a found message: at most this many older pages are loaded (40 messages each)
 const tcdEl = (tag, attrs, html) => { const e = document.createElement(tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); if (html != null) e.innerHTML = html; return e; };
 // a window of this file: made here (not in index.html), with the same ✕ as every other window
@@ -128,7 +128,7 @@ $('tcdAGo').onclick = async () => {
 
 /* ----- 3. search in messages ----- */
 { const row = tcdEl('div', { class: 'tcdsr' }, '<button type="button" id="tcdSBtn">🔍 Search in messages</button>'); document.querySelector('#tc .tclh').after(row); }
-const tcdSDlg = tcdDlg('tcdSDlg', `<h2>Search in messages</h2><input type="search" id="tcdSQ" maxlength="60" placeholder="Words in a message" aria-label="Search in messages" autocomplete="off" enterkeyhint="search"><div class="tcdres" id="tcdSRes" aria-live="polite"></div><div class="foot"><button type="button" id="tcdSX">Close</button></div>`);
+const tcdSDlg = tcdDlg('tcdSDlg', `<h2>Search in messages</h2><input type="search" id="tcdSQ" maxlength="60" placeholder="Words in a message" aria-label="Search in messages" autocomplete="off" enterkeyhint="search"><div class="tcdfl"><label>Person<select id="tcdSWho" aria-label="Person"></select></label><label>From<input type="date" id="tcdSFrom" aria-label="From date"></label><label>To<input type="date" id="tcdSTo" aria-label="To date"></label><button type="button" id="tcdSClr">Clear</button></div><div class="tcdres" id="tcdSRes" aria-live="polite"></div><div class="foot"><button type="button" id="tcdSX">Close</button></div>`);
 const tcdLow = s => String(s).replace(/[A-Z]/g, ch => ch.toLowerCase()); // the server compares like this (A to Z only)
 function tcdMark(s, q) { // the found words in <mark>, everything escaped
   const low = tcdLow(s); let i = 0, h = '';
@@ -139,28 +139,39 @@ function tcdDrawRes() {
   const q = TCD.sq, R = TCD.sres.filter(h => TC.chats[h.c]), by = new Map(); R.forEach(h => { if (!by.has(h.c)) by.set(h.c, []); by.get(h.c).push(h); });
   let h = [...by].map(([cid, list]) => { const c = TC.chats[cid];
     return `<section class="tcdgrp"><h3>${tcAv(c)}<b data-noi18n>${esc(tcTitle(c))}</b><small>${list.length}</small></h3>` + list.map(x => `<button type="button" class="tcdhit" data-hc="${esc(cid)}" data-hm="${esc(x.id)}"><span class="tcdhh"><b data-noi18n>${esc(tcWho(c, x.u))}</b><small>${esc(tcWhen(x.at))}${tcDayOf(x.at) === srvToday() ? '' : ' · ' + esc(fT(x.at))}</small></span><span class="tcdhs" data-noi18n>${tcdMark(x.s, q)}</span></button>`).join('') + '</section>'; }).join('');
-  if (q.length < 2) h = '<p class="note">Type at least 2 letters. The search looks in the messages of your chats.</p>';
+  if (!tcdReady()) h = '<p class="note">Type at least 2 letters. The search looks in the messages of your chats.</p>';
   else if (TCD.sbusy && !R.length) h = '<p class="note">Searching…</p>';
   else if (TCD.serr) h += `<p class="err">${esc(TCD.serr)}</p>`;
-  else if (!R.length && !TCD.snext) h = '<p class="note">No message found with these words.</p>';
-  if (q.length >= 2 && !TCD.sbusy && TCD.snext) h += `<div class="tcmore">${R.length ? '' : '<p class="note">Nothing in the newest messages.</p>'}<button type="button" id="tcdSMore">${R.length ? 'Show more results' : 'Search older messages'}</button></div>`;
-  else if (q.length >= 2 && TCD.sbusy && R.length) h += '<p class="note">Searching…</p>';
+  else if (!R.length && !TCD.snext) h = '<p class="note">' + (q.length ? 'No message found with these words.' : 'No message found.') + '</p>';
+  if (tcdReady() && !TCD.sbusy && TCD.snext) h += `<div class="tcmore">${R.length ? '' : '<p class="note">Nothing in the newest messages.</p>'}<button type="button" id="tcdSMore">${R.length ? 'Show more results' : 'Search older messages'}</button></div>`;
+  else if (tcdReady() && TCD.sbusy && R.length) h += '<p class="note">Searching…</p>';
   $('tcdSRes').innerHTML = h;
 }
 // One go: ask the server; while a window of messages had no hit and older ones remain, go on (a few asks at most), then show.
+// A search needs 2 letters, or a person or a day (then the words may be left out). Person and days: who / from / to (India days).
+const tcdReady = () => TCD.sq.length >= 2 || (!TCD.sq.length && !!(TCD.swho || TCD.sfrom || TCD.sto));
+function tcdFillWho() { // the people of my chats (names as the chat list has them); former members too, so their old messages can be found
+  const seen = new Map(); Object.values(TC.chats).forEach(c => (c.all || c.members || []).forEach(m => { if (m.id !== TC.me && !seen.has(m.id)) seen.set(m.id, m.name || 'Former member'); }));
+  const sel = $('tcdSWho'); sel.innerHTML = '<option value="">Anyone</option>' + [...seen].sort((a, b) => a[1].localeCompare(b[1])).map(([id, n]) => `<option value="${esc(id)}" data-noi18n>${esc(n)}</option>`).join('');
+  sel.value = seen.has(TCD.swho) ? TCD.swho : ''; TCD.swho = sel.value; $('tcdSFrom').value = TCD.sfrom || ''; $('tcdSTo').value = TCD.sto || '';
+}
+function tcdFiltOn() { TCD.swho = $('tcdSWho').value; TCD.sfrom = $('tcdSFrom').value; TCD.sto = $('tcdSTo').value; TCD.sseq++; clearTimeout(TCD.sT); TCD.sT = setTimeout(() => tcdSearch(false), 350); tcdDrawRes(); }
 async function tcdSearch(more) {
   if (more && TCD.sqFor !== TCD.sq) more = false; // F06-008: the words were changed since these results: Show more starts the new words from the newest
   const q = TCD.sq, seq = ++TCD.sseq; if (!more) { TCD.sres = []; TCD.snext = 0; TCD.sqFor = q; } TCD.serr = '';
-  if (q.length < 2) { TCD.sbusy = false; return tcdDrawRes(); }
+  if (!tcdReady()) { TCD.sbusy = false; return tcdDrawRes(); }
   TCD.sbusy = true; tcdDrawRes();
   try { for (let n = 0, got = 0; n < 8; n++) {
-    const j = await tcApi('dsearch?q=' + encodeURIComponent(q) + (TCD.snext ? '&before=' + TCD.snext : '')); if (seq !== TCD.sseq) return;
+    const p = new URLSearchParams({ q }); if (TCD.swho) p.set('who', TCD.swho); if (TCD.sfrom) p.set('from', TCD.sfrom); if (TCD.sto) p.set('to', TCD.sto); if (TCD.snext) p.set('before', TCD.snext);
+    const j = await tcApi('dsearch?' + p.toString()); if (seq !== TCD.sseq) return;
     TCD.sres.push(...j.hits); TCD.snext = j.next || 0; got += j.hits.length; if (got || !TCD.snext) break; } }
   catch (e) { if (seq !== TCD.sseq) return; TCD.serr = e && e.code === 'unavailable' ? 'No connection. Try again when it is back.' : failMsg(e); }
   TCD.sbusy = false; tcdDrawRes();
 }
-$('tcdSBtn').onclick = () => { const v = $('tcQ').value.trim(); $('tcdSQ').value = v; TCD.sq = tcdLow(v.replace(/\s+/g, ' ')); tcdSDlg.showModal(); tcdSearch(false); $('tcdSQ').focus(); };
-$('tcdSQ').oninput = () => { TCD.sq = tcdLow($('tcdSQ').value.replace(/\s+/g, ' ').trim()); TCD.sseq++; clearTimeout(TCD.sT); TCD.sT = setTimeout(() => tcdSearch(false), 350); if (TCD.sq.length < 2) tcdDrawRes(); };
+$('tcdSBtn').onclick = () => { const v = $('tcQ').value.trim(); $('tcdSQ').value = v; TCD.sq = tcdLow(v.replace(/\s+/g, ' ')); tcdFillWho(); tcdSDlg.showModal(); tcdSearch(false); $('tcdSQ').focus(); };
+$('tcdSQ').oninput = () => { TCD.sq = tcdLow($('tcdSQ').value.replace(/\s+/g, ' ').trim()); TCD.sseq++; clearTimeout(TCD.sT); TCD.sT = setTimeout(() => tcdSearch(false), 350); if (!tcdReady()) tcdDrawRes(); };
+['tcdSWho', 'tcdSFrom', 'tcdSTo'].forEach(id => $(id).addEventListener('change', tcdFiltOn));
+$('tcdSClr').onclick = () => { TCD.swho = TCD.sfrom = TCD.sto = ''; tcdFillWho(); tcdFiltOn(); };
 $('tcdSX').onclick = () => tcdSDlg.close();
 // CT89: closing the search window, or jumping to a result, stops the search that is still going (its next page is not asked)
 $('tcdSDlg').addEventListener('close', () => { TCD.sseq++; TCD.sbusy = false; });

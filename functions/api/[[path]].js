@@ -2217,18 +2217,31 @@ CHAT_EVENTS.push(async (u, env, x) => {
 // and keeps those of chats I am a member of whose text holds the words; `next` is where the following ask goes on. So the work of
 // one ask is bounded whatever the size of the table, and a rare word costs several asks instead of one long one.
 const CHATD_WIN = 2000, CHATD_HITS = 30, CHATD_Q = 60;
+// Search filters (CT-search): who = a sender's id; from / to = days in India time (YYYY-MM-DD, both days included). A bad value gives a message
+// (string); no filter gives who '', from -1, to -1. A day starts at IST midnight (the app's usual +5:30), so the day of a message is its IST day.
+const chatdDay = s => { if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null; const t = Date.parse(s + 'T00:00:00Z') - 19800000; return isNaN(t) || new Date(t + 19800000).toISOString().slice(0, 10) !== s ? null : t; };
+function chatdFilters(url) {
+  const who = String(url.searchParams.get('who') || '').trim(), fr = String(url.searchParams.get('from') || '').trim(), to = String(url.searchParams.get('to') || '').trim();
+  if (who && !ID_RE.test(who)) return 'Choose a person from the list';
+  const from = fr ? chatdDay(fr) : null, until = to ? chatdDay(to) : null;
+  if ((fr && from === null) || (to && until === null)) return 'Use a date like 2026-12-27';
+  if (from !== null && until !== null && from > until) return 'The from date is after the to date';
+  return { who, from: from === null ? -1 : from, to: until === null ? -1 : until + 86400000 }; // to: the day after the to date (the end, not included)
+}
 CHAT_GET.dsearch = async (u, env, url) => {
   // F06-003 / F06-004: the words are matched in JavaScript on the window: runs of spaces are one space, and the case is folded for every letter (SQL lower() is A-Z only)
   const norm = v => String(v).replace(/\s+/g, ' ').toLowerCase();
   const q = norm(url.searchParams.get('q') || '').trim();
-  if (q.length < 2) return fail(400, 'invalid_argument', 'Type at least 2 letters');
+  const f = chatdFilters(url); // who / from / to (the person and the day filters): see chatdFilters
+  if (typeof f === 'string') return fail(400, 'invalid_argument', f);
+  if (q.length && q.length < 2 || (!q.length && !f.who && f.from < 0 && f.to < 0)) return fail(400, 'invalid_argument', 'Type at least 2 letters');
   if (q.length > CHATD_Q) return fail(400, 'invalid_argument', 'Search for ' + CHATD_Q + ' letters at most');
   let top = chatInt(url.searchParams.get('before') || '0');
   if (top <= 0) top = (await env.DB.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS n FROM chat_msgs').first()).n;
   if (!(await chatbRate(env, u, 'dsearch', CHATB_DSEARCH_PER_MIN))) return chatbBusy(); // CT73
   const lo = Math.max(1, top - CHATD_WIN);
   const { results: window } = await env.DB.prepare(`SELECT m.id, m.chat, m.uid, m.at, m.body, m.kind, m.meta FROM chat_msgs m JOIN chat_members mm ON mm.chat = m.chat AND mm.uid = ?1 AND mm.gone = 0
-    WHERE m.id >= ?2 AND m.id < ?3 AND m.del = 0 AND ${chatVis('m', '?1')} AND (m.body IS NOT NULL OR m.kind IN ('file', 'poll')) ORDER BY m.id DESC`).bind(u.op, lo, top).all();
+    WHERE m.id >= ?2 AND m.id < ?3 AND m.del = 0 AND ${chatVis('m', '?1')} AND (?4 = '' OR m.uid = ?4) AND (?5 < 0 OR m.at >= ?5) AND (?6 < 0 OR m.at < ?6) AND (m.body IS NOT NULL OR m.kind IN ('file', 'poll')) ORDER BY m.id DESC`).bind(u.op, lo, top, f.who, f.from, f.to).all();
   const hitsAll = window.filter(r => {
     if (r.body != null && norm(r.body).includes(q)) return true;
     const mt = chatMeta(r.meta);
