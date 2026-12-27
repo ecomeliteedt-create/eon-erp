@@ -74,10 +74,3 @@ CREATE INDEX IF NOT EXISTS task_activity_task ON task_activity(task_id);
 -- Batch 8 (CT109): sort indexes for the task lists (additive; apply with CREATE ... IF NOT EXISTS only).
 CREATE INDEX IF NOT EXISTS tasks_updated ON tasks(updated_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS tasks_proj_updated ON tasks(project_id, updated_at DESC, id DESC);
-
--- Chat link (fix-chat-task-link): the Tasks item made from a chat task card, and the card's message id (chat_msgs.id).
--- A chat task card made after this change has one row here and source 'chat' in tasks; older cards have none and keep working as before.
-CREATE TABLE IF NOT EXISTS task_chat (
-  task_id TEXT PRIMARY KEY,
-  msg     INTEGER NOT NULL UNIQUE
-);

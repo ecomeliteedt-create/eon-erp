@@ -1901,30 +1901,29 @@ async function chatcCard(u, env, room, b, kind, text, meta, more, guard = '1', r
 }
 // The card's message takes the task's present state (and the chat's new change number), in the same batch as the change.
 const TASK_MEM = 'EXISTS (SELECT 1 FROM chat_members WHERE chat = chat_tasks.chat AND uid = ?3 AND gone = 0)'; // CT64
-const chatcTaskSync = (env, c, id) => env.DB.prepare("UPDATE chat_msgs SET body = (SELECT title FROM chat_tasks WHERE msg = ?1), meta = (SELECT json_object('title', title, 'to', to_uid, 'due', due, 'st', st, 'db', done_by, 'da', done_at, 'tk', (SELECT task_id FROM task_chat WHERE msg = ?1)) FROM chat_tasks WHERE msg = ?1), ver = (SELECT ver FROM chat_rooms WHERE id = ?2) WHERE id = ?1 AND del = 0").bind(id, c);
-// fix-chat-task-link: a card made here is also a Tasks item (task_chat links the two; tasks.source = 'chat'). Each statement below runs in the same
+const chatcTaskSync = (env, c, id) => env.DB.prepare("UPDATE chat_msgs SET body = (SELECT title FROM chat_tasks WHERE msg = ?1), meta = (SELECT json_object('title', title, 'to', to_uid, 'due', due, 'st', st, 'db', done_by, 'da', done_at, 'tk', (SELECT id FROM tasks WHERE source = 'chat:' || CAST(?1 AS INTEGER))) FROM chat_tasks WHERE msg = ?1), ver = (SELECT ver FROM chat_rooms WHERE id = ?2) WHERE id = ?1 AND del = 0").bind(id, c);
+// fix-chat-task-link: a card made here is also a Tasks item (the link is tasks.source 'chat:' + the card's message id, no table; the card's meta 'tk' is the Tasks id). Each statement below runs in the same
 // batch as the change it follows, and the Tasks side is written only when the card really changed (the state tests in each), so they never differ.
 const chatTkNew = (env, c, uid, to, title, due, now, id) => { const at = "FROM chat_rooms WHERE id = ?1 AND EXISTS (SELECT 1 FROM chat_msgs x WHERE x.id = chat_rooms.last AND x.kind = 'task' AND x.uid = ?2 AND x.at = ?6)", a = [c, uid, to, title, due, now, id];
-  return [env.DB.prepare(`INSERT INTO tasks (id, title, status, priority, due, due_time, project_id, by_uid, created_at, updated_at, done_at, repeat, description, source) SELECT ?7, ?4, 'todo', 'normal', COALESCE(?5, ''), '', NULL, ?2, ?6, ?6, NULL, 'never', '', 'chat' ${at}`).bind(...a),
-    env.DB.prepare(`INSERT INTO task_chat (task_id, msg) SELECT ?7, last ${at}`).bind(...a),
+  return [env.DB.prepare(`INSERT INTO tasks (id, title, status, priority, due, due_time, project_id, by_uid, created_at, updated_at, done_at, repeat, description, source) SELECT ?7, ?4, 'todo', 'normal', COALESCE(?5, ''), '', NULL, ?2, ?6, ?6, NULL, 'never', '', 'chat:' || CAST(last AS INTEGER) ${at}`).bind(...a),
     env.DB.prepare(`INSERT INTO task_assignees (task_id, uid) SELECT ?7, ?3 ${at}`).bind(...a),
     env.DB.prepare(`INSERT INTO task_activity (task_id, uid, what, at) SELECT ?7, ?2, 'created in chat', ?6 ${at}`).bind(...a)]; };
 // Chat -> Tasks: a card done or reopened in the chat (act 'done' / 'open'): the Tasks item takes the same state.
-const chatTkState = (env, msg, act, now, uid) => { const done = act === 'done', cond = `EXISTS (SELECT 1 FROM chat_tasks c WHERE c.msg = ?1 AND c.st = '${done ? 'done' : 'open'}')`, link = 'SELECT task_id FROM task_chat WHERE msg = ?1';
+const chatTkState = (env, msg, act, now, uid) => { const done = act === 'done', cond = `EXISTS (SELECT 1 FROM chat_tasks c WHERE c.msg = ?1 AND c.st = '${done ? 'done' : 'open'}')`, link = "SELECT id FROM tasks WHERE source = 'chat:' || CAST(?1 AS INTEGER)";
   return [env.DB.prepare(`UPDATE tasks SET status = ${done ? "'done'" : "CASE WHEN status = 'done' THEN 'todo' ELSE status END"}, done_at = ${done ? '?2' : 'NULL'}, updated_at = ?2 WHERE id IN (${link}) AND ${cond}`).bind(msg, now),
-    env.DB.prepare(`INSERT INTO task_activity (task_id, uid, what, at) SELECT task_id, ?3, '${done ? 'moved to Done in chat' : 'reopened in chat'}', ?2 FROM task_chat WHERE msg = ?1 AND ${cond}`).bind(msg, now, uid)]; };
+    env.DB.prepare(`INSERT INTO task_activity (task_id, uid, what, at) SELECT id, ?3, '${done ? 'moved to Done in chat' : 'reopened in chat'}', ?2 FROM tasks WHERE source = 'chat:' || CAST(?1 AS INTEGER) AND ${cond}`).bind(msg, now, uid)]; };
 // Chat -> Tasks: a card changed in the chat (title, date, person): the Tasks item takes the card's present values. toChg: the person changed (the Tasks item then has the card's person only).
-const chatTkEdit = (env, msg, now, uid, toChg) => { const cond = "EXISTS (SELECT 1 FROM chat_tasks c WHERE c.msg = ?1 AND c.st = 'open')", link = 'SELECT task_id FROM task_chat WHERE msg = ?1', to = '(SELECT to_uid FROM chat_tasks WHERE msg = ?1)';
+const chatTkEdit = (env, msg, now, uid, toChg) => { const cond = "EXISTS (SELECT 1 FROM chat_tasks c WHERE c.msg = ?1 AND c.st = 'open')", link = "SELECT id FROM tasks WHERE source = 'chat:' || CAST(?1 AS INTEGER)", to = '(SELECT to_uid FROM chat_tasks WHERE msg = ?1)';
   const out = [env.DB.prepare(`UPDATE tasks SET title = (SELECT title FROM chat_tasks WHERE msg = ?1), due = (SELECT COALESCE(due, '') FROM chat_tasks WHERE msg = ?1), updated_at = ?2 WHERE id IN (${link}) AND ${cond}`).bind(msg, now),
-    env.DB.prepare(`INSERT INTO task_activity (task_id, uid, what, at) SELECT task_id, ?3, 'changed in chat', ?2 FROM task_chat WHERE msg = ?1 AND ${cond}`).bind(msg, now, uid)];
+    env.DB.prepare(`INSERT INTO task_activity (task_id, uid, what, at) SELECT id, ?3, 'changed in chat', ?2 FROM tasks WHERE source = 'chat:' || CAST(?1 AS INTEGER) AND ${cond}`).bind(msg, now, uid)];
   if (toChg) out.push(env.DB.prepare(`DELETE FROM task_assignees WHERE task_id IN (${link}) AND uid != ${to} AND ${cond}`).bind(msg),
-    env.DB.prepare(`INSERT OR IGNORE INTO task_assignees (task_id, uid) SELECT task_id, ${to} FROM task_chat WHERE msg = ?1 AND ${cond}`).bind(msg));
+    env.DB.prepare(`INSERT OR IGNORE INTO task_assignees (task_id, uid) SELECT id, ${to} FROM tasks WHERE source = 'chat:' || CAST(?1 AS INTEGER) AND ${cond}`).bind(msg));
   return out; };
-// Removes the Tasks item of a card (and what it keeps) when cond holds: the card is cancelled, or its message is deleted. The link goes last.
-const chatTkDrop = (env, msg, cond) => ['task_items', 'task_comments', 'task_activity', 'task_assignees'].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE task_id IN (SELECT task_id FROM task_chat WHERE msg = ?1 AND ${cond})`).bind(msg))
-  .concat([env.DB.prepare(`DELETE FROM tasks WHERE id IN (SELECT task_id FROM task_chat WHERE msg = ?1 AND ${cond})`).bind(msg), env.DB.prepare(`DELETE FROM task_chat WHERE msg = ?1 AND ${cond}`).bind(msg)]);
+// Removes the Tasks item of a card (and what it keeps) when cond holds: the card is cancelled, or its message is deleted. The Tasks row goes last.
+const chatTkDrop = (env, msg, cond) => ['task_items', 'task_comments', 'task_activity', 'task_assignees'].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE task_id IN (SELECT id FROM tasks WHERE source = 'chat:' || CAST(?1 AS INTEGER) AND ${cond})`).bind(msg))
+  .concat([env.DB.prepare(`DELETE FROM tasks WHERE id IN (SELECT id FROM tasks WHERE source = 'chat:' || CAST(?1 AS INTEGER) AND ${cond})`).bind(msg)]);
 // Tasks -> chat: the card of a Tasks item made from a chat card (null for any other item).
-const taskCardOf = (env, taskId) => env.DB.prepare('SELECT t.msg, t.chat, t.st, t.title, t.due, t.to_uid FROM task_chat k JOIN chat_tasks t ON t.msg = k.msg WHERE k.task_id = ?1').bind(taskId).first();
+const taskCardOf = (env, taskId) => env.DB.prepare("SELECT t.msg, t.chat, t.st, t.title, t.due, t.to_uid FROM tasks k JOIN chat_msgs x ON x.id = CAST(SUBSTR(k.source, 6) AS INTEGER) AND json_extract(x.meta, '$.tk') = k.id JOIN chat_tasks t ON t.msg = x.id WHERE k.id = ?1 AND k.source LIKE 'chat:%'").bind(taskId).first(); // the link is the item's source 'chat:<msg>' and the card's meta 'tk' (both must agree)
 // New task: any member; the assignee must be a member of the same chat (yourself is fine). b.re = the message it was made from (shown as a quote).
 async function chatcTaskNew(u, env, b) {
   const room = await chatRoom(env, u, b.c); if (!room) return chatGone();
@@ -2413,7 +2412,7 @@ const taskActivityQ = (env, id) => env.DB.prepare(`SELECT x.uid, x.name, x.what,
 const taskJson = (r, people, items) => ({ id: r.id, title: r.title, status: r.status, priority: r.priority, due: r.due || '', due_time: r.due_time || '', project_id: r.project_id || null, project_name: r.project_name || null,
   by_uid: r.by_uid, by_name: r.by_name, assignees: people.map(p => ({ uid: p.uid, name: p.name })), items: items.map(i => ({ id: i.id, text: i.text, done: !!i.done })),
   done_count: items.filter(i => i.done).length, items_total: items.length, comment_count: r.comment_count || 0, created_at: r.created_at, updated_at: r.updated_at, done_at: r.done_at || null,
-  repeat: r.repeat || 'never', description: r.description || '', source: r.source || 'manual' });
+  repeat: r.repeat || 'never', description: r.description || '', source: /^chat/.test(r.source || '') ? 'chat' : (r.source || 'manual') });
 // One task, as the app shows it (3 statements in one batch; full: + comments and activity, 2 more).
 async function taskLoad(env, id, full) {
   const ids = JSON.stringify([id]);
@@ -2546,7 +2545,7 @@ async function taskStatus(u, env, b) {
     const td = istToday(), base = was.due && dateOk(was.due) && was.due > td ? was.due : td, next = addDays(base, was.repeat === 'weekly' ? 7 : 1), due = /^\d{4}-\d{2}-\d{2}$/.test(next) && next <= TASK_MAX_DUE ? next : TASK_MAX_DUE; nid = taskNew();
     const maker = was.by_uid === 'dev' || await env.DB.prepare("SELECT 1 AS y FROM docs d WHERE d.col = 'ops' AND d.id = ?1 AND d.deleted = 0 AND COALESCE(json_extract(d.data, '$.active'), 1) != 0").bind(was.by_uid).first() ? was.by_uid : u.op; // CT46
     st.push(env.DB.prepare(`INSERT INTO tasks (id, title, status, priority, due, due_time, project_id, by_uid, created_at, updated_at, done_at, repeat, description, source)
-      VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?8, NULL, ?9, ?10, ?11)`).bind(nid, was.title, was.priority, due, was.due_time || '', was.project_id || null, maker, now, was.repeat, was.description || '', was.source || 'manual'));
+      VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?8, NULL, ?9, ?10, ?11)`).bind(nid, was.title, was.priority, due, was.due_time || '', was.project_id || null, maker, now, was.repeat, was.description || '', /^chat/.test(was.source || '') ? 'chat' : (was.source || 'manual')));
     people.forEach(p => st.push(env.DB.prepare('INSERT OR IGNORE INTO task_assignees (task_id, uid) VALUES (?1, ?2)').bind(nid, p.uid)));
     items.forEach((it, i) => st.push(env.DB.prepare('INSERT INTO task_items (task_id, text, done, pos) VALUES (?1, ?2, 0, ?3)').bind(nid, it.text, i + 1)));
     st.push(taskActQ(env, nid, u.op, 'made as the next repeat, due ' + due, now), taskActQ(env, was.id, u.op, 'next repeat made, due ' + due, now));
@@ -2615,7 +2614,7 @@ async function taskDelete(u, env, b) {
   if (typeof b.id !== 'string' || !b.id) return taskErr('Bad task id');
   const was = await taskOf(env, u, b.id); if (!was) return taskGone();
   if (was.by_uid !== u.op && u.level !== 'admin') return fail(403, 'permission_denied', 'Only the person who made the task, or an admin, can delete it');
-  await env.DB.batch(['task_items', 'task_comments', 'task_activity', 'task_assignees', 'task_chat'].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE task_id = ?1`).bind(was.id)).concat([env.DB.prepare('DELETE FROM tasks WHERE id = ?1').bind(was.id)])); // the chat card (if any) stays, without its link
+  await env.DB.batch(['task_items', 'task_comments', 'task_activity', 'task_assignees'].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE task_id = ?1`).bind(was.id)).concat([env.DB.prepare('DELETE FROM tasks WHERE id = ?1').bind(was.id)])); // the chat card (if any) stays
   return json({ ok: true });
 }
 async function taskProjectNew(u, env, b) {
