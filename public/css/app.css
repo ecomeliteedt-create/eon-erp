@@ -231,6 +231,7 @@ dialog.cam{width:min(560px,96vw)}
  #bnav{display:grid;grid-template-columns:repeat(6,1fr);position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--solid);border-top:1px solid var(--line);padding:4px 2px calc(4px + env(safe-area-inset-bottom))}
  #bnav a{display:grid;justify-items:center;gap:1px;font-size:11px;font-weight:600;color:var(--mute);text-decoration:none;padding:4px 0;border-radius:8px}
  #bnav a i{font-style:normal;font-size:19px;line-height:1.2}#bnav a.on{color:var(--ind);background:var(--indbg)}
+ #bnav a.bnOver{display:none} /* one row: the screens past the bar's room are under More (mobile.js) */
  body{padding-bottom:calc(66px + env(safe-area-inset-bottom))}
  body.locked #bnav,body.gated #bnav{display:none}
  #coName,#searchBtn span{display:none}

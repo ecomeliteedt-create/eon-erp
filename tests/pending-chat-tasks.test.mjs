@@ -110,7 +110,7 @@ await test('CT45: a task comment can be deleted by the person who wrote it or by
   const c2 = (await a.T('uc', 'comment', { id: t.id, text: 'second note' })).body.comment;
   eq((await a.T('ux', 'comment-del', { id: t.id, comment_id: c2.id })).status, 200, 'an admin deletes any comment');
   const g = (await a.TG('get?id=' + t.id, 'ua')).body; eq(g.comments.length, 0); eq(g.task.comment_count, 0);
-  eq(g.activity.filter(x => x.what === 'comment deleted').length, 2, 'the activity says a comment was deleted');
+  eq(g.activity.filter(x => /^comment by .+ deleted$/.test(x.what)).length, 2, 'the activity says whose comment was deleted');
   const other = (await a.T('ua', 'create', { title: 'Another task' })).body.task;
   eq((await a.T('ub', 'comment-del', { id: other.id, comment_id: c2.id })).status, 404, 'a task that is not mine is not found');
   for (let i = 0; i < 500; i++) a.set('INSERT INTO task_comments (task_id, uid, text, at) VALUES (?, ?, ?, ?)', t.id, 'ub', 'note ' + i, Date.now() - 3600000);

@@ -96,7 +96,7 @@ try {
   // EON is open first (go to the EON dashboard, then open the More menu)
   await pp.evaluate(() => { location.hash = '#dashboard'; }); await pp.waitForTimeout(400);
   const pEonBottom = await bottomVisible(pp);
-  check('phone, EON open: bottom bar shows the EON buttons', EON_BOTTOM.filter(t => pEonBottom.includes(t)).length >= 3, pEonBottom);
+  check('phone, EON open: bottom bar shows the EON buttons (two fit beside Chat, Tasks and More in one row; the rest are under More)', EON_BOTTOM.filter(t => pEonBottom.includes(t)).length >= 2, pEonBottom);
   const mEon = await moreItems(pp);
   const sEon = screensIn(mEon);
   check('phone, EON open: More menu lists Dashboard and Stock Overview', sEon.includes('dashboard') && sEon.includes('overview'), mEon);
