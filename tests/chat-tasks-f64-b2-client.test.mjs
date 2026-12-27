@@ -72,7 +72,7 @@ await test('CT91 / CT68 / CT98 / CT69 / CT55 / CT52 / CT93: task and launcher fi
   ok(read('launcher.js').includes('!L.canTasks || !canWrite'), 'CT98 viewer has no new task button');
   ok(read('launcher.js').includes('!document.hidden && Date.now() - L.at > 60000'), 'CT93 no task load in background');
   ok(read('tasks.js').includes("if ($('tkNRep') && $('tkNRep').value) n.rep = $('tkNRep').value;"), 'CT69 repeat kept');
-  ok(read('tasks.js').includes('TK.pendTm = el.value'), 'CT55 due time kept until the date');
+  ok(read('tasks.js').includes('TK.pendTm = { id, tm: el.value }'), 'CT55 due time kept until the date (for its own task, F10-008)');
   ok(read('tasks.js').includes('data-ren='), 'CT52 rename control');
 });
 

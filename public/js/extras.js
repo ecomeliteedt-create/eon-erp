@@ -88,6 +88,7 @@ function notes() {
   if (admin) { const lp = Object.values(D.po).filter(ordLate).length; if (lp) N.push({ c: 'st-low', t: `${lp} purchase order${lp > 1 ? 's' : ''} past due date`, go: () => { ordSeg = 'po'; location.hash = 'orders'; } }); }
   const seen = lsGet('erpSeenAt', 0), fresh = V.txns.filter(t => (t.at || 0) > seen && t.by !== me && !(sess && sess.k === 'op' && t.op === sess.id) && live(t) && canS(t.type) && (!myFacs || (t.lines || []).some(l => myFacs.includes(l.loc) || myFacs.includes(l.to)))); /* R337: live entries in the staff member's facilities only */
   if (seen && fresh.length) N.push({ c: 'st-ok', t: `${fresh.length} new entr${fresh.length > 1 ? 'ies' : 'y'} by your team since you last looked`, go: () => { if (admin) { location.hash = 'admin/act'; } else location.hash = fresh.some(t => t.type === 'in') && tabOK('inward') ? 'inward' : fresh.some(t => t.type === 'out') && tabOK('outward') ? 'outward' : tabOK('ops') ? 'ops' : 'dashboard'; } }); // staff cannot open the admin page
+  if (typeof TK !== 'undefined' && TK.ready && Array.isArray(TK.all)) { const od = (TK.every || TK.all).filter(tkOver).length; if (od) N.push({ c: 'st-low', t: `${od} task${od > 1 ? 's are' : ' is'} overdue`, go: () => { TK.chip = 'overdue'; location.hash = 'tasks'; tkDraw(); tkLoad(true); } }); } // F10-005: the Tasks module's overdue work reaches the bell
   return N;
 }
 let NN = [];
