@@ -159,11 +159,11 @@ function tcdFiltOn() { TCD.swho = $('tcdSWho').value; TCD.sfrom = $('tcdSFrom').
 async function tcdSearch(more) {
   if (more && TCD.sqFor !== TCD.sq) more = false; // F06-008: the words were changed since these results: Show more starts the new words from the newest
   const q = TCD.sq, seq = ++TCD.sseq; if (!more) { TCD.sres = []; TCD.snext = 0; TCD.sqFor = q; } TCD.serr = '';
-  if (!tcdReady()) { TCD.sbusy = false; return tcdDrawRes(); }
+  if (!(TCD.sq.length >= 2 || (!TCD.sq.length && !!(TCD.swho || TCD.sfrom || TCD.sto)))) { TCD.sbusy = false; return tcdDrawRes(); }
   TCD.sbusy = true; tcdDrawRes();
   try { for (let n = 0, got = 0; n < 8; n++) {
-    const p = new URLSearchParams({ q }); if (TCD.swho) p.set('who', TCD.swho); if (TCD.sfrom) p.set('from', TCD.sfrom); if (TCD.sto) p.set('to', TCD.sto); if (TCD.snext) p.set('before', TCD.snext);
-    const j = await tcApi('dsearch?' + p.toString()); if (seq !== TCD.sseq) return;
+    const p = ['q=' + encodeURIComponent(q)]; if (TCD.swho) p.push('who=' + encodeURIComponent(TCD.swho)); if (TCD.sfrom) p.push('from=' + encodeURIComponent(TCD.sfrom)); if (TCD.sto) p.push('to=' + encodeURIComponent(TCD.sto)); if (TCD.snext) p.push('before=' + TCD.snext);
+    const j = await tcApi('dsearch?' + p.join('&')); if (seq !== TCD.sseq) return;
     TCD.sres.push(...j.hits); TCD.snext = j.next || 0; got += j.hits.length; if (got || !TCD.snext) break; } }
   catch (e) { if (seq !== TCD.sseq) return; TCD.serr = e && e.code === 'unavailable' ? 'No connection. Try again when it is back.' : failMsg(e); }
   TCD.sbusy = false; tcdDrawRes();

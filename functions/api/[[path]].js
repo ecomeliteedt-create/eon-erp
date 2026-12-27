@@ -1542,7 +1542,7 @@ async function chatDel(u, env, b) {
   // an admin who is a member of a group may remove any message in it (moderation); the chat is kept as the group it is
   if (m.uid !== u.op && !(u.level === 'admin' && x.room && x.room.kind === 'g')) return fail(403, 'permission_denied', 'You can delete only your own messages');
   if (m.uid === u.op && !m.del && Date.now() - m.at > CHAT_OWN_MS) return fail(403, 'permission_denied', 'You can delete a message only within 60 minutes of sending it.'); // edit chat: the sender's own delete, server clock
-  if (!m.del) await env.DB.batch([chatBump(env, m.chat), env.DB.prepare('UPDATE chat_msgs SET del = 1, body = NULL, meta = NULL, img = 0, ver = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE id = ?2').bind(m.chat, n), env.DB.prepare('DELETE FROM chat_imgs WHERE msg = ?').bind(n),
+  if (!m.del) await env.DB.batch([chatBump(env, m.chat), env.DB.prepare('UPDATE chat_msgs SET del = 1, body = NULL, meta = NULL, ver = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE id = ?2').bind(m.chat, n), env.DB.prepare('DELETE FROM chat_imgs WHERE msg = ?').bind(n),
     // CT11: the chat's newest pointer must not stay on the deleted message (the list would show "message deleted" for ever)
     env.DB.prepare('UPDATE chat_rooms SET last = COALESCE((SELECT MAX(id) FROM chat_msgs WHERE chat = ?1 AND del = 0), 0) WHERE id = ?1 AND last = ?2').bind(m.chat, n),
     // CT10: what the message kept (reactions, pin, task, poll votes) goes in the same batch as the delete, not after it
@@ -2646,7 +2646,7 @@ async function taskStatus(u, env, b) {
     const maker = was.by_uid === 'dev' || await env.DB.prepare("SELECT 1 AS y FROM docs d WHERE d.col = 'ops' AND d.id = ?1 AND d.deleted = 0 AND COALESCE(json_extract(d.data, '$.active'), 1) != 0").bind(was.by_uid).first() ? was.by_uid : u.op; // CT46
     st.push(env.DB.prepare(`INSERT INTO tasks (id, title, status, priority, due, due_time, project_id, by_uid, created_at, updated_at, done_at, repeat, description, source)
       SELECT ?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?8, NULL, ?9, ?10, ?11 WHERE ${gate} AND NOT EXISTS (SELECT 1 FROM task_activity WHERE task_id = ?12 AND what LIKE 'next repeat made%')`)
-      .bind(nid, was.title, was.priority, due, was.due_time || '', was.project_id || null, maker, now, was.repeat, was.description || '', was.source || 'manual', was.id));
+      .bind(nid, was.title, was.priority, due, was.due_time || '', was.project_id || null, maker, now, was.repeat, was.description || '', /^chat/.test(was.source || '') ? 'chat' : (was.source || 'manual'), was.id));
     people.forEach(p => st.push(env.DB.prepare(`INSERT OR IGNORE INTO task_assignees (task_id, uid) SELECT ?1, ?2 WHERE ${gate}`).bind(nid, p.uid)));
     items.forEach((it, i) => st.push(env.DB.prepare(`INSERT INTO task_items (task_id, text, done, pos) SELECT ?1, ?2, 0, ?3 WHERE ${gate}`).bind(nid, it.text, i + 1)));
     st.push(env.DB.prepare(`INSERT INTO task_activity (task_id, uid, what, at) SELECT ?1, ?2, ?3, ?4 WHERE ${gate}`).bind(nid, u.op, 'made as the next repeat, due ' + due, now));
