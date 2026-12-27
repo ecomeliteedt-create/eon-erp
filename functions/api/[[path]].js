@@ -1443,7 +1443,7 @@ async function chatPoll(u, env, url) {
   }
   await more(ev, { since, v, open: mine ? open : '', live, bg });
   // c: the chat whose changed messages are in this answer; stale: too many changed, the device loads that chat again
-  return json({ v, me: u.op, ev, c: mine ? open : '', stale: reset });
+  return json({ v, me: u.op, ev, c: mine ? open : '', stale: reset, now: Date.now() }); // now: the server clock, for the device to hide Delete after 60 minutes
 }
 // One page of a chat's messages, newest first in the database, sent oldest first.
 async function chatMsgs(u, env, url) {
@@ -1538,12 +1538,43 @@ async function chatDel(u, env, b) {
   if (!m) return fail(404, 'not_found', 'Message not found');
   // an admin who is a member of a group may remove any message in it (moderation); the chat is kept as the group it is
   if (m.uid !== u.op && !(u.level === 'admin' && x.room && x.room.kind === 'g')) return fail(403, 'permission_denied', 'You can delete only your own messages');
-  if (!m.del) await env.DB.batch([chatBump(env, m.chat), env.DB.prepare('UPDATE chat_msgs SET del = 1, body = NULL, meta = NULL, ver = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE id = ?2').bind(m.chat, n), env.DB.prepare('DELETE FROM chat_imgs WHERE msg = ?').bind(n),
+  if (m.uid === u.op && !m.del && Date.now() - m.at > CHAT_OWN_MS) return fail(403, 'permission_denied', 'You can delete a message only within 60 minutes of sending it.'); // edit chat: the sender's own delete, server clock
+  if (!m.del) await env.DB.batch([chatBump(env, m.chat), env.DB.prepare('UPDATE chat_msgs SET del = 1, body = NULL, meta = NULL, img = 0, ver = (SELECT ver FROM chat_rooms WHERE id = ?1) WHERE id = ?2').bind(m.chat, n), env.DB.prepare('DELETE FROM chat_imgs WHERE msg = ?').bind(n),
     // CT11: the chat's newest pointer must not stay on the deleted message (the list would show "message deleted" for ever)
     env.DB.prepare('UPDATE chat_rooms SET last = COALESCE((SELECT MAX(id) FROM chat_msgs WHERE chat = ?1 AND del = 0), 0) WHERE id = ?1 AND last = ?2').bind(m.chat, n),
     // CT10: what the message kept (reactions, pin, task, poll votes) goes in the same batch as the delete, not after it
     env.DB.prepare('DELETE FROM chat_pins WHERE chat = ?1 AND msg = ?2').bind(m.chat, n), ...['chat_reacts', 'chat_tasks', 'chat_votes'].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE msg = ?1`).bind(n))]);
   return json({ ok: true });
+}
+// ---- edit chat: the sender changes the text of their own text message (within CHAT_OWN_MS of sending, server clock) ----
+// Only a plain text message (kind 'text', no photo, not deleted). The text limit and the empty check are those of a send. The edited time
+// is kept in the message's meta as "ed" (no new column). The change gives the chat a new change number, so the poll carries it to the others.
+// A refused edit writes nothing. Edits count toward the per-minute limit of messages (CHAT_PER_MIN): the sends of the minute plus the edits.
+const CHAT_OWN_MS = 3600000;
+async function chatMsgEdit(u, env, b) {
+  const one = id => env.DB.prepare(CHAT_MSG('?2') + ' WHERE m.id = ?1').bind(id, u.op).first();
+  const x = await chatOfMsg(env, u, b.id), m = x && x.m;
+  if (!m) return fail(404, 'not_found', 'Message not found');
+  if (m.uid !== u.op) return fail(403, 'permission_denied', 'You can edit only your own messages');
+  if (typeof b.text !== 'string') return fail(400, 'invalid_argument', 'Bad message');
+  const text = b.text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
+  if (m.del) return fail(400, 'invalid_argument', 'A deleted message cannot be edited.');
+  if (m.kind !== 'text' || m.img) return fail(400, 'invalid_argument', 'Only a text message can be edited.');
+  if (!text) return fail(400, 'invalid_argument', 'Write a message. To remove it, use Delete.');
+  if (text.length > CHAT_TEXT) return fail(400, 'invalid_argument', 'The message is too long (' + CHAT_TEXT.toLocaleString('en-IN') + ' letters at most)');
+  const now = Date.now();
+  if (now - m.at > CHAT_OWN_MS) return fail(403, 'permission_denied', 'You can edit a message only within 60 minutes of sending it.');
+  const cur = await env.DB.prepare('SELECT body FROM chat_msgs WHERE id = ?').bind(m.id).first();
+  if (cur && cur.body === text) return json({ ok: true, msg: chatMsg(await one(m.id)) }); // the same text: nothing changes
+  // the per-minute limit: sends of the last minute plus the edits of the same window (chat_rate, k 'edit')
+  const sent = await env.DB.prepare('SELECT COUNT(*) AS n FROM chat_msgs WHERE uid = ? AND at > ?').bind(u.op, now - 60000).first();
+  const eds = await env.DB.prepare("SELECT COALESCE(SUM(n), 0) AS n FROM chat_rate WHERE uid = ? AND k = 'edit' AND slot >= ?").bind(u.op, Math.floor((now - 60000) / 60000)).first();
+  if (sent.n + eds.n >= CHAT_PER_MIN) return fail(429, 'rate_limited', 'Too many messages in a short time. Wait a minute and try again.');
+  await env.DB.batch([chatBump(env, m.chat),
+    env.DB.prepare("UPDATE chat_msgs SET body = ?1, meta = json_set(COALESCE(meta, '{}'), '$.ed', ?2), ver = (SELECT ver FROM chat_rooms WHERE id = ?3) WHERE id = ?4 AND uid = ?5 AND del = 0 AND kind = 'text' AND img = 0").bind(text, now, m.chat, m.id, u.op),
+    env.DB.prepare("INSERT INTO chat_rate (uid, k, slot, n) VALUES (?1, 'edit', ?2, 1) ON CONFLICT(uid, k, slot) DO UPDATE SET n = n + 1").bind(u.op, Math.floor(now / 60000)),
+    env.DB.prepare("DELETE FROM chat_rate WHERE uid = ?1 AND k = 'edit' AND slot < ?2").bind(u.op, Math.floor((now - 60000) / 60000))]);
+  return json({ ok: true, msg: chatMsg(await one(m.id)) });
 }
 // A direct chat with one user: there is one per pair, whoever opens it first.
 async function chatOpen(u, env, b) {
@@ -1607,8 +1638,8 @@ async function chatLeave(u, env, b) {
 }
 // More routes: CHAT_GET.name = async (u, env, url, parts) => Response for GET /api/chat/name[/...]; CHAT_POST.name = async (u, env, body) => Response.
 // Each must call chatRoom() / chatOfMsg() itself before it reads or changes anything of a chat.
-const CHAT_WRITE = new Set(['send', 'open', 'group', 'edit', 'del', 'react', 'pin', 'fwd', 'task', 'taskset', 'pollnew', 'vote', 'pollclose', 'dann']); // writes that need the chat 'a' (add) right; read, leave, emute and typing stay open to a view-only role
-const CHAT_GET = {}, CHAT_POST = { send: chatSend, read: chatRead, del: chatDel, open: chatOpen, group: chatGroup, edit: chatEdit, leave: chatLeave };
+const CHAT_WRITE = new Set(['send', 'open', 'group', 'edit', 'msgedit', 'del', 'react', 'pin', 'fwd', 'task', 'taskset', 'pollnew', 'vote', 'pollclose', 'dann']); // writes that need the chat 'a' (add) right; read, leave, emute and typing stay open to a view-only role
+const CHAT_GET = {}, CHAT_POST = { send: chatSend, read: chatRead, del: chatDel, open: chatOpen, group: chatGroup, edit: chatEdit, msgedit: chatMsgEdit, leave: chatLeave };
 // ---- chat a: files and voice notes ----
 // A file or a voice note is a message of kind 'file' / 'voice'. Its bytes are kept as base64 text in chat_files, cut into pieces of
 // 1,000,000 letters (a D1 row holds 2 MB at most), under a random file id (fid) that only the message's meta knows.

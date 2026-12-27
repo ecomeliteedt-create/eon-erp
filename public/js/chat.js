@@ -86,13 +86,14 @@ TC_EV.chat = (e, x) => { const c = e.chat, prev = TC.chats[c.id]; c.all = c.memb
 TC_EV.msg = (e, x) => { x.msgs.push(e.m); };
 // CT1: another person is signed in on this tab (no reload): nothing of the last person stays in memory for the next one
 function tcUserChanged() {
-  TC.chats = {}; TC.M = {}; TC.open = ''; TC.v = 0; TC.first = true; TC.imgs = {}; TC.draft = {}; TC.people = []; TC.re = null; TC.ph = ''; TC_DR.re = {}; TC_DR.ph = {};
+  TC.chats = {}; TC.M = {}; TC.open = ''; TC.v = 0; TC.first = true; TC.imgs = {}; TC.draft = {}; TC.people = []; TC.re = null; TC.ph = ''; TC.ed = null; TC.edKeep = ''; TC_DR.re = {}; TC_DR.ph = {};
   Object.values(TCA.urls).forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} }); TCA.urls = {}; TCA.playing = 0;
   TCC.tasks = null; TCC.vid = 0; TCE.on = {}; TCE.typ = {}; TCE.men = {};
   TCE.mute = {}; TCE.menN = {}; TCE.pend = null; TCE.tChat = ''; TCE.tSent = 0; // F05-005: the mute of the last person is not the next one's (TCE.pop stays: it is the saved pop-up function)
 }
 function tcTake(j, since) {
-  if (j.reset) { TC.v = 0; TC.chats = {}; TC.M = {}; TC.first = true; TC.fails = 0; TC.open = ''; TC.sel = 0; TC.mark = -1; TC.sigL = ''; TC.sigM = null; TC.re = null; TC.ph = ''; TC_DR.re = {}; TC_DR.ph = {}; if (tcShown()) tcDraw(); return; } // the server's numbers started again: load everything again on the next ask (CT84: the open chat, the selection and the caches go too; no back-off delay)
+  if (j.reset) { TC.v = 0; TC.chats = {}; TC.M = {}; TC.first = true; TC.fails = 0; TC.open = ''; TC.sel = 0; TC.mark = -1; TC.sigL = ''; TC.sigM = null; TC.re = null; TC.ph = ''; TC.ed = null; TC.edKeep = ''; TC_DR.re = {}; TC_DR.ph = {}; if (tcShown()) tcDraw(); return; } // the server's numbers started again: load everything again on the next ask (CT84: the open chat, the selection and the caches go too; no back-off delay)
+  if (j.now) TC.skew = j.now - Date.now(); // the server's clock: a device clock that is wrong does not change what Delete offers
   const userChg = !!(j.me && TC.me && j.me !== TC.me); // F05-001: another person is signed in on this tab
   if (userChg) tcUserChanged();
   if (j.me) TC.me = j.me;
@@ -155,14 +156,18 @@ function tcDrawList() {
   if (TC.sigL !== h) { TC.sigL = h; $('tcList').innerHTML = h; }
 }
 const tcTick = (c, m) => { if (m.pend) return m.fail ? '<i class="tck bad" title="Not sent">⚠</i>' : '<i class="tck" title="Sending">🕓</i>'; const o = tcOthers(c).filter(x => !x.off || c.kind !== 'g'); return o.length && o.every(x => x.seen >= m.id) ? `<i class="tck rd" title="${c.kind === 'g' ? 'Read by everyone' : 'Read'}">✓✓</i>` : '<i class="tck" title="Sent">✓</i>'; };
+// Edit chat: Delete and Edit are offered to the sender only. The clock is the server's (TC.skew, from the poll answer); the server checks again.
+const tcNowS = () => Date.now() + (TC.skew || 0), TC_OWN_MS = 3600000;
+const tcCanDel = m => m.u === TC.me && !m.pend && !m.del && tcNowS() - m.at <= TC_OWN_MS;
+const tcCanEdit = (c, m) => m.u === TC.me && !m.pend && !m.del && !m.img && (!m.kind || m.kind === 'text') && tcNowS() - m.at <= TC_OWN_MS;
 function tcMsgHtml(c, m, showWho, by) {
   const mine = m.u === TC.me, sel = TC.sel === m.id, re = m.re && by && by.get(m.re.id) && by.get(m.re.id).del ? { ...m.re, del: 1, t: '', img: 0 } : m.re; // a quoted message that was deleted since shows as deleted
   const q = re && !m.del ? `<button type="button" class="tcq" data-q="${re.id}" data-noi18n><b>${esc(tcWho(c, re.u))}</b><span>${esc(tcPrev(c, re))}</span></button>` : '';
   const src = m.img ? (m.local || TC.imgs[m.id] || '') : '', pic = m.img ? `<button type="button" class="tcpic${TC.imgs[m.id] === '' ? ' gone' : ''}" data-pic="${esc(m.id)}" aria-label="Open photo"><img alt="Photo"${typeof src === 'string' && src ? ` src="${esc(src)}"` : ''}></button>` : '';
   const K = m.kind && m.kind !== 'text' ? TC_KIND[m.kind] : null;
   const body = m.del ? '<div class="tctx tcdel">🚫 Message deleted</div>' : K && K.html ? K.html(c, m) : m.kind && m.kind !== 'text' && !m.t ? '<div class="tctx tcdel">This kind of message needs the newest version of the app. Reload the page.</div>' : (m.t ? `<div class="tctx" data-noi18n>${tcText(m.t)}</div>` : '');
-  const acts = sel && !m.del ? `<div class="tca">${m.pend ? (m.fail ? '<button type="button" data-ma="retry">Try again</button><button type="button" data-ma="drop">Remove</button>' : '') : `<button type="button" data-ma="reply">↩ Reply</button>${m.t ? '<button type="button" data-ma="copy">Copy</button>' : ''}${TC_ACT.filter(a => a.show(c, m)).map(a => `<button type="button" data-ma="x:${esc(a.id)}">${esc(a.label(c, m))}</button>`).join('')}${mine ? '<button type="button" data-ma="del" class="tcdanger">Delete</button>' : ''}`}</div>` : '';
-  return `<div class="tcb ${mine ? 'me' : 'ot'}${sel ? ' sel' : ''}${m.fail ? ' fail' : ''}" data-m="${esc(m.id)}"><div class="tcbb">${showWho ? `<b class="tcwho" data-noi18n style="--h:${tcHue(tcWho(c, m.u))}">${esc(tcWho(c, m.u))}</b>` : ''}${q}${pic}${body}<small class="tct">${m.fail ? 'Not sent · tap to try again ' : ''}${esc(fT(m.at))}${mine && !m.del ? ' ' + tcTick(c, m) : ''}</small></div>${acts}</div>`;
+  const acts = sel && !m.del ? `<div class="tca">${m.pend ? (m.fail ? '<button type="button" data-ma="retry">Try again</button><button type="button" data-ma="drop">Remove</button>' : '') : `<button type="button" data-ma="reply">↩ Reply</button>${m.t ? '<button type="button" data-ma="copy">Copy</button>' : ''}${TC_ACT.filter(a => a.show(c, m)).map(a => `<button type="button" data-ma="x:${esc(a.id)}">${esc(a.label(c, m))}</button>`).join('')}${tcCanEdit(c, m) ? '<button type="button" data-ma="edit">Edit</button>' : ''}${mine && tcCanDel(m) ? '<button type="button" data-ma="del" class="tcdanger">Delete</button>' : ''}`}</div>` : '';
+  return `<div class="tcb ${mine ? 'me' : 'ot'}${sel ? ' sel' : ''}${m.fail ? ' fail' : ''}" data-m="${esc(m.id)}"><div class="tcbb">${showWho ? `<b class="tcwho" data-noi18n style="--h:${tcHue(tcWho(c, m.u))}">${esc(tcWho(c, m.u))}</b>` : ''}${q}${pic}${body}<small class="tct">${m.fail ? 'Not sent · tap to try again ' : ''}${esc(fT(m.at))}${m.meta && m.meta.ed ? ' <i class="tced">edited</i>' : ''}${mine && !m.del ? ' ' + tcTick(c, m) : ''}</small></div>${acts}</div>`;
 }
 function tcDrawConv() {
   const c = TC.chats[TC.open], box = $('tcMsgs');
@@ -196,6 +201,7 @@ function tcDrawConv() {
   }
   if (box.scrollHeight - box.scrollTop - box.clientHeight < 90) $('tcDown').hidden = true;
   // the reply and photo strips above the message box
+  $('tcEd').hidden = !TC.ed; if (TC.ed) $('tcEdTx').textContent = TC.ed.t || '';
   $('tcRe').hidden = !TC.re; if (TC.re) { $('tcReWho').textContent = tcWho(c, TC.re.u); $('tcReTx').textContent = tcPrev(c, TC.re); }
   $('tcPh').hidden = !TC.ph; if (TC.ph && $('tcPhImg').getAttribute('src') !== TC.ph) $('tcPhImg').src = TC.ph;
   if (!S || !S.loaded) TC.jump = true; // still loading: the first drawing of the messages themselves goes to the "New messages" line (or to the end), not this placeholder
@@ -236,6 +242,7 @@ if (window.visualViewport) { visualViewport.addEventListener('resize', tcSize); 
 const tcPrevMeta = x => ({ name: x.name ?? null, dur: x.dur ?? null, t: x.t ?? null, ty: x.ty ?? null, n: x.n ?? null }); // CT112: what a one-line preview needs of a message's meta (the same five the server sends)
 const TC_DR = { re: {}, ph: {} }; // CT35: the reply quote and the photo of each chat's draft
 function tcOpen(id) {
+  if (TC.ed) { TC.ed = null; $('tcIn').value = TC.edKeep || ''; TC.edKeep = ''; }
   if (TC.open && $('tcIn')) { TC.draft[TC.open] = $('tcIn').value; TC_DR.re[TC.open] = TC.re; TC_DR.ph[TC.open] = TC.ph; }
   TC.open = Object.prototype.hasOwnProperty.call(TC.chats, id) ? id : ''; TC.sel = 0; TC.re = TC_DR.re[TC.open] || null; TC.ph = TC_DR.ph[TC.open] || ''; TC.sigM = null; $('tcDown').hidden = true;
   const c = TC.chats[TC.open]; TC.mark = c && c.unread ? c.seen || 0 : -1; // -1: no "New messages" line (0 = nothing of this chat was read yet: the line goes above its first message)
@@ -271,6 +278,17 @@ function tcResend() {
   for (const c in TC.M) for (const m of TC.M[c].list) if (m.pend && m.fail && m.net && (m.tries = (m.tries || 0) + 1) <= 6) tcPost(c, m);
 }
 addEventListener('online', () => { tcResend(); }); // the poll that follows (bottom of this file) is the one that asks
+// Edit chat: the composer holds the text of the message being edited; Send saves it (the server checks the rules). Cancel restores the draft.
+function tcEdEnd() { TC.ed = null; $('tcIn').value = TC.edKeep || ''; TC.edKeep = ''; tcGrow(); tcDraw(); }
+async function tcEditSend(c) {
+  const m = TC.ed, text = $('tcIn').value.replace(/\r\n?/g, '\n').trim();
+  if (!text) return toast('Write a message. To remove it, use Delete.');
+  if (text.length > TC_MAX) return toast('The message is too long (4,000 letters at most).');
+  if (text === m.t) return tcEdEnd();
+  try { const j = await tcApi('msgedit', { id: m.id, text }); Object.assign(m, j.msg); tcEdEnd(); }
+  catch (x) { toast(failMsg(x)); }
+}
+$('tcEdX').onclick = () => { tcEdEnd(); $('tcIn').focus(); };
 // Send a message into a chat: it shows at once as "sending" and goes to the server. f = { text, img (data URL), re (a message), kind, meta }.
 function tcPush(cid0, f) {
   const c = TC.chats[cid0]; if (!c) return null; TC.idleN = 0; // my own message: back to the quick poll
@@ -281,6 +299,7 @@ function tcPush(cid0, f) {
 }
 function tcSend() {
   const c = TC.chats[TC.open]; if (!c) return;
+  if (TC.ed) return tcEditSend(c);
   const text = $('tcIn').value.replace(/\r\n?/g, '\n').trim(); if (!text && !TC.ph) return;
   if (text.length > TC_MAX) return toast('The message is too long (4,000 letters at most).');
   const f = { text, img: TC.ph, re: TC.re }; $('tcIn').value = ''; delete TC.draft[c.id]; TC.re = null; TC.ph = ''; tcGrow();
@@ -314,6 +333,7 @@ $('tcMsgs').addEventListener('click', async e => {
     if (k.startsWith('x:')) { const x = TC_ACT.find(y => y.id === k.slice(2)); tcDraw(); return x && x.run(c, m); }
     if (k === 'reply') { TC.re = m; tcDraw(); return $('tcIn').focus(); }
     if (k === 'copy') { try { await navigator.clipboard.writeText(m.t); toast('Copied'); } catch (x) { toast('Could not copy.'); } return tcDraw(); }
+    if (k === 'edit') { TC.edKeep = $('tcIn').value; TC.ed = m; TC.re = null; $('tcIn').value = m.t || ''; tcGrow(); tcDraw(); $('tcIn').focus(); return; }
     if (k === 'retry') return tcPost(c.id, m);
     if (k === 'drop') { S.list = S.list.filter(x => x !== m); return tcDraw(); }
     if (k === 'del') { if (!(await confirm2('Delete this message?', 'It is removed for everyone in the chat. They will see “Message deleted”.', 'Delete'))) return tcDraw();
