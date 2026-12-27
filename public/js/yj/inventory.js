@@ -454,7 +454,8 @@
       return true;
     };
     const base = () => rows.filter(r => (!st.quality || r.quality_name === st.quality) && (!st.colour || r.colour === st.colour) && (!st.grade || r.grade_label === st.grade)
-      && (!st.rack || (r.rack_name || '—') === st.rack) && (!st.age || BUCKETS[bucketOf(r.age)][0] === st.age) && inPeriod(r));
+      && (!st.rack || (r.rack_name || '—') === st.rack) && (!st.age || BUCKETS[bucketOf(r.age)][0] === st.age) && inPeriod(r)
+      && YJ.hit(st.q, r.roll_no, r.barcode, r.quality_name, r.colour, r.design_no, r.lot));
     const selIds = () => Object.keys(st.sel).filter(id => byId[id]);
     const pickRolls = id => {
       const list = id ? [id] : selIds();
@@ -478,6 +479,8 @@
       if (t.dataset.sel) { if (t.checked) st.sel[t.dataset.sel] = 1; else delete st.sel[t.dataset.sel]; return YJ.redraw(); }
       if (t.dataset.selall) { base().forEach(r => { if (t.checked) st.sel[r.id] = 1; else delete st.sel[r.id]; }); return YJ.redraw(); }
     });
+    // a new search starts on page 1 of the matching rolls (the shell's search handler redraws after this)
+    el.addEventListener('input', e => { if (e.target.matches && e.target.matches('[data-search="q"]') && st.pgr) st.pgr.pg = 1; });
 
     const sel = (key, label, list, cur) => `<select class="auto" data-f="${key}" aria-label="${esc(label)}"><option value="">${esc(label)}: All</option>${list.map(v => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
 
