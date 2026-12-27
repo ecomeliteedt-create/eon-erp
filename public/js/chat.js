@@ -40,31 +40,42 @@ function tcText(s) {
   return String(s || '').split(/(https?:\/\/[^\s<>"']+)/g).map((p, i) => { if (!(i % 2)) return esc(p);
     const [u, tail] = tcUrlTail(p); return /^https?:\/\/[^\s/.]+\.[^\s/.]/.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow">${esc(u)}</a>${esc(tail)}` : esc(p); }).join(''); // a host needs a dot: http://localhost is not linked
 }
-const tcPrev = (c, m) => !m ? '' : m.del ? 'Message deleted' : m.kind && m.kind !== 'text' ? (TC_KIND[m.kind] && TC_KIND[m.kind].prev ? String(TC_KIND[m.kind].prev(m, c) || '') : String(m.t || 'Message')).slice(0, 90) : (m.img ? '📷 ' + (m.t ? '' : 'Photo') : '') + String(m.t || '').replace(/\s+/g, ' ').slice(0, 90);
+function tcCut(s, n) { return Array.from(String(s)).slice(0, n).join(''); } // n characters (code points): an emoji is not cut in half
+const tcPrev = (c, m) => !m ? '' : m.del ? 'Message deleted' : m.kind && m.kind !== 'text' ? tcCut(TC_KIND[m.kind] && TC_KIND[m.kind].prev ? String(TC_KIND[m.kind].prev(m, c) || '') : String(m.t || 'Message'), 90) : (m.img ? '📷 ' + (m.t ? '' : 'Photo') : '') + tcCut(String(m.t || '').replace(/\s+/g, ' '), 90);
 const tcUnread = () => Object.values(TC.chats).reduce((a, c) => a + (TC.quiet && TC.quiet(c) ? (TC.quietN ? TC.quietN(c) : 0) : c.unread || 0), 0); // TC.quiet(c): a muted chat is not counted (chat-e.js)
 function tcBadge() {
   const n = tcOn() ? tcUnread() : 0, txt = n > 99 ? '99+' : String(n);
   ['tcTabN', 'tcBnN', 'tcMoreN'].forEach(id => { const el = $(id); if (!el) return; el.textContent = txt; el.hidden = !n || (id === 'tcMoreN' && !!$('bnChat') && !$('bnChat').classList.contains('hide')); });
   if (window.lnDraw) lnDraw(); // the desktop launcher's badge (launcher.js)
+  if (window.ntRefresh) ntRefresh(); // the bell list and the app icon badge (extras.js) count the chats too
 }
+// the bell (extras.js): a chat where someone called me by name and I have not read it yet (a muted chat too: its mentions still count)
+function tcNotes() { if (!tcOn()) return []; return Object.values(TC.chats).filter(c => c.unread > 0 && (TCE.men[c.id] || 0) > (c.seen || 0)).map(c => ({ c: 'st-low', chat: true, t: 'New mention in ' + tcTitle(c), go: () => { location.hash = 'chat/' + c.id; } })); }
 
 /* ----- asking the server ----- */
 function tcLoop() {
   clearTimeout(TC.t); if (!TC.on) return;
   // in the background the app asks only when a pop-up could be shown (notifications on and allowed); otherwise it waits until the page is in front again
   if (document.hidden && !(ntOn() && ((typeof DESK === 'object' && DESK && DESK.notification) || ('Notification' in window && Notification.permission === 'granted')))) return;
-  const base = !document.hidden && tcShown() ? TC_FAST : TC_SLOW;
+  // F05-008: after 10 polls in a row with nothing new the Chat screen asks every 12 s (back to 4 s on a touch, a change, a return)
+  const base = !document.hidden && tcShown() ? (TC.idleN >= 10 ? 12000 : TC_FAST) : TC_SLOW;
   TC.t = setTimeout(tcPoll, TC.fails ? Math.min(60000, base * 2 ** TC.fails) : base);
 }
-function tcPoll() { // one request at a time; whoever asks while one is running gets that one
+// one request at a time: whoever asks while one is running gets that one. force (the connection is back, the page is in front,
+// my own change went through): the running one is left behind (its answer is ignored) and a new one goes out at once
+function tcPoll(force) {
   clearTimeout(TC.t);
   if (!tcOn()) { TC.on = false; return Promise.resolve(); }
-  if (TC.p) return TC.p;
-  const open = tcShown() && TC.M[TC.open] && TC.M[TC.open].loaded ? TC.open : '', since = TC.v;
-  return TC.p = tcApi('poll?since=' + since + (open ? '&c=' + encodeURIComponent(open) : '') + (document.hidden ? '&bg=1' : '')).then(j => { TC.fails = 0; tcTake(j, since); tcResend(); },
-    e => { TC.fails++; if (e && (e.code === 'permission_denied' || e.code === 'unauthenticated')) { TC.on = false; tcBadge(); } }).finally(() => { TC.p = null; tcLoop(); });
+  if (TC.p && !force) return TC.p;
+  const open = tcShown() && TC.M[TC.open] && TC.M[TC.open].loaded ? TC.open : '', since = TC.v, gen = TC.gen = (TC.gen || 0) + 1;
+  return TC.p = tcApi('poll?since=' + since + (open ? '&c=' + encodeURIComponent(open) : '') + (document.hidden ? '&bg=1' : '')).then(j => { if (gen !== TC.gen) return;
+      const was = TC.fails; TC.fails = 0; tcTake(j, since); TC.idleN = j.ev && j.ev.length ? 0 : (TC.idleN || 0) + 1;
+      if (was) tcResend(); // F05-004: messages that failed are sent again when the connection is back, not after every good poll
+    },
+    e => { if (gen !== TC.gen) return; TC.fails++; if (e && (e.code === 'permission_denied' || e.code === 'unauthenticated')) { TC.on = false; tcBadge(); } })
+    .finally(() => { if (gen !== TC.gen) return; TC.p = null; if (TC.asap) { TC.asap = false; tcPoll(); } else tcLoop(); });
 }
-const tcNow = async () => { if (TC.p) await TC.p; await tcPoll(); }; // after a change of my own: ask again, once the running request is back
+const tcNow = async () => { await tcPoll(true); }; // after a change of my own: ask again at once (the server has it now; a request that was on its way is left behind)
 TC_EV.gone = e => { const was = TC.chats[e.c]; delete TC.chats[e.c]; delete TC.M[e.c]; if (TC.open === e.c) { TC.open = ''; if (tcShown()) { tcGoto(''); if (was) toast('You are no longer in ' + tcTitle(was) + '.'); } } };
 TC_EV.chat = (e, x) => { const c = e.chat, prev = TC.chats[c.id]; c.all = c.members || []; c.members = c.all.filter(m => !m.gone); TC.chats[c.id] = c;
   if (x.since > 0 && c.last && !c.last.del && c.last.u !== TC.me && c.unread > 0 && (!prev || !prev.last || c.last.id > prev.last.id)) tcNotify(c);
@@ -78,16 +89,20 @@ function tcUserChanged() {
   TC.chats = {}; TC.M = {}; TC.open = ''; TC.v = 0; TC.first = true; TC.imgs = {}; TC.draft = {}; TC.people = []; TC.re = null; TC.ph = ''; TC_DR.re = {}; TC_DR.ph = {};
   Object.values(TCA.urls).forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} }); TCA.urls = {}; TCA.playing = 0;
   TCC.tasks = null; TCC.vid = 0; TCE.on = {}; TCE.typ = {}; TCE.men = {};
+  TCE.mute = {}; TCE.menN = {}; TCE.pend = null; TCE.tChat = ''; TCE.tSent = 0; // F05-005: the mute of the last person is not the next one's (TCE.pop stays: it is the saved pop-up function)
 }
 function tcTake(j, since) {
   if (j.reset) { TC.v = 0; TC.chats = {}; TC.M = {}; TC.first = true; TC.fails = 0; TC.open = ''; TC.sel = 0; TC.mark = -1; TC.sigL = ''; TC.sigM = null; TC.re = null; TC.ph = ''; TC_DR.re = {}; TC_DR.ph = {}; if (tcShown()) tcDraw(); return; } // the server's numbers started again: load everything again on the next ask (CT84: the open chat, the selection and the caches go too; no back-off delay)
-  if (j.me && TC.me && j.me !== TC.me) tcUserChanged();
+  const userChg = !!(j.me && TC.me && j.me !== TC.me); // F05-001: another person is signed in on this tab
+  if (userChg) tcUserChanged();
   if (j.me) TC.me = j.me;
   const x = { since, c: j.c || '', msgs: [] }; let chg = false;
   for (const e of j.ev || []) { const f = TC_EV[e.k]; if (f) try { if (f(e, x) !== false) chg = true; } catch (err) { console.error(err); } }
   if (x.c && TC.M[x.c] && TC.M[x.c].loaded) { if (j.stale) { const S = TC.M[x.c]; S.loaded = false; S.more = false; S.list = S.list.filter(m => m.pend); TC.sigM = null; tcLoad(x.c); } // the older pages too: a message deleted there would stay on screen
     else if (x.msgs.length) tcMerge(TC.M[x.c], x.msgs); }
-  TC.v = j.v;
+  // the version of this answer is taken only when nothing reset the cursor while it was on its way (a user change, a sign-out):
+  // otherwise the next poll asks from 0 at once, so no chat of the new person is skipped
+  if (userChg || TC.v !== since) { TC.v = 0; TC.asap = true; } else TC.v = j.v;
   if (chg || TC.first) { TC.first = false; tcBadge(); if (tcShown()) renderTab(); }
 }
 function tcMerge(S, msgs) {
@@ -99,18 +114,20 @@ function tcMerge(S, msgs) {
 async function tcLoad(c, older) {
   const S = TC.M[c] = TC.M[c] || { list: [], more: false, loaded: false, busy: false };
   if (S.busy) { if (!older) S.again = true; return; }
-  S.busy = true;
+  S.busy = true; let failed = false;
   try {
     const first = older ? (S.list.find(m => !m.pend) || {}).id || 0 : 0, j = await tcApi('msgs?c=' + encodeURIComponent(c) + (first ? '&before=' + first : ''));
     if (TC.M[c] !== S) return;
     if (older) { TC.keep = true; tcMerge(S, j.msgs); S.more = j.more; }
     else { const have = S.list.filter(m => !m.pend), joins = S.loaded && have.length && j.msgs.length && j.msgs[0].id <= have[have.length - 1].id; // the new page reaches what is already shown: the older pages stay
       if (!joins) { S.list = S.list.filter(m => m.pend); S.more = j.more; } tcMerge(S, j.msgs); S.loaded = true; S.err = ''; }
-  } catch (e) { if (TC.M[c] === S) { S.err = e && e.code === 'unavailable' ? 'No connection. Messages will load when it is back.' : failMsg(e); if (!S.loaded) setTimeout(() => { if (TC.open === c && tcShown() && TC.M[c] === S && !S.loaded) tcLoad(c); }, 5000); } }
+  } catch (e) { failed = true; if (TC.M[c] === S) { S.err = e && e.code === 'unavailable' ? 'No connection. Messages will load when it is back.' : failMsg(e);
+    // F05-002: a failed load is tried again after 5 s, never at once (the same for a page that was already loaded)
+    if (!older) setTimeout(() => { if (TC.open === c && tcShown() && TC.M[c] === S && !S.busy && (!S.loaded || (TC.chats[c] && TC.chats[c].last && TC.chats[c].last.id > ((S.list.filter(m => !m.pend).pop() || {}).id || 0)))) tcLoad(c); }, 5000); } }
   finally { S.busy = false; }
   if (TC.M[c] !== S) return;
   const sum = TC.chats[c], top = (S.list.filter(m => !m.pend).pop() || {}).id || 0;
-  if (S.again || (S.loaded && !older && sum && sum.last && sum.last.id > top)) { S.again = false; return tcLoad(c); } // a message came while this page was on its way
+  if (!failed && (S.again || (S.loaded && !older && sum && sum.last && sum.last.id > top))) { S.again = false; return tcLoad(c); } // a message came while this page was on its way (not after a failed one: that waits for the timer above)
   if (tcShown() && TC.open === c) tcDraw();
 }
 function tcNotify(c) {
@@ -236,6 +253,8 @@ function tcPost(c, m) {
 }
 async function tcPost1(c, m) {
   { const S = TC.M[c]; if (S && !S.list.includes(m)) return; } // it was sent meanwhile (the server's copy came with the news) or removed
+  // F01-006: an earlier message of this chat that is still not sent (no connection) holds this one back, so the order written is kept; the resend goes in order
+  { const S = TC.M[c], i = S ? S.list.indexOf(m) : -1; if (S && S.list.some((x, k) => k < i && x !== m && x.pend && x.fail && x.net)) { m.fail = true; m.net = true; if (tcShown()) tcDraw(); return; } }
   try {
     const j = await tcApi('send', { c, text: m.t, img: m.local || null, re: m.re ? m.re.id : null, cid: m.cid, ...(m.kind && m.kind !== 'text' ? { kind: m.kind, meta: m.meta } : m.meta ? { meta: m.meta } : {}) });
     const S = TC.M[c]; if (j.msg.img && m.local) TC.imgs[j.msg.id] = m.local;
@@ -251,10 +270,10 @@ function tcResend() {
   if (navigator.onLine === false) return;
   for (const c in TC.M) for (const m of TC.M[c].list) if (m.pend && m.fail && m.net && (m.tries = (m.tries || 0) + 1) <= 6) tcPost(c, m);
 }
-addEventListener('online', () => { tcResend(); tcPoll(); });
+addEventListener('online', () => { tcResend(); }); // the poll that follows (bottom of this file) is the one that asks
 // Send a message into a chat: it shows at once as "sending" and goes to the server. f = { text, img (data URL), re (a message), kind, meta }.
 function tcPush(cid0, f) {
-  const c = TC.chats[cid0]; if (!c) return null;
+  const c = TC.chats[cid0]; if (!c) return null; TC.idleN = 0; // my own message: back to the quick poll
   const S = TC.M[c.id] = TC.M[c.id] || { list: [], more: false, loaded: false, busy: false }; // may be sent while the older messages are still loading
   const cid = uid('m'), r = f.re, m = { id: 'p' + cid, cid, pend: true, c: c.id, u: TC.me, at: Date.now(), kind: f.kind || 'text', meta: f.meta ?? null, t: f.text || '', img: f.img ? 1 : 0, local: f.img || '', re: r ? { id: r.id, u: r.u, kind: r.kind, t: r.t, img: r.img, del: r.del, ...(r.meta && typeof r.meta === 'object' ? { meta: tcPrevMeta(r.meta) } : {}) } : null, del: 0 };
   S.list.push(m); if (c.id === TC.open) { TC.sel = 0; TC.mark = -1; TC.jump = true; }
@@ -392,6 +411,7 @@ HOOKS.push(() => {
   if (!tcShown()) document.body.classList.remove('tcfull');
   tcBadge();
 });
-addEventListener('hashchange', () => { if (!tcShown()) document.body.classList.remove('tcfull'); if (TC.on && !TC.p) { clearTimeout(TC.t); tcShown() ? tcPoll() : tcLoop(); } });
-document.addEventListener('visibilitychange', () => { if (!TC.on) return; if (document.hidden) tcLoop(); else { TC.fails = 0; tcPoll(); if (tcShown()) tcDraw(); } });
-addEventListener('online', () => { if (TC.on) { TC.fails = 0; tcPoll(); } });
+addEventListener('hashchange', () => { if (!tcShown()) document.body.classList.remove('tcfull'); TC.idleN = 0; if (TC.on && !TC.p) { clearTimeout(TC.t); tcShown() ? tcPoll() : tcLoop(); } });
+document.addEventListener('visibilitychange', () => { if (!TC.on) return; if (document.hidden) tcLoop(); else { TC.fails = 0; TC.idleN = 0; tcPoll(true); if (tcShown()) tcDraw(); } }); // F05-003: a request that hung in the background does not hold this one back
+addEventListener('online', () => { if (TC.on) { TC.fails = 0; tcPoll(true); } });
+addEventListener('pointerdown', () => { TC.idleN = 0; }, { capture: true, passive: true }); // a touch: the Chat screen polls at the quick rate again

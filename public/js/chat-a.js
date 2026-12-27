@@ -84,8 +84,8 @@ function tcaAudio() {
     if (!TCA.ext.includes(ext)) return toast('This kind of file cannot be sent. Allowed: PDF, Excel, CSV, Word, PowerPoint, text, ZIP and photos.');
     if (f.size > TCA.max) return toast('The file is too large (3 MB at most). This one is ' + (Math.ceil(f.size / 1e4) / 100) + ' MB.'); // rounded up: a file just over the limit must not read "3 MB" or less
     if (!f.size) return toast('This file is empty.');
-    try { const data = await tcaB64(f); if (TC.open !== c.id) return;
-      const text = $('tcIn').value.replace(/\r\n?/g, '\n').trim().slice(0, 4000), re = TC.re; $('tcIn').value = ''; delete TC.draft[c.id]; TC.re = null; TC.ph = ''; if (typeof tcGrow === 'function') tcGrow(); // CT96: the attached photo preview is cleared with this send (it is not kept on screen)
+    try { const data = await tcaB64(f); if (TC.open !== c.id) return toast('The file was not sent: you left the chat while it was read. Open that chat and add the file again.'); // F01-007: say so, do not drop it silently
+      const text = tcCut($('tcIn').value.replace(/\r\n?/g, '\n').trim(), 4000), re = TC.re; $('tcIn').value = ''; delete TC.draft[c.id]; TC.re = null; TC.ph = ''; if (typeof tcGrow === 'function') tcGrow(); // CT96: the attached photo preview is cleared with this send (it is not kept on screen)
       if (typeof tcDraw === 'function') tcDraw();
       tcPush(c.id, { kind: 'file', text, re, meta: { name: f.name, ext, size: f.size, data } }); }
     catch (x) { toast('The file could not be read.'); }

@@ -2,13 +2,13 @@
    Loaded after chat.js and uses its hooks. The server part is the block "chat e" in the API file; tables: schema-chat-e.sql.
    - Message info: "Info" under my own message. Who has read comes from the read markers the chat list already carries
      (members[].seen); the time comes from GET /api/chat/einfo/<id> (known for what was read at the marker's last move).
-   - Mute: my own setting for a chat (8 hours, 1 week, until turned back on). A muted chat gives no pop-up and is not counted
-     in the badge on the Chat button (TC.quiet, asked by tcUnread in chat.js); its own count stays in the list, grey, with 🔕.
+   - Mute: my own setting for a chat (8 hours, 1 week, until turned back on). A muted chat gives no pop-up and its unread count is not in the Chat badge,
+     except messages that call me by name (TC.quiet, TC.quietN, asked by tcUnread in chat.js); its own count stays in the list, grey, with 🔕.
      A message that mentions me still gives a pop-up when the server finds my user id in the message's meta.mentions.
    - Presence and typing arrive with the normal poll as the event 'epres' (no extra request): { now, on: { user: last active }, typ: [[chat, user, at]] }.
      "online" = the user's app asked for chat news in the last 2 minutes. While keys are pressed this file tells the server
      every 4 s at most (POST etyping); a typing note is dropped 5.5 s after it was last confirmed. */
-const TCE = { mute: {}, men: {}, menN: {}, pend: null, pop: null, on: {}, off: 0, typ: {}, tSent: 0, tChat: '', info: null, mc: '', mt: 0, n: 0 };
+const TCE = { mute: {}, men: {}, menN: {}, pend: null, pop: null, on: {}, off: 0, typ: {}, tSent: 0, tChat: '', info: null, mc: '', mt: 0, n: 0, tmr: 0 };
 const TCE_ONLINE = 120000, TCE_TYP = 5500, TCE_SEND = 4000;
 const tceNow = () => Date.now() + TCE.off; // the server's clock (presence and mute times are the server's)
 const tceMuted = c => { const u = c ? TCE.mute[c.id] : null; return u != null && (u === 0 || u > tceNow()); };
@@ -67,13 +67,18 @@ function tceMembers() { // group info: online / last seen under each name (the r
 }
 function tceDecor() { if (!tcShown()) return; tceList(); tceHead(); tceMembers(); if (TCE.info && $('tceInfoDlg').open) tceInfoDraw(); }
 { const b0 = tcDrawList; tcDrawList = function () { b0(); tceList(); }; }
-{ const b0 = tcDrawConv; tcDrawConv = function () { b0(); tceHead(); }; }
+{ const b0 = tcDrawConv; tcDrawConv = function () { b0(); tceHead(); tceKick(); }; }
 { const b0 = tcDrawInfo; tcDrawInfo = function () { b0(); tceMembers(); }; }
-// time passes: a typing note runs out, "online" turns into "last seen", a mute ends
-setInterval(() => { if (!TC.on || !tcShown() || document.hidden) return; TCE.n++;
+// time passes: a typing note runs out, "online" turns into "last seen". F05-009: the 1-second timer runs only while the chat is on
+// screen (tceKick, from tcDrawConv) and stops itself as soon as it is not; no timer runs on the other ERP screens
+function tceTick() {
+  if (!TC.on || !tcShown() || document.hidden) { clearInterval(TCE.tmr); TCE.tmr = 0; return; }
+  TCE.n++;
   const now = Date.now(); let any = false, cut = false;
   for (const c in TCE.typ) { for (const u in TCE.typ[c]) { if (now - TCE.typ[c][u] >= TCE_TYP) { delete TCE.typ[c][u]; cut = true; } else any = true; } }
-  if (cut || any || TCE.n % 15 === 0) tceDecor(); }, 1000);
+  if (cut || any || TCE.n % 15 === 0) tceDecor();
+}
+function tceKick() { if (!TCE.tmr) TCE.tmr = setInterval(tceTick, 1000); }
 function tceExpiry() { // when the next timed mute ends, the badge counts that chat again
   clearTimeout(TCE.mt); const now = tceNow(), next = Math.min(...Object.values(TCE.mute).filter(u => u > now));
   if (isFinite(next)) TCE.mt = setTimeout(() => { tcBadge(); if (tcShown()) tcDraw(); tceExpiry(); }, Math.min(next - now + 500, 2147000000));
@@ -143,7 +148,7 @@ $('tceInfoDlg').addEventListener('close', () => { TCE.info = null; });
 /* ----- mute ----- */
 TC_HEAD.push({ id: 'emute', label: c => tceMuted(c) ? '🔕' : '🔔', show: () => true, run: c => {
   const u = TCE.mute[c.id], mu = tceMuted(c); TCE.mc = c.id; $('tceMuteErr').textContent = '';
-  $('tceMuteNote').textContent = !mu ? 'A muted chat gives no pop-ups and is not counted on the Chat button. Its unread count still shows in the chat list. A message that mentions you still notifies you.'
+  $('tceMuteNote').textContent = !mu ? 'A muted chat gives no pop-ups. Its unread count still shows in the chat list. A message that mentions you still notifies you and still counts on the Chat button.'
     : u === 0 ? 'This chat is muted until you turn it back on.' : 'This chat is muted until ' + fDT(u - TCE.off) + '.';
   $('tceMuteOff').hidden = !mu; $('tceMuteDlg').showModal(); } });
 async function tceMuteSet(f) {

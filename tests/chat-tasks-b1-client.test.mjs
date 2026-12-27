@@ -68,9 +68,9 @@ await test('CT1: a different person on the same tab gets none of the last person
 
 await test('CT39: a failed vote gives back only my own choice; the others\' votes that came meanwhile stay', async () => {
   const d = defer(); const m = { id: 7, meta: { q: 'Pick', opts: ['x', 'y', 'z'], votes: { me: [0], other: [1] } } };
-  const ctx = { TC: { me: 'me' }, TCC: { voting: new Set() }, tcApi: () => d.p, tcDraw() {}, tccPut() {}, tccFail() {},
+  const ctx = { TC: { me: 'me' }, TCC: { voting: new Set(), queued: new Map() }, tcApi: () => d.p, tcDraw() {}, tccPut() {}, tccFail() {},
     tccCount: p => ({ mine: ((p.votes || {}).me || []) }) };
-  const api = run([['chat-c.js', 'async function tccVote(']], ['tccVote'], ctx);
+  const api = run([['chat-c.js', 'async function tccVote('], ['chat-c.js', 'async function tccSend(']], ['tccVote'], ctx);
   const p = api.tccVote('c', m, 2); await tick();
   m.meta = { ...m.meta, votes: { ...m.meta.votes, third: [0] } }; // another person's vote arrives while the request is out
   d.rej(Object.assign(new Error('nope'), { code: 'unavailable' })); await p;

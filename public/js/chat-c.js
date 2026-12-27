@@ -3,7 +3,7 @@
    server sends the message again whenever it changes, so cards update by themselves for everyone in the chat.
    Server: the "chat c" block in functions/api/[[path]].js (routes task, taskset, tasks, pollnew, vote, pollclose; events 'tasks' and 'cmsg').
    Everything plugs into js/chat.js through TC_KIND, TC_ACT, TC_BTN and TC_EV; no polling of its own. Loaded after chat.js. */
-const TCC = { n: 0, sig: '', tasks: null, err: '', busy: false, doneOpen: false, vid: 0, voting: new Set(), f: { k: 'task', c: '', edit: 0, re: null, cid: '', opts: ['', ''] } };
+const TCC = { n: 0, sig: '', tasks: null, err: '', busy: false, busySet: new Set(), queued: new Map(), doneOpen: false, vid: 0, voting: new Set(), f: { k: 'task', c: '', edit: 0, re: null, cid: '', opts: ['', ''] } };
 const TCC_TITLE = 200, TCC_Q = 300, TCC_OPT = 100, TCC_OPTS = 10;
 const tccOne = s => String(s || '').replace(/\s+/g, ' ').trim();
 const tccName = (c, id) => id === TC.me ? '<b>You</b>' : `<b data-noi18n>${esc(c ? tcWho(c, id) : '')}</b>`;
@@ -43,16 +43,23 @@ TC_KIND.poll = {
       + `</div>${tot ? `<button type="button" class="tccvw" data-tcc="votes">${tot === 1 ? '1 person voted · see who' : tot + ' people voted · see who'}</button>` : '<small class="tccm">No votes yet</small>'}</div>`;
   }
 };
-async function tccSet(id, what) { // done / open / cancel / edit of a task
-  if (TCC.busy) return false; TCC.busy = true;
-  try { tccPut((await tcApi('taskset', { id, ...what })).msg); return true; } catch (e) { tccFail(e); return false; } finally { TCC.busy = false; }
+async function tccSet(id, what) { // done / open / cancel / edit of a task. F03-005: one request per task at a time (another task is not held back)
+  if (TCC.busySet.has(id)) { toast('Wait a moment. That task is still being saved.'); return false; } TCC.busySet.add(id);
+  try { tccPut((await tcApi('taskset', { id, ...what })).msg); return true; } catch (e) { tccFail(e); return false; } finally { TCC.busySet.delete(id); }
 }
 async function tccVote(c, m, i) {
-  const p = m.meta || {}; if (p.closed || TCC.voting.has(m.id)) return;
+  const p = m.meta || {}; if (p.closed) return;
   let mine = tccCount(p).mine.slice(); mine = p.multi ? (mine.includes(i) ? mine.filter(x => x !== i) : [...mine, i]) : mine.includes(i) ? [] : [i];
   const old = p.votes || {}, now = { ...old }; if (mine.length) now[TC.me] = mine; else delete now[TC.me];
-  m.meta = { ...p, votes: now }; TCC.voting.add(m.id); tcDraw(); // shown at once; the server's answer puts the true state
-  try { tccPut((await tcApi('vote', { id: m.id, opts: mine })).msg); } catch (e) { const back = { ...((m.meta && m.meta.votes) || {}) }; if (old[TC.me]) back[TC.me] = old[TC.me]; else delete back[TC.me]; m.meta = { ...m.meta, votes: back }; tcDraw(); tccFail(e); } finally { TCC.voting.delete(m.id); } // CT39: only my own vote is put back
+  m.meta = { ...p, votes: now }; tcDraw(); // shown at once; the server's answer puts the true state
+  // F03-006: a tap while the last one is still on its way is not dropped: it is sent when that one is answered (the latest state wins)
+  if (TCC.voting.has(m.id)) { TCC.queued.set(m.id, { c, mine, old }); return; }
+  TCC.voting.add(m.id); return tccSend(c, m, mine, old);
+}
+async function tccSend(c, m, mine, old) {
+  try { tccPut((await tcApi('vote', { id: m.id, opts: mine })).msg); }
+  catch (e) { TCC.queued.delete(m.id); const back = { ...((m.meta && m.meta.votes) || {}) }; if (old[TC.me]) back[TC.me] = old[TC.me]; else delete back[TC.me]; m.meta = { ...m.meta, votes: back }; tcDraw(); tccFail(e); } // CT39: only my own vote is put back
+  finally { TCC.voting.delete(m.id); const q = TCC.queued.get(m.id); if (q) { TCC.queued.delete(m.id); TCC.voting.add(m.id); tccSend(q.c, m, q.mine, q.old); } }
 }
 function tccDrawVotes(c, m) {
   const p = m.meta; if (!p || m.del) { TCC.vid = 0; return $('tccVotesDlg').close(); }
@@ -70,7 +77,7 @@ $('tcMsgs').addEventListener('click', e => {
   else if (k === 'vote') tccVote(c, m, +b.dataset.i);
   else if (k === 'votes') { TCC.vid = m.id; $('tccVotesBody').innerHTML = ''; tccDrawVotes(c, m); $('tccVotesDlg').showModal(); }
 }, true);
-TC_ACT.push({ id: 'cmk', label: () => '☑ Make a task', show: (c, m) => !m.pend && !m.del && (m.kind || 'text') === 'text' && !!(m.t || m.img), run: (c, m) => tccForm({ k: 'task', c: c.id, re: m, title: tccOne(m.t).slice(0, TCC_TITLE) }) });
+TC_ACT.push({ id: 'cmk', label: () => '☑ Make a task', show: (c, m) => !tcdRO(c) && !m.pend && !m.del && (m.kind || 'text') === 'text' && !!(m.t || m.img), run: (c, m) => tccForm({ k: 'task', c: c.id, re: m, title: tccOne(m.t).slice(0, TCC_TITLE) }) });
 TC_ACT.push({ id: 'cted', label: () => 'Change task', show: (c, m) => m.kind === 'task' && (m.u === TC.me || tccBoss(c)) && !m.pend && !!m.meta && m.meta.st === 'open', run: (c, m) => tccForm({ k: 'task', c: c.id, edit: m.id, title: m.meta.title, to: m.meta.to, due: m.meta.due || '' }) });
 TC_ACT.push({ id: 'ctx', label: () => 'Cancel task', show: (c, m) => m.kind === 'task' && (m.u === TC.me || tccBoss(c)) && !m.pend && !!m.meta && m.meta.st !== 'x', run: async (c, m) => { if (await confirm2('Cancel this task?', 'It stays in the chat, marked as cancelled, and goes off everyone’s task list.', 'Cancel task')) tccSet(m.id, { do: 'cancel' }); } });
 TC_ACT.push({ id: 'cpx', label: () => 'Close poll', show: (c, m) => m.kind === 'poll' && (m.u === TC.me || tccBoss(c)) && !m.pend && !!m.meta && !m.meta.closed, run: async (c, m) => { if (!(await confirm2('Close this poll?', 'No one can vote or change their vote after this. The result stays in the chat.', 'Close poll'))) return;
@@ -134,7 +141,8 @@ $('tccGo').onclick = async () => {
   catch (e) { er.textContent = e && e.code === 'unavailable' ? 'No connection. Try again when it is back.' : failMsg(e); if (e && e.code === 'not_found') tcNow(); }
   $('tccGo').disabled = false;
 };
-TC_BTN.push({ id: 'cnew', icon: '☑', title: 'New task or poll', show: () => true, run: c => tccForm({ k: 'task', c: c.id }) });
+// F03-007: readers of an announcement chat cannot post tasks or polls there
+TC_BTN.push({ id: 'cnew', icon: '☑', title: 'New task or poll', show: c => !tcdRO(c), run: c => tccForm({ k: 'task', c: c.id }) });
 
 /* ----- the Tasks view: my open tasks in all my chats, what I gave to others, and the finished ones ----- */
 $('tcNew').insertAdjacentHTML('afterend', '<button type="button" id="tccTasks">Tasks<b class="tcn" id="tccN" hidden></b></button>');
