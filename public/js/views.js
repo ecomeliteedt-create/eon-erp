@@ -928,7 +928,7 @@ function barLabel(code, rack = '') { const b = barCanvas(code); if (!rack) retur
   x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(b, 0, 0); x.fillStyle = '#000'; x.textAlign = 'center'; let rf = f; x.font = `bold ${rf}px sans-serif`; while (rf > 8 && x.measureText('RACK ' + rack).width > c.width - 12) { rf--; x.font = `bold ${rf}px sans-serif`; } /* R211: a long rack name fits the sticker */ x.fillText('RACK ' + rack, c.width / 2, b.height + f); return c; }
 async function codeLibs(kind) { await load(kind === 'qr' ? 'qr' : 'bc'); if (kind === 'both') await load('qr'); }
 /* ---------- labels: pick one of 6 designs, set how many of each chosen SKU, then print or download ---------- */
-const LBL_MAX = 3000;
+const LBL_MAX = 1000;
 const LT = [
   { id: 'dual', n: 'Barcode + QR', d: 'QR on the right side', kind: 'both' },
   { id: 'price', n: 'Price tag', d: 'Big price in the middle', kind: 'bar' },
@@ -1066,7 +1066,7 @@ function drawQty() {
 }
 function lblTot() { const n = QK.reduce((a, k) => a + Math.max(0, Math.floor(+QQ[k] || 0)), 0), out = $('qkOut').value, L = lblOf(out), m = Math.min(n, LBL_MAX);
   $('qkInfo').textContent = `${num(QK.length)} ${isPcK() ? 'piece' : 'SKU'}${QK.length > 1 ? 's' : ''} selected`;
-  $('qkTot').innerHTML = `<b>${num(m)}</b> label${m === 1 ? '' : 's'} will print${L.per > 1 ? ` · <b>${num(Math.ceil(m / L.per))}</b> ${out === 'a4' ? 'A4 page' : 'row'}${Math.ceil(m / L.per) === 1 ? '' : 's'}` : ''}${n > LBL_MAX ? ` <span class="neg">(at most ${num(LBL_MAX)} at a time)</span>` : ''}`;
+  $('qkTot').innerHTML = `<b>${num(m)}</b> label${m === 1 ? '' : 's'} will print${L.per > 1 ? ` · <b>${num(Math.ceil(m / L.per))}</b> ${out === 'a4' ? 'A4 page' : 'row'}${Math.ceil(m / L.per) === 1 ? '' : 's'}` : ''}${n > LBL_MAX ? ` <span class="neg">Only the first ${num(LBL_MAX)} will print in this run. Print the rest in another run.</span>` : ''}`;
   $('qkGo').disabled = $('qkDl').disabled = !m; }
 const lblRedraw = () => { drawLay(); if (window.JsBarcode && window.qrcode) { if (!$('qkSetP').hidden) drawTpl(); drawPrev(); } };
 $('qkOut').addEventListener('change', () => { LS.out = $('qkOut').value; lblSave(); lblRedraw(); });

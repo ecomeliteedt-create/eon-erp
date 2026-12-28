@@ -1347,6 +1347,7 @@
     "Business|बिज़नेस|બિઝનેસ",
     "Tick ✓ the products you want labels for, then press Print labels.|जिन प्रोडक्ट के लेबल चाहिए उन पर ✓ टिक करें, फिर “लेबल प्रिंट करें” दबाएँ।|જે પ્રોડક્ટના લેબલ જોઈએ તેના પર ✓ ટિક કરો, પછી “લેબલ પ્રિન્ટ કરો” દબાવો.",
     "Set how many labels to print.|कितने लेबल प्रिंट करने हैं, सेट करें।|કેટલા લેબલ પ્રિન્ટ કરવા છે, સેટ કરો.",
+    "Only the first {0} will print in this run. Print the rest in another run.|इस बार केवल पहले {0} प्रिंट होंगे। बाकी दूसरे रन में प्रिंट करें।|આ વખતે ફક્ત પહેલા {0} પ્રિન્ટ થશે. બાકીના બીજા રનમાં પ્રિન્ટ કરો.",
     "Could not make the labels.|लेबल नहीं बन सके।|લેબલ બની શક્યા નહીં.",
     "Could not load the barcode tool. Check the connection.|बारकोड टूल लोड नहीं हुआ। कनेक्शन जाँचें।|બારકોડ ટૂલ લોડ થયું નહીં. કનેક્શન તપાસો.",
     "Could not load the PDF tool. Check the connection.|PDF टूल लोड नहीं हुआ। कनेक्शन जाँचें।|PDF ટૂલ લોડ થયું નહીં. કનેક્શન તપાસો.",
