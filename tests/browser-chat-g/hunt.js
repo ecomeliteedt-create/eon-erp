@@ -109,7 +109,7 @@ const PHRASES = ['You are no longer in Dispatch desk.', 'No connection. Messages
   await B.setInputFiles('#tcFile', { name: 'p.png', mimeType: 'image/png', buffer: PNG }); await B.waitForTimeout(200); await back(B); await openChat(B, 'Asha Demo'); await B.waitForTimeout(1500);
   s = await B.evaluate(() => ({ ph: !!TC.ph, strip: !document.getElementById('tcPh').hidden, send: document.getElementById('tcSend').getBoundingClientRect().width > 0 })); ok('11 the photo chosen in one chat does not appear in the chat opened meanwhile', !s.ph && !s.strip && !s.send, s);
   await B.setInputFiles('#tcFile', { name: 'p.png', mimeType: 'image/png', buffer: PNG }); ok('11b staying in the chat: the photo is attached, Send takes the place of the microphone', await W(B, () => !!TC.ph && !document.getElementById('tcPh').hidden && document.getElementById('tcSend').getBoundingClientRect().width > 0 && !document.getElementById('tcxMic').getBoundingClientRect().width));
-  await B.click('#tcPhX'); await B.evaluate(() => { imgToData = window.__f0; });
+  await B.click('#tcPhRow [data-phx="0"]'); await B.evaluate(() => { imgToData = window.__f0; });
 
   /* 12. the first messages of a new chat: the "New messages" line, and the chat opens there */
   const G2 = (await srv('asha', 'group', { name: 'Second group', members: ['bala'] })).body.c; for (let i = 1; i <= 14; i++) await srv('asha', 'send', { c: G2, text: 'new chat line ' + i + '\nsecond row\nthird row' });
