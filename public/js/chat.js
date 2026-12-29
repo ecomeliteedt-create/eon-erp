@@ -86,13 +86,13 @@ TC_EV.chat = (e, x) => { const c = e.chat, prev = TC.chats[c.id]; c.all = c.memb
 TC_EV.msg = (e, x) => { x.msgs.push(e.m); };
 // CT1: another person is signed in on this tab (no reload): nothing of the last person stays in memory for the next one
 function tcUserChanged() {
-  TC.chats = {}; TC.M = {}; TC.open = ''; TC.v = 0; TC.first = true; TC.imgs = {}; TC.draft = {}; TC.people = []; TC.re = null; TC.ph = ''; TC.ed = null; TC.edKeep = ''; TC_DR.re = {}; TC_DR.ph = {};
+  TC.chats = {}; TC.M = {}; TC.open = ''; TC.v = 0; TC.first = true; TC.imgs = {}; TC.draft = {}; TC.people = []; TC.re = null; TC.ph = ''; TC.phx = []; TC.ed = null; TC.edKeep = ''; TC_DR.re = {}; TC_DR.ph = {}; TC_DR.phx = {};
   Object.values(TCA.urls).forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} }); TCA.urls = {}; TCA.playing = 0;
   TCC.tasks = null; TCC.vid = 0; TCE.on = {}; TCE.typ = {}; TCE.men = {};
   TCE.mute = {}; TCE.menN = {}; TCE.pend = null; TCE.tChat = ''; TCE.tSent = 0; // F05-005: the mute of the last person is not the next one's (TCE.pop stays: it is the saved pop-up function)
 }
 function tcTake(j, since) {
-  if (j.reset) { TC.v = 0; TC.chats = {}; TC.M = {}; TC.first = true; TC.fails = 0; TC.open = ''; TC.sel = 0; TC.mark = -1; TC.sigL = ''; TC.sigM = null; TC.re = null; TC.ph = ''; TC.ed = null; TC.edKeep = ''; TC_DR.re = {}; TC_DR.ph = {}; if (tcShown()) tcDraw(); return; } // the server's numbers started again: load everything again on the next ask (CT84: the open chat, the selection and the caches go too; no back-off delay)
+  if (j.reset) { TC.v = 0; TC.chats = {}; TC.M = {}; TC.first = true; TC.fails = 0; TC.open = ''; TC.sel = 0; TC.mark = -1; TC.sigL = ''; TC.sigM = null; TC.re = null; TC.ph = ''; TC.phx = []; TC.ed = null; TC.edKeep = ''; TC_DR.re = {}; TC_DR.ph = {}; if (tcShown()) tcDraw(); return; } // the server's numbers started again: load everything again on the next ask (CT84: the open chat, the selection and the caches go too; no back-off delay)
   if (j.now) TC.skew = j.now - Date.now(); // the server's clock: a device clock that is wrong does not change what Delete offers
   const userChg = !!(j.me && TC.me && j.me !== TC.me); // F05-001: another person is signed in on this tab
   if (userChg) tcUserChanged();
@@ -203,7 +203,7 @@ function tcDrawConv() {
   // the reply and photo strips above the message box
   $('tcEd').hidden = !TC.ed; if (TC.ed) $('tcEdTx').textContent = TC.ed.t || '';
   $('tcRe').hidden = !TC.re; if (TC.re) { $('tcReWho').textContent = tcWho(c, TC.re.u); $('tcReTx').textContent = tcPrev(c, TC.re); }
-  $('tcPh').hidden = !TC.ph; if (TC.ph && $('tcPhImg').getAttribute('src') !== TC.ph) $('tcPhImg').src = TC.ph;
+  tcPhDraw();
   if (!S || !S.loaded) TC.jump = true; // still loading: the first drawing of the messages themselves goes to the "New messages" line (or to the end), not this placeholder
   // read mark: the chat is open and in front, so everything loaded counts as read
   // CT83: read only when the newest message is on screen (scrolled up to older messages, it waits for the scroll back down: see the scroll handler)
@@ -211,6 +211,17 @@ function tcDrawConv() {
   if (S && S.loaded && tcShown() && !document.hidden && !away) { const top = S.list.filter(m => !m.pend && m.u !== TC.me).pop(); if (top && top.id > (c.seen || 0)) tcRead(c.id, top.id); }
 }
 function tcDraw() { if (!tcShown()) return; tcDrawList(); tcDrawConv(); tcSize(); }
+// The composer's photo strip: a thumbnail with its own remove (x) for each photo waiting, and the count. Redrawn only when the photos change.
+function tcPhDraw() {
+  const phs = tcPhs(), row = $('tcPhRow'); $('tcPh').hidden = !phs.length; if (!phs.length) { row.textContent = ''; row._phs = []; return; }
+  const old = row._phs || []; if (old.length !== phs.length || phs.some((s, i) => s !== old[i])) {
+    row._phs = phs; row.textContent = '';
+    phs.forEach((s, i) => { const w = document.createElement('div'), im = document.createElement('img'), x = document.createElement('button');
+      w.className = 'tcphi'; im.alt = 'Photo ' + (i + 1); im.src = s; x.type = 'button'; x.dataset.phx = String(i); x.textContent = '✕'; x.setAttribute('aria-label', 'Remove photo');
+      w.append(im, x); row.append(w); }); }
+  $('tcPhCount').textContent = phs.length === 1 ? '1 photo selected' : phs.length + ' photos selected';
+}
+$('tcPhRow').onclick = e => { const b = e.target.closest('[data-phx]'); if (!b) return; const l = tcPhs(); l.splice(+b.dataset.phx, 1); tcPhSet(l); tcDraw(); $('tcIn').focus(); };
 // Photos are fetched when their message is on screen, and kept for as long as the page is open.
 function tcPics() {
   // CT66: a photo that is refused is marked 'gone' (and so not asked for again on every redraw). CT95: a network error is asked again in a few seconds, not left broken until reload
@@ -240,11 +251,15 @@ if (window.visualViewport) { visualViewport.addEventListener('resize', tcSize); 
 
 /* ----- opening a chat, sending ----- */
 const tcPrevMeta = x => ({ name: x.name ?? null, dur: x.dur ?? null, t: x.t ?? null, ty: x.ty ?? null, n: x.n ?? null }); // CT112: what a one-line preview needs of a message's meta (the same five the server sends)
-const TC_DR = { re: {}, ph: {} }; // CT35: the reply quote and the photo of each chat's draft
+const TC_DR = { re: {}, ph: {}, phx: {} }; // CT35: the reply quote and the photo of each chat's draft (phx: the 2nd to 10th photo of a batch; ph is the first)
+const TC_PH_MAX = 10; // photos per send: the most the composer holds
+// The photos waiting in the composer, in the order picked: TC.ph is the first, TC.phx the rest (only while TC.ph is set)
+const tcPhs = () => TC.ph ? [TC.ph, ...(TC.phx || [])] : [];
+const tcPhSet = list => { TC.ph = list[0] || ''; TC.phx = list.slice(1); };
 function tcOpen(id) {
   if (TC.ed) { TC.ed = null; $('tcIn').value = TC.edKeep || ''; TC.edKeep = ''; }
-  if (TC.open && $('tcIn')) { TC.draft[TC.open] = $('tcIn').value; TC_DR.re[TC.open] = TC.re; TC_DR.ph[TC.open] = TC.ph; }
-  TC.open = Object.prototype.hasOwnProperty.call(TC.chats, id) ? id : ''; TC.sel = 0; TC.re = TC_DR.re[TC.open] || null; TC.ph = TC_DR.ph[TC.open] || ''; TC.sigM = null; $('tcDown').hidden = true;
+  if (TC.open && $('tcIn')) { TC.draft[TC.open] = $('tcIn').value; TC_DR.re[TC.open] = TC.re; TC_DR.ph[TC.open] = TC.ph; TC_DR.phx[TC.open] = TC.phx || []; }
+  TC.open = Object.prototype.hasOwnProperty.call(TC.chats, id) ? id : ''; TC.sel = 0; TC.re = TC_DR.re[TC.open] || null; TC.ph = TC_DR.ph[TC.open] || ''; TC.phx = TC_DR.phx[TC.open] || []; TC.sigM = null; $('tcDown').hidden = true;
   const c = TC.chats[TC.open]; TC.mark = c && c.unread ? c.seen || 0 : -1; // -1: no "New messages" line (0 = nothing of this chat was read yet: the line goes above its first message)
   $('tcIn').value = (c && TC.draft[c.id]) || ''; tcGrow();
   if (c && !(TC.M[c.id] && TC.M[c.id].loaded)) tcLoad(c.id);
@@ -295,28 +310,44 @@ function tcPush(cid0, f) {
   const S = TC.M[c.id] = TC.M[c.id] || { list: [], more: false, loaded: false, busy: false }; // may be sent while the older messages are still loading
   const cid = uid('m'), r = f.re, m = { id: 'p' + cid, cid, pend: true, c: c.id, u: TC.me, at: Date.now(), kind: f.kind || 'text', meta: f.meta ?? null, t: f.text || '', img: f.img ? 1 : 0, local: f.img || '', re: r ? { id: r.id, u: r.u, kind: r.kind, t: r.t, img: r.img, del: r.del, ...(r.meta && typeof r.meta === 'object' ? { meta: tcPrevMeta(r.meta) } : {}) } : null, del: 0 };
   S.list.push(m); if (c.id === TC.open) { TC.sel = 0; TC.mark = -1; TC.jump = true; }
-  tcPost(c.id, m); return m;
+  m.sent = tcPost(c.id, m); return m;
 }
 function tcSend() {
   const c = TC.chats[TC.open]; if (!c) return;
   if (TC.ed) return tcEditSend(c);
-  const text = $('tcIn').value.replace(/\r\n?/g, '\n').trim(); if (!text && !TC.ph) return;
+  const text = $('tcIn').value.replace(/\r\n?/g, '\n').trim(), phs = tcPhs(); if (!text && !phs.length) return;
   if (text.length > TC_MAX) return toast('The message is too long (4,000 letters at most).');
-  const f = { text, img: TC.ph, re: TC.re }; $('tcIn').value = ''; delete TC.draft[c.id]; TC.re = null; TC.ph = ''; tcGrow();
-  tcPush(c.id, f);
+  const re = TC.re; $('tcIn').value = ''; delete TC.draft[c.id]; TC.re = null; TC.ph = ''; TC.phx = []; tcGrow();
+  if (!phs.length) return void tcPush(c.id, { text, re });
+  tcSendPhotos(c.id, phs, text, re);
+}
+// Each photo is its own photo message, in the order picked (the sends queue in order: tcPush). The text and the reply go with the first one.
+// A photo that fails does not stop the others; when some fail the user is told how many.
+async function tcSendPhotos(cid, phs, text, re) {
+  const ms = phs.map((img, i) => tcPush(cid, { text: i ? '' : text, img, re: i ? null : re })).filter(Boolean);
+  await Promise.all(ms.map(m => m.sent));
+  const bad = ms.filter(m => m.fail).length;
+  if (bad && ms.length > 1) toast(bad + ' of ' + ms.length + ' photos could not be sent. Tap each one that failed to try again.');
 }
 $('tcForm').onsubmit = e => { e.preventDefault(); tcSend(); $('tcIn').focus(); };
 $('tcIn').addEventListener('input', tcGrow);
 $('tcIn').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !tcPhone()) { e.preventDefault(); tcSend(); } });
+// Several photos can be picked at once: they are made small one after another, in the order picked, and added to the strip (at most TC_PH_MAX)
 $('tcFile').onchange = async () => {
-  const f = $('tcFile').files[0], c0 = TC.open; $('tcFile').value = ''; if (!f) return;
-  try { let d = await imgToData(f, 1400, 1400, .7); if (d.length > TC_IMG) d = await imgToData(f, 1000, 1000, .6);
-    if (TC.open !== c0) return; // the chat was left while the photo was being made small: it is not put into another chat
-    if (d.length > TC_IMG || !safeImg(d)) return toast('Photo is too large. Try a smaller photo.');
-    TC.ph = d; tcDraw(); $('tcIn').focus(); }
-  catch (e) { toast('This file is not a photo the app can read.'); }
+  const files = Array.from($('tcFile').files || []), c0 = TC.open; $('tcFile').value = ''; if (!files.length) return;
+  const room = TC_PH_MAX - tcPhs().length; if (room <= 0) return toast('Up to ' + TC_PH_MAX + ' photos can go in one send. Send them first.');
+  const take = files.slice(0, room), left = files.length - take.length, got = []; let skip = 0, why = '';
+  for (const f of take) {
+    let d = ''; try { d = await imgToData(f, 1400, 1400, .7); if (d.length > TC_IMG) d = await imgToData(f, 1000, 1000, .6); } catch (e) { d = ''; why = 'This file is not a photo the app can read.'; }
+    if (TC.open !== c0) return; // the chat was left while the photos were being made small: none of them is put into another chat
+    if (!d) { skip++; continue; }
+    if (d.length > TC_IMG || !safeImg(d)) { skip++; why = 'Photo is too large. Try a smaller photo.'; continue; }
+    got.push(d);
+  }
+  if (got.length) { tcPhSet([...tcPhs(), ...got].slice(0, TC_PH_MAX)); tcDraw(); $('tcIn').focus(); }
+  if (skip) toast(take.length === 1 ? why : skip + ' of ' + take.length + ' photos could not be read. ' + why);
+  if (left) toast('Up to ' + TC_PH_MAX + ' photos can go in one send. ' + left + ' not added.');
 };
-$('tcPhX').onclick = () => { TC.ph = ''; tcDraw(); };
 $('tcReX').onclick = () => { TC.re = null; tcDraw(); };
 $('tcDown').onclick = () => { const b = $('tcMsgs'); b.scrollTop = b.scrollHeight; $('tcDown').hidden = true; };
 $('tcMsgs').addEventListener('scroll', () => { const b = $('tcMsgs'); if (b.scrollHeight - b.scrollTop - b.clientHeight < 90) { $('tcDown').hidden = true; const c = TC.chats[TC.open], S = TC.M[TC.open]; /* CT83: back at the newest message: it counts as read now */ if (c && S && S.loaded && !document.hidden) { const top = S.list.filter(m => !m.pend && m.u !== TC.me).pop(); if (top && top.id > (c.seen || 0)) tcRead(c.id, top.id); } }

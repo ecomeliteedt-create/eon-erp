@@ -993,6 +993,9 @@ dialog.edpph img{display:block;max-width:100%;max-height:78vh;margin:0 auto 10px
 .tcstrip{display:flex;gap:10px;align-items:center;padding:6px 12px;border-top:1px solid var(--line);background:var(--solid)}.tcstrip[hidden]{display:none}
 .tcstrip>div{flex:1 1 auto;padding-left:8px;border-left:3px solid var(--ind);font-size:13px}.tcstrip small{color:var(--mute)}.tcstrip span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute)}
 .tcstrip img{width:64px;height:64px;object-fit:cover;border-radius:8px;margin-right:auto}.tcstrip button{flex:none;min-width:44px;min-height:44px;padding:0}
+.tcphbox{flex:1 1 auto;min-width:0}.tcphn{display:block;font-size:12px;color:var(--mute);margin-bottom:4px}
+.tcphrow{display:flex;gap:10px;overflow-x:auto;padding:10px 10px 0 0}.tcphi{position:relative;flex:none;width:64px;height:64px}.tcphi img{margin:0}
+.tcphi button{position:absolute;top:-8px;right:-8px;min-width:32px;min-height:32px;width:32px;height:32px;border-radius:50%;background:var(--solid);border:1px solid var(--line);font-size:13px}
 .tcf{display:flex;gap:8px;align-items:flex-end;padding:8px 12px;border-top:1px solid var(--line);background:var(--solid)}
 .tcf textarea{flex:1 1 auto;height:44px;min-height:44px;max-height:132px;resize:none;font:inherit;font-size:16px;line-height:1.35;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
 .tcf textarea:focus-visible{outline:2px solid var(--ind);outline-offset:0}

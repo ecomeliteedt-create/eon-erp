@@ -2089,6 +2089,12 @@
     "Remove photo|फोटो हटाएँ|ફોટો દૂર કરો",
     "Cancel reply|जवाब रद्द करें|જવાબ રદ કરો",
     "Photo to send|भेजने के लिए फोटो|મોકલવા માટે ફોટો",
+    "1 photo selected|1 फ़ोटो चुनी गई|1 ફોટો પસંદ થયો",
+    "{0} photos selected|{0} फ़ोटो चुनी गईं|{0} ફોટો પસંદ થયા",
+    "Up to 10 photos can go in one send. {0} not added.|एक बार में 10 फ़ोटो तक भेजी जा सकती हैं। {0} नहीं जोड़ी गईं।|એક વખતે 10 ફોટો સુધી મોકલી શકાય. {0} ઉમેરાયા નથી.",
+    "Up to 10 photos can go in one send. Send them first.|एक बार में 10 फ़ोटो तक भेजी जा सकती हैं। पहले उन्हें भेजें।|એક વખતે 10 ફોટો સુધી મોકલી શકાય. પહેલાં તેમને મોકલો.",
+    "{0} of {1} photos could not be sent. Tap each one that failed to try again.|{1} में से {0} फ़ोटो नहीं भेजी जा सकीं। जो फ़ोटो नहीं गईं उन पर दबाकर फिर कोशिश करें।|{1} માંથી {0} ફોટો મોકલી શકાયા નહીં. જે ફોટો ગયા નથી તેના પર ટૅપ કરીને ફરી પ્રયત્ન કરો.",
+    "{0} of {1} photos could not be read. {2}|{1} में से {0} फ़ोटो नहीं पढ़ी जा सकीं। {2}|{1} માંથી {0} ફોટો વાંચી શકાયા નહીં. {2}",
     /* team chat, bug hunt g: toasts, errors and questions of the base chat and of files / voice notes that had no words */
     "You are no longer in {0}.|अब आप {0} में नहीं हैं।|હવે તમે {0} માં નથી.",
     "No connection. Messages will load when it is back.|कनेक्शन नहीं है। कनेक्शन आने पर संदेश लोड होंगे।|કનેક્શન નથી. કનેક્શન આવશે ત્યારે સંદેશ લોડ થશે.",

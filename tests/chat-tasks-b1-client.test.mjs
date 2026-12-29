@@ -158,14 +158,14 @@ await test('CT1 (tasks side): a new person on the tab gets the tasks loaded for 
 
 await test('CT35: each chat keeps its own draft: the text, the reply quote and the photo come back when I return to it', () => {
   const els = { tcIn: { value: 'half a note' }, tcDown: { hidden: false } };
-  const TC = { open: 'a', chats: { a: { id: 'a', unread: 0 }, b: { id: 'b', unread: 0 } }, M: {}, draft: {}, re: { id: 'm9' }, ph: 'data:image/png;base64,AAAA', sigM: '', sel: 0 };
-  const ctx = { TC, TC_DR: { re: {}, ph: {} }, $: id => els[id], tcGrow() {}, tcLoad() {}, Object: globalThis.Object };
+  const TC = { open: 'a', chats: { a: { id: 'a', unread: 0 }, b: { id: 'b', unread: 0 } }, M: {}, draft: {}, re: { id: 'm9' }, ph: 'data:image/png;base64,AAAA', phx: ['data:image/png;base64,BBBB'], sigM: '', sel: 0 };
+  const ctx = { TC, TC_DR: { re: {}, ph: {}, phx: {} }, $: id => els[id], tcGrow() {}, tcLoad() {}, Object: globalThis.Object };
   const api = run([['chat.js', 'function tcOpen(']], ['tcOpen'], ctx);
   api.tcOpen('b');
-  eq(TC.re, null, 'the other chat has no quote'); eq(TC.ph, '', 'and no photo');
+  eq(TC.re, null, 'the other chat has no quote'); eq(TC.ph, '', 'and no photo'); eq(TC.phx, [], 'and no more photos');
   els.tcIn.value = 'other chat text'; TC.re = { id: 'm3' };
   api.tcOpen('a');
-  eq(TC.re, { id: 'm9' }, 'chat a gets its quote back'); eq(TC.ph, 'data:image/png;base64,AAAA', 'and its photo');
+  eq(TC.re, { id: 'm9' }, 'chat a gets its quote back'); eq(TC.ph, 'data:image/png;base64,AAAA', 'and its photo'); eq(TC.phx, ['data:image/png;base64,BBBB'], 'and its other photos of the batch');
   eq(els.tcIn.value, 'half a note', 'and its text');
   eq(TC.draft.b, 'other chat text', 'chat b kept its text');
 });
