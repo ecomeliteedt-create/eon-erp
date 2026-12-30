@@ -160,7 +160,8 @@ const CO_NAME = { eon: 'EON', edp: 'EDP', yamuna: 'Yamuna Ji', fabtex: 'Fabtex',
 function cosOf(o, R, level) {
   if (level === 'admin') return new Set([...COS, 'admin']);
   if (Array.isArray(o.cos)) return new Set([...o.cos.filter(c => COS.includes(c)), ...CO_ALWAYS]);
-  const R2 = R || {}, edp = !!R2.edp, eon = !(edp && Object.keys(R2).every(k => k === 'edp' || k === 'chat' || !R2[k])); // EDP-only = the old edpOnly rule
+  // F12-008: a user saved before company lists came gets EON only when the role has a screen of its own (a role with no screen ticked gets no EON).
+  const R2 = R || {}, edp = !!R2.edp, eon = Object.keys(R2).some(k => k !== 'edp' && k !== 'chat' && !!R2[k]); // EDP-only = the old edpOnly rule
   return new Set([...(eon ? ['eon'] : []), ...(edp ? ['edp'] : []), ...CO_ALWAYS]);
 }
 // A saved list in one fixed shape: known companies only, each once, in the order of COS, Chat and Tasks always in it.
@@ -229,20 +230,32 @@ async function login(env, request, url) {
   const name = String(b.name || '').trim().toLowerCase(), pin = String(b.pin || '').trim();
   if (!name) return fail(400, 'invalid_argument', 'Enter your name and PIN');
   if (!/^\d{4,8}$/.test(pin)) return fail(400, 'invalid_argument', 'PIN must be 4 to 8 digits');
-  // Slow down guessing: 5 wrong PINs for a name from one network, 30 for a name from anywhere, 20 from one network: wait 10 minutes.
+  // Slow down guessing: 5 wrong PINs for a name from one network, 20 from one network: wait 10 minutes.
+  // F11-006: a name is not locked from every network any more. After each wrong PIN for the name (from any network) the next try
+  // for that name waits 1 s, 2 s, 4 s ... up to 60 s; the count starts again after 10 quiet minutes. A right PIN works after the wait.
   // (A lock on the name alone let anyone lock someone else out with 5 tries.)
   const ip = request.headers.get('cf-connecting-ip') || 'x', now = Date.now(), win = 600000;
-  const keys = ['n:' + name + '|' + ip, 'i:' + ip, 'a:' + name], lim = { n: 5, i: 20, a: 30 };
+  const keys = ['n:' + name + '|' + ip, 'i:' + ip, 'a:' + name], lim = { n: 5, i: 20 };
+  const pace = n => Math.min(60000, 1000 * 2 ** (Math.min(Math.max(n, 1), 11) - 1)); // the wait after n wrong PINs, in ms
   // A try that is already refused is not counted again and does not move the timer: otherwise one network could keep a
-  // name locked for everyone (the "from anywhere" count kept growing on refused tries).
-  { const { results: was } = await env.DB.prepare('SELECT k, n, t FROM fails WHERE k IN (?, ?, ?)').bind(...keys).all();
+  // name or an office slowed down for everyone.
+  { const { results: was } = await env.DB.prepare('SELECT k, n, t FROM fails WHERE k IN (?, ?)').bind(keys[0], keys[1]).all();
     for (const r of was || []) if (now - r.t <= win && r.n >= lim[r.k[0]]) return fail(429, 'rate_limited', 'Too many wrong PINs. Wait 10 minutes.'); }
-  // The try against one name is counted before the PIN is checked, in one step: tries sent at the same moment all read "not locked yet" and were all checked.
-  // Only the name ('n:' and 'a:') is counted this way. The office network ('i:') counts a WRONG PIN only (below): a right PIN by someone
-  // else at the same office no longer uses up the office's tries.
-  { const cnt = await env.DB.batch([keys[0], keys[2]].map(k => env.DB.prepare(`INSERT INTO fails (k, n, t) VALUES (?, 1, ?)
-      ON CONFLICT(k) DO UPDATE SET n = CASE WHEN ? - t > ${win} THEN 1 ELSE n + 1 END, t = ? RETURNING n`).bind(k, now, now, now)));
-    if (cnt.some((c, i) => ((c.results && c.results[0]) || {}).n > lim[[keys[0], keys[2]][i][0]])) return fail(429, 'rate_limited', 'Too many wrong PINs. Wait 10 minutes.'); }
+  // The name's wait is checked and counted in one UPDATE: it changes the row only when the wait is over, so tries sent at the same
+  // moment cannot all get through. Zero rows changed = refused (nothing is counted).
+  await env.DB.prepare("INSERT INTO fails (k, n, t) VALUES (?, 0, 0) ON CONFLICT(k) DO NOTHING").bind(keys[2]).run();
+  const paced = await env.DB.prepare(`UPDATE fails SET n = CASE WHEN ? - t > ${win} THEN 1 ELSE n + 1 END, t = ?
+      WHERE k = ? AND (? - t > ${win} OR ? - t >= MIN(60000, 1000 << (MIN(MAX(n, 1), 11) - 1)))`).bind(now, now, keys[2], now, now).run();
+  if (!paced.meta || !paced.meta.changes) {
+    const row = await env.DB.prepare('SELECT n, t FROM fails WHERE k = ?').bind(keys[2]).first();
+    const wait = row ? Math.max(1, Math.ceil((pace(row.n) - (now - row.t)) / 1000)) : 1;
+    return fail(429, 'rate_limited', `Too many wrong PINs for this name. Wait ${wait} second${wait > 1 ? 's' : ''}.`);
+  }
+  // The try against one network ('n:') is counted before the PIN is checked, in one step. The office network ('i:') counts a WRONG PIN only (below):
+  // a right PIN by someone else at the same office no longer uses up the office's tries.
+  { const [c] = await env.DB.batch([env.DB.prepare(`INSERT INTO fails (k, n, t) VALUES (?, 1, ?)
+      ON CONFLICT(k) DO UPDATE SET n = CASE WHEN ? - t > ${win} THEN 1 ELSE n + 1 END, t = ? RETURNING n`).bind(keys[0], now, now, now)]);
+    if (((c.results && c.results[0]) || {}).n > lim.n) return fail(429, 'rate_limited', 'Too many wrong PINs. Wait 10 minutes.'); }
   // F11-011: the name is compared in JavaScript (lower-cases accented capitals too; SQLite lower() folds only ASCII letters).
   const { results: all } = await env.DB.prepare("SELECT id, data FROM docs WHERE col='ops' AND deleted=0").all();
   const results = (all || []).filter(r => String((JSON.parse(r.data) || {}).name || '').trim().toLowerCase() === name);
@@ -298,6 +311,28 @@ const canRead = (u, col, id) => coOk(u, coOfRec(col, id)) && (!freeCol(col) || h
 // First check, by collection; write() then checks each record against the screen rights.
 const RIGHT_COLS = new Set(['txns', 'products', 'costs', 'txnprice', 'so', 'po', 'pay', 'tags']);
 const canWrite = (u, col, id) => u.level === 'admin' || (u.level === 'staff' && STAFF_COLS.has(col) && coOk(u, coOfRec(col, id)) && (!edpOnly(u) || EDP_ONLY_WRITE.has(col)));
+// F11-002 / F11-009: a record is read only with the VIEW right of its screen (the role's rights, the same keys as the Roles screen).
+// The screen of each collection, for reads (screenOk below; canRead is the company and collection check):
+//   txns: its type (in, out, sret, pret, tr, dmg, adj, conv; adj also by count)     products, costs: catalog (costs also in)
+//   tags: aging                                                                      so: so, and only orders in the user's facilities (chat CT3)
+//   po: po, same facility rule                                                       pay: finance (canRead)
+//   txnprice, inv: the challan they belong to (its type; the facility rule of the challan too)
+//   store, storemv: store; returns, repack: returns (freeCol, canRead); edp, att: edp (canRead / getDoc); log, costs prices: admin (canRead)
+const parseD = d => { try { return d == null ? null : JSON.parse(d); } catch (e) { return null; } };
+const txnRead = (u, t) => !!t && (has(u, t.type, 'v') || (t.type === 'adj' && has(u, 'count', 'v')));
+const ordFacOk = (u, o) => !u.facs || !Array.isArray(o.facs) || !o.facs.length || o.facs.some(f => u.facs.includes(String(f))); // CT3: an order in none of my facilities is not mine (no facility = all)
+// d: the record's saved JSON (for txnprice and inv: the JSON of the challan they belong to). Admin: always.
+const screenOk = (u, col, d) => {
+  if (u.level === 'admin') return true;
+  switch (col) {
+    case 'txns': case 'txnprice': case 'inv': return txnRead(u, parseD(d));
+    case 'products': return has(u, 'catalog', 'v');
+    case 'costs': return has(u, 'catalog', 'v') || has(u, 'in', 'v');
+    case 'tags': return has(u, 'aging', 'v');
+    case 'so': case 'po': { const o = parseD(d); return has(u, col, 'v') && !!o && ordFacOk(u, o); }
+  }
+  return true;
+};
 // PIN hashes never leave the server; phone numbers and sign-in times only go to admins.
 const LOGO_RE = /^data:image\/(png|jpeg|webp);base64,/; // no SVG logos (SVG can carry script)
 const logoLink = d => '/api/logo?v=' + (d.at || d.logo.length); // P15: the picture itself comes once from /api/logo (cached)
@@ -414,13 +449,15 @@ async function sync(u, env, url) {
   const docs = [];
   // R171: a price or invoice row follows its challan: a facility-restricted user gets it only when the challan is theirs.
   const sub = r => r.col === 'txnprice' || r.col === 'inv';
-  const parents = new Map();
-  if (u.facs) { const ids = [...new Set(results.filter(r => sub(r) && !r.deleted).map(r => r.id))];
+  const parents = new Map(); // the challan of each price and invoice (F11-002: its type decides the screen; R171: its facility)
+  if (u.level !== 'admin') { const ids = [...new Set(results.filter(r => sub(r) && !r.deleted).map(r => r.id))];
     if (ids.length) { const { results: tr } = await env.DB.prepare("SELECT id, data FROM docs WHERE col='txns' AND deleted=0 AND id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all(); (tr || []).forEach(t => parents.set(t.id, t.data)); } }
   for (const r of results) {
     if (r.col === 'osum') continue; // F06-001: order summaries are computed below, never read back from the table
     if (!canRead(u, r.col, r.id)) continue;
     if (r.deleted && since === 0) continue;
+    // F11-002 / F11-009: a live record the role's screen rights (or the order's facilities) do not allow is not sent; a copy the device has is dropped
+    if (!r.deleted && !screenOk(u, r.col, sub(r) ? (parents.get(r.id) ?? null) : r.data)) { if (since > 0) docs.push([r.col, r.id, null, r.at || 0]); continue; }
     if (r.col === 'txns' && u.facs && !r.deleted && !facsTouch(u, r.data)) { if (since > 0) docs.push([r.col, r.id, null, r.at || 0]); continue; } // it may have been at this user's facility before the change: the device drops its old copy (it kept counting that stock)
     if (u.facs && sub(r) && !r.deleted && !(parents.has(r.id) && facsTouch(u, parents.get(r.id)))) { if (since > 0) docs.push([r.col, r.id, null, r.at || 0]); continue; }
     docs.push([r.col, r.id, r.deleted ? null : forUser(r.col, r.data, u), r.at || 0]);
@@ -445,10 +482,11 @@ async function getDoc(u, env, col, id) {
   }
   const r = await env.DB.prepare('SELECT data, at FROM docs WHERE col=? AND id=? AND deleted=0').bind(col, id).first();
   if (r && col === 'txns' && u.facs && !facsTouch(u, r.data)) return json({ exists: false, data: null, at: 0 });
-  if (r && (col === 'txnprice' || col === 'inv') && u.facs) { // R171: a price or invoice follows its challan
+  if (r && (col === 'txnprice' || col === 'inv') && u.level !== 'admin') { // R171: a price or invoice follows its challan (its facility, F11-002 its screen)
     const p = await env.DB.prepare("SELECT data FROM docs WHERE col='txns' AND id=? AND deleted=0").bind(id).first();
-    if (!p || !facsTouch(u, p.data)) return json({ exists: false, data: null, at: 0 });
+    if ((u.facs && (!p || !facsTouch(u, p.data))) || !screenOk(u, col, p ? p.data : null)) return json({ exists: false, data: null, at: 0 });
   }
+  if (r && col !== 'txnprice' && col !== 'inv' && !screenOk(u, col, r.data)) return json({ exists: false, data: null, at: 0 }); // F11-002 / F11-009: this screen's right, the order's facilities
   return json({ exists: !!r, data: r ? JSON.parse(forUser(col, r.data, u)) : null, at: r ? r.at || 0 : 0 });
 }
 
@@ -600,6 +638,8 @@ function rightsClash(u, ops, old, allOps) {
       const bad = [o.del ? null : o.data, was].filter(Boolean).flatMap(t => (t.lines || []).flatMap(l => [l.loc, l.to])).find(f => f && f !== DMG && !u.facs.includes(String(f)));
       if (bad) return 'You can only work in: ' + u.facs.join(', ') + ' (not ' + bad + ')';
     }
+    // F11-009: an order in none of the user's facilities (as chat CT3 shows it) is not theirs to add, change or delete (before or after the save)
+    if ((col === 'so' || col === 'po') && u.facs && [o.del ? null : o.data, was].some(d => d && !ordFacOk(u, d))) return 'You can only work in: ' + u.facs.join(', ') + ' (this order is in another facility)';
     if (col === 'txns' && o.data && was && was.status === 'pending' && liveT(o.data)) return 'Only an admin can approve'; // b1.13: no status also means live
     if (col === 'txns' && o.data && was && was.status === 'cancelled' && o.data.status !== 'cancelled') return 'Only an admin can bring back a cancelled entry'; // c1.8
   }
