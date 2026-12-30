@@ -1062,6 +1062,8 @@ async function write(u, env, request) {
   }
   // A repacking challan is deleted only after it is cancelled (its parcels are free again then); the delete itself is for admins (rightsClash).
   if (!bulk) for (const o of ops) { if (o.col !== 'repack' || !o.del) continue; const w = O('repack|' + o.id); if (w && w.status !== 'cancelled') return fail(400, 'invalid_argument', 'Cancel this repacking challan first. A challan with pieces received back cannot be deleted.'); }
+  // F06-003: a purchase / sales order with live challans against it cannot be deleted (the app checks this too; a second device or an API call must not remove it)
+  if (!bulk) for (const o of ops) { if ((o.col !== 'po' && o.col !== 'so') || !o.del) continue; const { results: lk } = await env.DB.prepare(`SELECT data FROM docs WHERE col='txns' AND deleted=0 AND json_extract(data,'$.${o.col}') = ?`).bind(String(o.id)).all(); let n = 0; for (const r of lk || []) { let t = null; try { t = JSON.parse(r.data); } catch (e) {} if (t && t.status !== 'cancelled') n++; } if (n) return fail(400, 'invalid_argument', `This order has ${n} challan(s) against it. Close or cancel the order instead of deleting it.`); }
   const needCost = new Set(); // products whose buy price a staff entry without prices needs
   for (const o of ops) {
     if (o.del || o.same) continue;
