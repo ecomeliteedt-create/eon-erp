@@ -244,7 +244,7 @@
   /* ---------- start ---------- */
   YJ.start = async function () {
     try { YJ.boot = await YJ.get('boot'); }
-    catch (e) { ROOT().innerHTML = `<div class="tool card"><h2>Yamuna Ji</h2><p class="note">${esc(e.status === 503 ? 'The Yamuna Ji books are not connected yet. ' + e.message : e.message)}</p><div class="acts"><button class="b-ind" data-yjstart>Try again</button></div></div>`; built = false; throw e; }
+    catch (e) { ROOT().innerHTML = `<div class="tool card"><h2>Yamuna Ji</h2><p class="note">${esc(e.status === 503 ? 'The Yamuna Ji books are not connected yet.' : e.message)}</p><div class="acts"><button class="b-ind" data-yjstart>Try again</button></div></div>`; built = false; throw e; }
     built = false; route_();
   };
 

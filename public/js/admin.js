@@ -406,7 +406,11 @@ $('coSaveAll').onclick = async () => {
   coBusy = false; $('coSaveAll').disabled = false; if (window.cfNewLogs) window.cfNewLogs();
   toast(bad ? `Saved ${ok}. Stopped at ${bad}` : ok === 1 ? 'Company access saved for 1 user' : `Company access saved for ${ok} users`); if (tab === 'admin') renderTab();
 };
-addEventListener('beforeunload', e => { if (Object.keys(coDraft).length) { e.preventDefault(); e.returnValue = ''; } }); // unsaved ticks: the browser asks before the page is left
+// F20-014: typing in an open dialog (product, store, return, entry) counts as unsaved too; the flag clears when the dialogs are closed
+let dlgTyped = false;
+document.addEventListener('input', e => { if (e.target.closest && e.target.closest('dialog[open]')) dlgTyped = true; }, true);
+document.addEventListener('close', e => { if (e.target.tagName === 'DIALOG' && !document.querySelector('dialog[open]')) dlgTyped = false; }, true);
+addEventListener('beforeunload', e => { if (Object.keys(coDraft).length || (dlgTyped && document.querySelector('dialog[open]'))) { e.preventDefault(); e.returnValue = ''; } }); // unsaved ticks or typing: the browser asks before the page is left
 
 /* ---------- roles and rights ---------- */
 const ROLE_ICON = { super: '👑', admin: '★', staff: '👤', viewer: '👁' };

@@ -96,6 +96,7 @@ async function prepareInvoice(c, b) {
   // YJS-017: an invoice can not be dated before any challan it covers (same day is fine)
   const early = chs.find(ch => date < ch.date);
   if (early) throw err(400, 'Invoice date can not be before challan ' + early.challan_no + ' (' + calc.dmy(early.date) + ')');
+  if (date > c.today) throw err(400, 'Invoice date cannot be after today'); // F16-007: a future invoice is not posted to a future month (as purchase bills)
   const cu = await party(c.db, chs[0].customer_id);
   if (!cu) throw err(404, 'Customer not found');
   const co = await company(c.db), chById = new Map(chs.map(x => [x.id, x]));
@@ -388,6 +389,7 @@ async function prepareCredit(c, b) {
   if (inv.status !== 'posted') throw err(409, 'Invoice is cancelled: no credit note can be made on it');
   const date = V.date(b, 'date', { req: true, label: 'Date' });
   if (date < inv.date) throw err(400, 'Credit note date is before the invoice date (' + calc.dmy(inv.date) + ')');
+  if (date > c.today) throw err(400, 'Credit note date cannot be after today'); // F16-006: as the purchase debit note
   const kind = V.one(b, 'kind', ['return', 'rate_diff', 'quality'], { def: 'return', label: 'Kind' });
   const reason = V.str(b, 'reason', { req: !c.preview, max: 200, label: 'Reason' }); // the totals show before the reason is chosen
   const remarks = V.str(b, 'remarks', { max: 500, label: 'Remarks' });

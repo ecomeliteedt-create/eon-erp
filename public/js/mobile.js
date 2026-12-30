@@ -40,8 +40,11 @@ $('camX').onclick = closeCam;
 $('camDlg').addEventListener('close', () => { CAM.gen++; if (CAM.inst) closeCam(); });
 $('camPhoto').onchange = async () => {
   const f = $('camPhoto').files[0]; $('camPhoto').value = ''; if (!f) return; camMsg('Reading the photo…');
-  try { await load('scan'); const r = new Html5Qrcode('camFile', { formatsToSupport: camFmts(), useBarCodeDetectorIfSupported: true, verbose: false }); try { camHit(await r.scanFile(f, false)); } finally { try { r.clear(); } catch (e) {} } }
+  let r = null; try { await load('scan'); r = new Html5Qrcode('camFile', { formatsToSupport: camFmts(), useBarCodeDetectorIfSupported: true, verbose: false }); }
+  catch (e) { return camMsg('The scanner could not load. Check the internet connection.', 'neg'); } // F20-008: a failed load is not an unreadable photo
+  try { camHit(await r.scanFile(f, false)); }
   catch (e) { camMsg('No code found in this photo. Hold the phone 10–15 cm from the label, keep it sharp and try again. QR codes read best from photos.', 'neg'); }
+  finally { try { r.clear(); } catch (e) {} }
 };
 // where the camera can be used
 $('qsCam').onclick = () => { if (QS.mode !== 'look' && !$('qsFac').value) return toast('Choose the facility first.'); openCam(QS.mode === 'in' ? 'Scan inward' : QS.mode === 'out' ? 'Scan dispatch' : 'Look up a SKU', c => qsAdd(c), QS.mode !== 'look'); };
