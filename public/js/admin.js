@@ -318,7 +318,9 @@ function coCell(r) {
 }
 // tick boxes: one per company; Chat and Tasks are shown ticked and locked
 const coChecks = (name, sel, dis) => `<div class="flist cogrid">${CO_PICK.map(c => `<label><input type="checkbox" name="${name}" value="${c}"${sel.includes(c) ? ' checked' : ''}${dis ? ' disabled' : ''}> ${esc(CO_NAME[c])}</label>`).join('')}${CO_ALWAYS.map(c => `<label class="colock" title="Always on for every user"><input type="checkbox" checked disabled aria-label="${esc(CO_NAME[c])}: always on for every user"> ${esc(CO_NAME[c])} <small>always on</small></label>`).join('')}</div>`;
-const coPicked = (root, name) => [...CO_PICK.filter(c => { const i = root.querySelector(`input[name=${name}][value=${c}]`); return i && i.checked; }), ...CO_ALWAYS];
+const coPicked = (root, name) => [...CO_PICK.filter(c => { const i = root.querySelector(`input[name=${name}][value=${c}]`); return i && i.checked && !i.disabled; /* F12-004: a disabled box is not a pick */ }), ...CO_ALWAYS];
+// F12-004: the companies a user has saved (not the Admin's full list): what the boxes start from when Admin is switched off.
+const coSaved = o => { if (!o) return []; const st = coSet(o, (rightsFor(o) || { R: {} }).R); return CO_PICK.filter(c => st.has(c)); };
 /* the list's search and filters */
 const uCoOpts = cur => [['', 'All companies'], ...CO_PICK.map(c => [c, CO_NAME[c]]), ['_none', 'No company'], ['_adm', 'Admins']].map(([k, l]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${esc(l)}</option>`).join('');
 function uMatch(o) {
@@ -351,7 +353,10 @@ function openCo(id) {
 $('coCancel').onclick = () => $('coDlg').close();
 $('coAll').onclick = () => $('coList').querySelectorAll('input[name=coC]').forEach(i => { i.checked = true; });
 $('coNone').onclick = () => $('coList').querySelectorAll('input[name=coC]').forEach(i => { i.checked = false; });
-$('coAdm').onchange = () => { const on = $('coAdm').checked; if (on) coKeep = coPicked($('coDlg'), 'coC').filter(c => CO_PICK.includes(c));
+$('coAdm').onchange = () => { const on = $('coAdm').checked;
+  // F12-004: switched on, the picks are the boxes as they were (all enabled). Switched off, the boxes start from the user's saved list,
+  // never from the Admin's ticks (those are disabled and all ticked, and must not count).
+  coKeep = on ? coPicked($('coDlg'), 'coC').filter(c => CO_PICK.includes(c)) : coSaved(D.ops[coFor]);
   $('coList').innerHTML = coChecks('coC', on ? CO_PICK : coKeep, on); $('coAll').disabled = $('coNone').disabled = on; };
 $('coForm').onsubmit = async e => {
   e.preventDefault(); if (coBusy) return; const o = D.ops[coFor], err = $('coErr'); err.textContent = ''; if (!o) return $('coDlg').close();

@@ -60,10 +60,12 @@ await test('login: wrong PINs sent at the same moment are all counted', async ()
 await test('login: a right PIN after wrong ones still works and clears the count', async () => {
   const a = await base();
   await a.write([{ col: 'ops', id: 'u9', data: { name: 'Pin User', role: 'staff', pin: '4321' } }]);
-  for (let i = 0; i < 3; i++) eq((await a.call('POST', 'login', { name: 'pin user', pin: '0000' }, 'none')).status, 401);
-  eq((await a.call('POST', 'login', { name: 'pin user', pin: '4321' }, 'none')).status, 200);
-  for (let i = 0; i < 4; i++) eq((await a.call('POST', 'login', { name: 'pin user', pin: '0000' }, 'none')).status, 401);
-  eq((await a.call('POST', 'login', { name: 'pin user', pin: '4321' }, 'none')).status, 200);
+  // F11-006: after a wrong PIN the name waits (1 s, 2 s, 4 s ...): the test moves the name's last try 60 s back before each try.
+  const wait = () => a.DB.raw.prepare("UPDATE fails SET t = t - 60000 WHERE k LIKE 'a:%'").run();
+  for (let i = 0; i < 3; i++) { if (i) wait(); eq((await a.call('POST', 'login', { name: 'pin user', pin: '0000' }, 'none')).status, 401); }
+  wait(); eq((await a.call('POST', 'login', { name: 'pin user', pin: '4321' }, 'none')).status, 200);
+  for (let i = 0; i < 4; i++) { if (i) wait(); eq((await a.call('POST', 'login', { name: 'pin user', pin: '0000' }, 'none')).status, 401); }
+  wait(); eq((await a.call('POST', 'login', { name: 'pin user', pin: '4321' }, 'none')).status, 200);
 });
 
 await test('money: MRP is not sent to a user without "see prices" when the product has no sale price', async () => {
@@ -348,7 +350,7 @@ await test('edp: bad data is refused', async () => {
 
 await test('edp: a user with only the EDP right gets no stock data and can save only EDP', async () => {
   const a = await withEdp();
-  a.seed('roles', 'edpmix', { name: 'EDP and stock', rights: { edp: 'vae', in: 'va', overview: 'v' } });
+  a.seed('roles', 'edpmix', { name: 'EDP and stock', rights: { edp: 'vae', in: 'va', overview: 'v', catalog: 'v' } }); // F11-002: products need the catalog view right
   a.seed('ops', 'e5', { name: 'Edp Five', role: 'edpmix' });
   eq((await a.write([{ col: 'txns', id: 't9', data: txn('in', 'CH-9', [line('p1', 'M', 3)]) }])).status, 200);
   eq((await edpW(a, 'e1', mcDoc())).status, 200, 'EDP save still works');

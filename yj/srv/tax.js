@@ -244,7 +244,9 @@ async function gstr1Json(c) {
     e.txval += r.taxable; e.iamt += r.igst; e.camt += r.cgst; e.samt += r.sgst; b2csMap.set(k, e);
   }
   const b2cs = [...b2csMap.values()].map(e => ({ ...e, txval: rup(e.txval), iamt: rup(e.iamt), camt: rup(e.camt), samt: rup(e.samt) }));
-  const cdnur = g.notes.filter(x => isNote(x) && !x.gstin).map(d => ({ typ: 'B2CS', ntty: ntty(d), nt_num: d.no, nt_dt: dmy(d.date), val: rup(d.total), pos: posOf(d), itms: itmsOf(d) }));
+  // F03-002: a note to a buyer with no GSTIN is a CDNUR row: typ B2CL when it is an inter-state note over the B2CL limit (as the invoice above).
+  // Other notes keep 'B2CS' (not a CDNUR typ in the layout as we know it): NEEDS OWNER CHECK against the GST offline tool.
+  const cdnur = g.notes.filter(x => isNote(x) && !x.gstin).map(d => ({ typ: b2clOk(d) ? 'B2CL' : 'B2CS', ntty: ntty(d), nt_num: d.no, nt_dt: dmy(d.date), val: rup(d.total), pos: posOf(d), itms: itmsOf(d) }));
   return {
     gstin: co.gstin || '', period: g.to.slice(5, 7) + g.to.slice(0, 4), note: 'Upload layout for manual filing. Check on the GST portal before you file.',
     gstr1: {

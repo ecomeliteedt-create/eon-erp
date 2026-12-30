@@ -47,7 +47,8 @@ await test('a wrong PIN does not sign in and does not change the stored hash', a
 
 await test('rate limits still apply to a user with an old PIN format', async () => {
   const a = await app();
-  for (let i = 0; i < 5; i++) eq((await login(a, 'old two', '1111')).status, 401, 'wrong try ' + (i + 1));
+  // F11-006: a wrong PIN for a name now waits (1 s, 2 s, ...). The test moves the name's last try 60 s back between tries, so only the per-network count is tested here.
+  for (let i = 0; i < 5; i++) { if (i) a.DB.raw.prepare("UPDATE fails SET t = t - 60000 WHERE k LIKE 'a:%'").run(); eq((await login(a, 'old two', '1111')).status, 401, 'wrong try ' + (i + 1)); }
   eq((await login(a, 'old two', '1111')).status, 429, 'sixth wrong try is refused');
   eq((await login(a, 'old two', '2468')).status, 429, 'the right PIN is refused too while locked');
   eq(a.doc('ops', 'up2').pin, p2('sb2', '2468'), 'no upgrade while locked');

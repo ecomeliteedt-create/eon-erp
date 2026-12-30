@@ -492,7 +492,7 @@ let myCo = null;
    CO_PICK: the companies an admin ticks per user. CO_NAME: the names shown. Same lists on the server: keep both in step. */
 const CO_ALWAYS = ['chat', 'tasks'], CO_PICK = COS.filter(c => !CO_ALWAYS.includes(c));
 const CO_NAME = { eon: 'EON', edp: 'EDP', yamuna: 'Yamuna Ji', fabtex: 'Fabtex', teaching: 'Teaching', elite: 'Elite Edition', etnowear: 'Etnowear', chat: 'Chat', tasks: 'Tasks', admin: 'Admin' };
-function coSet(o, R) { if (o && Array.isArray(o.cos)) return new Set([...o.cos.filter(c => COS.includes(c)), ...CO_ALWAYS]); const edp = !!(R && R.edp), eon = !(edp && Object.keys(R).every(k => k === 'edp' || k === 'chat' || !R[k])); return new Set([...(eon ? ['eon'] : []), ...(edp ? ['edp'] : []), ...CO_ALWAYS]); }
+function coSet(o, R) { if (o && Array.isArray(o.cos)) return new Set([...o.cos.filter(c => COS.includes(c)), ...CO_ALWAYS]); const edp = !!(R && R.edp), eon = Object.keys(R || {}).some(k => k !== 'edp' && k !== 'chat' && !!R[k]); /* F12-008: same rule as the server (cosOf) */ return new Set([...(eon ? ['eon'] : []), ...(edp ? ['edp'] : []), ...CO_ALWAYS]); }
 /* The screen a user lands on: the first screen of a company of their own (a user with one company opens straight in it); Chat or Tasks only when there is no company. */
 const firstTab = () => TABS.filter(t => !CO_ALWAYS.includes(t)).find(tabOK) || TABS.find(tabOK);
 const coOK = c => admin || !!(myCo && myCo.has(c));
