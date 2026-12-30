@@ -156,7 +156,8 @@ function partyText(st, tone, lang) {
   const t = st.totals, hi = lang === 'hi', co = st.company ? st.company.name : '', d = calc.dmy(st.asOn), name = st.party.name;
   const bank = st.bank;
   const lines = st.bills.filter(r => r.pending > 0).map((r, i) => {
-    const tail = r.overdue ? (hi ? `*${r.over} दिन ऊपर*` : `*${r.over} days over*`) : (hi ? `धारा बाकी (${-r.over} दिन)` : `not due (${-r.over} days left)`);
+    // F10-004: an interest debit note is not an overdue bill, so its tail is not "days left" (that was a negative number past the date)
+    const tail = r.overdue ? (hi ? `*${r.over} दिन ऊपर*` : `*${r.over} days over*`) : r.is_note ? 'interest note, payable' : (hi ? `धारा बाकी (${-r.over} दिन)` : `not due (${-r.over} days left)`);
     return `${i + 1}) ${r.doc_no} · ${calc.dmy(r.doc_date)} · ${hi ? 'बाकी' : 'pending'} ${RS(r.pending)} · ${tail}`;
   });
   const L = [];

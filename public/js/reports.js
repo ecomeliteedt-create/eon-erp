@@ -85,6 +85,7 @@ VIEWS.dashboard = () => {
   fillSel('dbFac', myFacs ? V.fac.filter(f => myFacs.includes(f)) : V.fac, myFacs ? 'My facilities' : 'All Facilities');
   if (!$('dbFac').dataset.rest) { /* facility and custom dates were lost on reload (only the preset was kept) */ $('dbFac').dataset.rest = 1; const f = lsGet('erpDbFac', ''); if ([...$('dbFac').options].some(o => o.value === f)) $('dbFac').value = f; $('dbFrom').value = lsGet('erpDbFrom', ''); $('dbTo').value = lsGet('erpDbTo', ''); }
   $('dbCust').classList.toggle('hide', $('dbPer').value !== 'custom');
+  if ($('dbPer').value === 'custom') fixSwap('dbFrom', 'dbTo'); // F08-005: a From after the To date showed zeros with no word; swap and say so, as the other screens do
   const rg = perRange('dbPer', 'dbFrom', 'dbTo'), pv = prevOf(rg), fac = $('dbFac').value, S = salesOf(rg, fac), P = salesOf(pv, fac), B = buysOf(rg, fac), PB = buysOf(pv, fac), st = sumStock(fac);
   const dl = (a, b, inv) => { if (!b) return a ? '<span class="dl up">new</span>' : ''; const c = (a - b) / Math.abs(b) * 100, good = inv ? c <= 0 : c >= 0; return `<span class="dl ${good ? 'up' : 'dn'}">${c >= 0 ? '▲' : '▼'} ${Math.abs(Math.round(c))}%</span>`; };
   const stockOf = k => fac ? V.stock[k + '|' + fac] || 0 : vtOf(k) || 0; /* the chosen facility's stock (reserved stock is not kept per facility) */ const stFacOf = o => { const q = stockOf(o.k); if (q <= 0) return 'out'; return (fac ? q : freeQty(o.k)) <= reorderOf(o.p) ? 'low' : 'ok'; };
