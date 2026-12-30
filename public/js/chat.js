@@ -282,7 +282,9 @@ async function tcPost1(c, m) {
     const S = TC.M[c]; if (j.msg.img && m.local) TC.imgs[j.msg.id] = m.local;
     if (S) { S.list = S.list.filter(x => x !== m && x.id !== m.id); tcMerge(S, [j.msg]); }
     const s = TC.chats[c]; if (s && (!s.last || s.last.id < j.msg.id)) s.last = { id: j.msg.id, u: j.msg.u, at: j.msg.at, kind: j.msg.kind, t: j.msg.t, img: j.msg.img, del: 0, ...(j.msg.meta && typeof j.msg.meta === 'object' ? { meta: tcPrevMeta(j.msg.meta) } : {}) };
-  } catch (e) { m.fail = true; m.net = !!(e && e.code === 'unavailable'); if (e && e.code !== 'unavailable') { toast(failMsg(e)); if (e.code === 'not_found') tcPoll(); } }
+  } catch (e) { m.fail = true; m.net = !!(e && e.code === 'unavailable');
+    if (e && e.code === 'invalid_argument' && m.re && /reply to is not in this chat/.test(e.message || '')) { m.re = null; toast('The message you replied to was deleted. Tap Try again to send it without the quote.'); } // F17-010: the quote goes; Try again sends the text
+    else if (e && e.code !== 'unavailable') { toast(failMsg(e)); if (e.code === 'not_found') tcPoll(); } }
   if (tcShown()) tcDraw();
 }
 // Messages that could not go out because there was no connection are sent again by themselves once the connection is back
@@ -362,7 +364,7 @@ $('tcMsgs').addEventListener('click', async e => {
   const a = t.closest('[data-ma]');
   if (a && m) { const k = a.dataset.ma; TC.sel = 0;
     if (k.startsWith('x:')) { const x = TC_ACT.find(y => y.id === k.slice(2)); tcDraw(); return x && x.run(c, m); }
-    if (k === 'reply') { TC.re = m; tcDraw(); return $('tcIn').focus(); }
+    if (k === 'reply') { if (TC.ed) tcEdEnd(); TC.re = m; tcDraw(); return $('tcIn').focus(); } // F17-006: Reply leaves Edit mode
     if (k === 'copy') { try { await navigator.clipboard.writeText(m.t); toast('Copied'); } catch (x) { toast('Could not copy.'); } return tcDraw(); }
     if (k === 'edit') { TC.edKeep = $('tcIn').value; TC.ed = m; TC.re = null; $('tcIn').value = m.t || ''; tcGrow(); tcDraw(); $('tcIn').focus(); return; }
     if (k === 'retry') return tcPost(c.id, m);

@@ -538,8 +538,9 @@ $('pSet').onchange = drawPSizes; $('pCust').oninput = drawPSizes; $('pCode').oni
 $('pCancel').onclick = () => $('pDlg').close();
 $('pImgUrl').addEventListener('input', drawPImg);
 $('pImg').onchange = async () => { const f = $('pImg').files[0]; if (!f) return; try { pImg = await toThumb(f); $('pImgP').src = pImg; $('pImgP').hidden = false; } catch (e) { toast('Could not read this image.'); } };
+let pBusy = false; // F20-009: a second tap or Enter while the save runs does not start another save (as glForm, coForm)
 $('pForm').onsubmit = async e => {
-  e.preventDefault(); const err = $('pErr'), sizes = pSizes(), code = $('pCode').value.trim();
+  e.preventDefault(); if (pBusy) return; const err = $('pErr'), sizes = pSizes(), code = $('pCode').value.trim(), sb = e.target.querySelector('button:not([type=button])');
   if (!sizes.length) return err.textContent = 'Add at least one size.';
   if (!$('pBrand').value) return err.textContent = 'Choose the vendor / brand from the list.';
   if (!$('pCat').value) return err.textContent = 'Choose the category from the list.';
@@ -578,6 +579,7 @@ $('pForm').onsubmit = async e => {
   if (pid) dropSizeData(prod, (old.sizes || []).filter(s => !sizes.includes(s)));
   if (prod.imgUrl && !webImg(prod.imgUrl)) return err.textContent = 'Image link must start with https:// (http links are not shown).';
   Object.assign(prod, { gst: $('pGst').value === '' ? null : +$('pGst').value, reorder: $('pRe').value === '' ? null : Math.max(0, parseInt($('pRe').value) || 0), active: $('pActive').checked, sizes, sale, mrp, binS: Object.fromEntries(Object.entries(binS).filter(([, v]) => v !== $('pBin').value.trim())), skuS: Object.fromEntries(Object.entries(old.skuS || {}).filter(([s]) => sizes.includes(s))), img: safeImg(pImg), created: old.created || srvToday() /* server date, not the device clock */, updated: Date.now() });
+  pBusy = true; sb.disabled = true;
   try {
     // the buy price is saved only by users who may see prices (others would be refused by the server)
     await putMany([['products', id, prod]].concat(seeMoney ? [['costs', id, { ...(D.costs[id] && D.costs[id]._at ? { _at: D.costs[id]._at } : {}), buy }]] : [])); // one request
@@ -586,7 +588,7 @@ $('pForm').onsubmit = async e => {
       const d = srvToday(), r = await saveEntry({ type: 'in', lines: open.map(o => ({ code: code + '_' + o.s, pid: id, size: o.s, qty: o.q, loc: facOf(prod.loc), rate: buy[o.s] || '' })), no: nextNo('in', d, 'OPN-'), date: d, party: 'Opening stock', note: 'Opening stock', fac: facOf(prod.loc) }).catch(x => failMsg(x)); // refused / no network: the product is saved, so say so and close (was: an error with the window open, then "code already used")
       if (typeof r === 'string') oe = r; }
     logIt(`${pid ? 'Edited' : 'Added'} product ${code}`); $('pDlg').close(); toast((pid ? 'Product updated' : `Product added · ${sizes.length} ${sizes.length === 1 ? 'SKU' : 'SKUs'}`) + (oe ? ' · opening stock NOT saved: ' + oe : ''));
-  } catch (x) { err.textContent = failMsg(x); }
+  } catch (x) { err.textContent = failMsg(x); } finally { pBusy = false; sb.disabled = false; }
 };
 EXPORTS.catalog = () => ({ title: 'Product Catalog', h: ['Item', 'SKU code', 'Category', 'Color', 'Brand', 'Size', 'HSN', 'GST %', 'Season', 'Fabric', 'Style ID', 'Rack', 'Image Link', 'Active'].concat(seeMoney ? ['Buy price'] : [], ['Sale price', 'MRP', 'Stock']),
   rows: catRows().map(r => [r.name, r.code, r.cat, r.color, r.brand, r.s, r.p.hsn || '', r.p.gst ?? '', r.p.season || '', r.p.fabric || '', r.p.mkt || '', rackOf(r.p, r.s), r.p.imgUrl || '', r.on ? 'Yes' : 'No'].concat(seeMoney ? [r2(r.buy)] : [], [r2(r.sale), r2(r.mrp), r.qty])) });
