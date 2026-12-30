@@ -58,7 +58,7 @@ const stateOf = p => (p && (p.state_code || calc.stateOfGstin(p.gstin))) || '';
 async function salesDocs(c, from, to) {
   const db = c.db;
   // the settings, the company, the parties and the documents are asked for together (one trip; the first three were one after the other)
-  const [s, co0, pm, invs, ilines, cns, clines, notes] = await Promise.all([c.settings(), company(db), partyMap(db),
+  const [s, co0, pm, invs, ilines, cns, clines, notes, nlines] = await Promise.all([c.settings(), company(db), partyMap(db),
     all(db, `SELECT i.id, i.invoice_no, i.date, i.customer_id, i.pos_state_code, i.taxable, i.cgst, i.sgst, i.igst, i.round_off, i.total, i.irn, i.irn_status, i.ack_date, i.eway_no, i.eway_valid
       FROM yj_invoices i WHERE i.status<>'cancelled' AND i.date>=? AND i.date<=? ORDER BY i.date, i.invoice_no`, from, to),
     all(db, `SELECT l.invoice_id, l.hsn, l.gst_bp, l.mtr, l.amount, l.cgst, l.sgst, l.igst FROM yj_invoice_lines l JOIN yj_invoices i ON i.id=l.invoice_id
@@ -66,7 +66,8 @@ async function salesDocs(c, from, to) {
     all(db, `SELECT cn.id, cn.invoice_id, cn.cn_no, cn.date, cn.kind, cn.reason, cn.customer_id, cn.taxable, cn.cgst, cn.sgst, cn.igst, cn.round_off, cn.total, cn.irn, cn.irn_status, cn.ack_date, i.invoice_no AS ref_no
       FROM yj_credit_notes cn LEFT JOIN yj_invoices i ON i.id=cn.invoice_id WHERE cn.cancelled=0 AND cn.date>=? AND cn.date<=? ORDER BY cn.date, cn.cn_no`, from, to),
     all(db, `SELECT l.cn_id, l.hsn, l.amount, l.gst_bp, l.mtr FROM yj_credit_note_lines l JOIN yj_credit_notes cn ON cn.id=l.cn_id WHERE cn.cancelled=0 AND cn.date>=? AND cn.date<=?`, from, to),
-    all(db, `SELECT n.id, n.note_no, n.date, n.party_id, n.amount, n.gst, n.total, n.remarks FROM yj_interest_notes n WHERE n.status='posted' AND n.date>=? AND n.date<=? ORDER BY n.date, n.note_no`, from, to)
+    all(db, `SELECT n.id, n.note_no, n.date, n.party_id, n.amount, n.gst, n.total, n.remarks FROM yj_interest_notes n WHERE n.status='posted' AND n.date>=? AND n.date<=? ORDER BY n.date, n.note_no`, from, to),
+    all(db, `SELECT l.note_id, l.bill_no FROM yj_interest_note_lines l JOIN yj_interest_notes n ON n.id=l.note_id WHERE n.status='posted' AND n.date>=? AND n.date<=? ORDER BY l.due_date, l.bill_no`, from, to)
   ]);
   const co = co0 || {};
   const hsnOf = new Map();
@@ -103,11 +104,12 @@ async function salesDocs(c, from, to) {
   }
   // interest debit notes: no HSN (not in the HSN table)
   const noteTax = await interestNoteTax(db, notes);
+  const noteInv = new Map(); for (const l of nlines) if (l.bill_no && !noteInv.has(l.note_id)) noteInv.set(l.note_id, l.bill_no); // F03-006: the invoice the note is raised on (the first one, by due date, when a note covers several)
   for (const n of notes) {
     const p = pm.get(n.party_id) || {};
     const t = noteTax.get(n.id);   // YM10: the tax the note was made with (stored rows, or its ledger lines for an old note), never today's setting
     docs.push({ kind: 'Interest Debit Note', sign: 1, no: n.note_no, date: n.date, party_id: n.party_id, party_name: p.name || '', gstin: p.gstin || '', state: stateOf(p),
-      hsn: '', taxable: n.amount, cgst: t.cgst, sgst: t.sgst, igst: t.igst, gst: t.gst, total: n.amount + t.gst, rates: t.rates, irn: '', irn_status: 'na', ack_date: '', eway: '', valid: '', ref: '', reason: 'Interest', id: n.id });
+      hsn: '', taxable: n.amount, cgst: t.cgst, sgst: t.sgst, igst: t.igst, gst: t.gst, total: n.amount + t.gst, rates: t.rates, irn: '', irn_status: 'na', ack_date: '', eway: '', valid: '', ref: noteInv.get(n.id) || '', reason: 'Interest', id: n.id });
   }
   return { docs, hsnLines, s, co, pm };
 }
@@ -227,7 +229,7 @@ async function gstr1Json(c) {
   // credit notes and interest debit notes (Sec 34: in the month the note is issued). Registered buyers: cdnr; no GSTIN: cdnur.
   const isNote = x => x.kind === 'Credit Note' || x.kind === 'Interest Debit Note', ntty = d => (d.kind === 'Credit Note' ? 'C' : 'D');
   const cdn = new Map();
-  for (const d of g.notes.filter(x => isNote(x) && x.gstin)) { if (!cdn.has(d.gstin)) cdn.set(d.gstin, []); cdn.get(d.gstin).push({ nt_num: d.no, nt_dt: dmy(d.date), ntty: ntty(d), val: rup(d.total), pos: posOf(d), rchrg: 'N', inv_typ: 'R', ...(d.kind === 'Credit Note' ? { inum: d.ref || '' } : {}), itms: itmsOf(d) }); }
+  for (const d of g.notes.filter(x => isNote(x) && x.gstin)) { if (!cdn.has(d.gstin)) cdn.set(d.gstin, []); cdn.get(d.gstin).push({ nt_num: d.no, nt_dt: dmy(d.date), ntty: ntty(d), val: rup(d.total), pos: posOf(d), rchrg: 'N', inv_typ: 'R', inum: d.ref || '', itms: itmsOf(d) }); }
   // B2C (no GSTIN): invoices summed by place of supply and rate; notes to B2C listed one by one
   // F03-001: a B2C invoice over Rs 2,50,000 (value with GST) to another state is B2CL: one entry per invoice, IGST only
   const b2clOk = d => posOf(d) !== String(co.state_code || '24') && d.total > 25000000;

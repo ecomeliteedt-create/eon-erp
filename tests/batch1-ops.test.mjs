@@ -111,7 +111,7 @@ await test('T57: a save sent again with the same request id is answered as saved
   eq(r1.status, 200, 'first try saved');
   const r2 = await a.write([{ col: 'txns', id: 't57', data }], undefined, { rid: 'req-t57-0001' });
   eq(r2.status, 200, 'second try (same request id) answered ok');
-  eq(r2.body.saved, [], 'nothing saved again');
+  eq(r2.body.saved.map(x => x[1]), ['t57'], 'the stored record is sent back (F19-003), nothing saved again');
   eq(a.DB.raw.prepare("SELECT COUNT(*) AS n FROM docs WHERE col='txns' AND deleted=0").get().n, 1, 'one challan only');
 });
 

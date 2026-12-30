@@ -59,7 +59,7 @@ function seed(txns = {}) {
 const gst = (c, fac = '') => c.run(`REPORTS.find(r => r.id === 'gst')`).run(['2026-12-01', '2026-12-31'], fac);
 const tr = (id, to, rate, pid = 'p1') => ({ id, type: 'tr', no: 'TR-' + id, date: '2026-12-05', lines: [{ pid, size: 'M', qty: 10, loc: 'Shop North', to, ...(rate != null ? { rate } : {}) }] });
 const n = v => Math.round(+String(v).replace(/[^0-9.-]/g, '') * 100);
-const LABEL = 'Inter-state transfers without tax value: ';
+const LABEL = 'Transfers between facilities without tax value (inter-state and same-state): ';
 const J = v => JSON.parse(JSON.stringify(v));
 
 await test('form: the value box is pre-filled with the item cost; no cost known: empty', async () => {
