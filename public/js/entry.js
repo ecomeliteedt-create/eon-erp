@@ -64,7 +64,7 @@ $('eLinkFill').onclick = () => {
     const ln = { ...blankLine(), code: skuCode(p, l.size), pid: l.pid, size: l.size, qty: q, rate: l.rate || '' };
     if (kind === 'so') { // R193: the pending qty is taken from every facility that has stock (largest first), not only the largest one
       const av = stockFacs(k, 'out').sort((a, b) => b[1] - a[1]); let left = q;
-      if (!av.length) { lines.push({ ...ln, loc: '' }); return; }
+      if (!av.length) { short.push(`${p.name || l.pid} ${l.size}: ${q}`); return; } // F06-007: no stock anywhere: left out and said, not added with no facility
       av.forEach(([fac, n]) => { const take = Math.min(left, n); if (take > 0) { lines.push({ ...ln, loc: fac, qty: take }); left -= take; } });
       if (left > 0) short.push(`${p.name || l.pid} ${l.size}: ${left}`); return; }
     lines.push(ln); });
@@ -178,7 +178,7 @@ $('eImp').onclick = () => $('eImpF').click();
 $('eImpF').onchange = async () => {
   const f = $('eImpF').files[0]; $('eImpF').value = ''; if (!f) return;
   let rows; try { await load('xlsx'); const wb = XLSX.read(await f.arrayBuffer()); rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' }); } catch (e) { return toast('Could not read this file.'); }
-  const pick = (r, ...ks) => { for (const k of Object.keys(r)) if (ks.includes(k.toLowerCase().replace(/[^a-z]/g, ''))) return String(r[k]).trim(); return ''; };
+  const pick = (r, ...ks) => { for (const k of Object.keys(r)) if (ks.includes(k.toLowerCase().replace(/[^a-z]/g, ''))) { const v = String(r[k] ?? '').trim(); if (v) return v; } return ''; }; // F07-007: a blank column does not hide a filled one with the same meaning (as views.js pick)
   let n = 0, bad = [], badR = 0; E.lines = E.lines.filter(l => l.pid || l.code); const type = E.type; // F02-003: a minus is only for an adjustment
   const fl = [...facAll(), ...V.fac, DMG], fkey = x => String(x).trim().toLowerCase().replace(/\s+/g, ' ');
   rows.forEach((r, i) => { const code = pick(r, 'sku', 'skucode', 'code'), qs = pick(r, 'qty', 'quantity', 'pcs').replace(/,/g, '').replace(/\.0+$/, ''), q = /^-?\d+$/.test(qs) ? +qs : 0; if (!code) return; const o = V.skuBy[code.toLowerCase()]; // qty: whole numbers only ("1,000" is 1000; 2.5 or "12 pcs" is skipped, not cut)
@@ -270,7 +270,7 @@ async function saveEntry(src) {
       const oldQ = {}; (old.lines || []).forEach(l => { if (l) { const k = l.pid + '|' + l.size; oldQ[k] = (oldQ[k] || 0) + (+l.qty || 0); } }); // only a line this save lowers (as the server does)
       const low = Object.keys(dn).find(k => dn[k] > 0 && (now[k] || 0) < dn[k] && (now[k] || 0) < (oldQ[k] || 0)); if (low) { const [pid, sz] = low.split('|'); return `${skuCode(D.products[pid], sz)}: ${num(dn[low])} ${type === 'po' ? 'already received' : 'already dispatched'} on this order. The ordered quantity cannot be less than that.`; } }
     if (type === 'po' && !seeMoney) out.forEach(l => { delete l.rate; });
-    await put(type, id, { ...base, due: src.due || '', status: old ? old.status : 'open' });
+    await put(type, id, { ...base, due: src.due || '', status: old ? old.status : 'open', ...(old && old.facs !== undefined ? { facs: old.facs } : {}) }); // F06-008: an edit keeps the facs list the order already has
     if (old) logIt(`Edited ${cfg.n.toLowerCase()} ${src.no}`);
     return { id };
   }
@@ -347,7 +347,7 @@ function lineTable(t, kind) {
   const isIn = t.type === 'in' || t.type === 'pret' || kind === 'po', rates = t.type === 'in' || t.type === 'pret' ? lineRates(t) : null, sr = !TYPE[kind || t.type].rate ? false : isIn ? seeMoney : t.type === 'tr' ? seeMoney && (t.lines || []).some(l => +l.rate > 0) : kind === 'so' ? seeMoney /* F06-006: a sales order's rate is money, as a purchase order's is */ : true /* damage, adjustment, SKU change have no rate; a transfer value is cost */, st = kind ? V.orderState[t.id] || {} : null, left = kind ? { ...(st.done || {}) } : null; /* done qty is shared out line by line, so the same SKU on two lines is not counted twice */
   return `<table><thead><tr><th>Item</th><th>SKU</th><th>Size</th>${kind ? '<th class="n">Ordered</th><th class="n">Done</th><th class="n">Pending</th>' : `<th>Facility</th>${t.type === 'tr' || t.type === 'dmg' ? '<th>To</th>' : ''}${t.type === 'conv' ? '<th>New SKU</th>' : ''}${t.type === 'in' ? '<th>Lot</th>' : ''}<th class="n">Qty</th>`}${sr ? '<th class="n">Rate</th><th class="n">Amount</th>' : ''}</tr></thead><tbody>${(t.lines || []).map((l, i) => {
     const p = D.products[l.pid] || { name: '(deleted)', code: '?' }, r = rates ? rates[i] : +l.rate || 0, k = l.pid + '|' + l.size, dn = kind ? Math.min(+l.qty || 0, Math.max(0, left[k] || 0)) : 0; if (kind) left[k] = (left[k] || 0) - dn;
-    return `<tr><td><div class="it">${thumb(p, 's')}${esc(p.name)}</div></td><td><span class="chip ch-sku">${esc(skuCode(p, l.size))}</span></td><td>${esc(l.size)}</td>${kind ? `<td class="n">${num(l.qty)}</td><td class="n">${num(dn)}</td><td class="n">${num(Math.max(0, (+l.qty || 0) - dn))}</td>` : `<td>${esc(l.loc)}${l.cond === 'Damaged' ? ' <span class="note">(damaged)</span>' : ''}</td>${t.type === 'conv' ? `<td><span class="chip ch-sku">${esc(D.products[l.tpid] ? skuCode(D.products[l.tpid], l.tsize) : '(deleted)')}</span></td>` : ''}${t.type === 'tr' || t.type === 'dmg' ? `<td>${esc(l.to)}</td>` : ''}${t.type === 'in' ? `<td>${esc(l.lot || '')}</td>` : ''}<td class="n">${num(l.qty)}</td>`}${sr ? t.type === 'tr' && !(r > 0) ? '<td class="n">—</td><td class="n">—</td>' /* a transfer line saved without a value */ : `<td class="n">${inr(r)}</td><td class="n">${inr(r * Math.abs(l.qty))}</td>` : ''}</tr>`; }).join('')}</tbody></table>`;
+    return `<tr><td><div class="it">${thumb(p, 's')}${esc(p.name)}</div></td><td><span class="chip ch-sku">${esc(skuCode(p, l.size))}</span></td><td>${esc(l.size)}</td>${kind ? `<td class="n">${num(l.qty)}</td><td class="n">${num(dn)}</td><td class="n">${num(t.status === 'open' || !t.status ? Math.max(0, (+l.qty || 0) - dn) : 0)}</td>` : `<td>${esc(l.loc)}${l.cond === 'Damaged' ? ' <span class="note">(damaged)</span>' : ''}</td>${t.type === 'conv' ? `<td><span class="chip ch-sku">${esc(D.products[l.tpid] ? skuCode(D.products[l.tpid], l.tsize) : '(deleted)')}</span></td>` : ''}${t.type === 'tr' || t.type === 'dmg' ? `<td>${esc(l.to)}</td>` : ''}${t.type === 'in' ? `<td>${esc(l.lot || '')}</td>` : ''}<td class="n">${num(l.qty)}</td>`}${sr ? t.type === 'tr' && !(r > 0) ? '<td class="n">—</td><td class="n">—</td>' /* a transfer line saved without a value */ : `<td class="n">${inr(r)}</td><td class="n">${inr(r * Math.abs(l.qty))}</td>` : ''}</tr>`; }).join('')}</tbody></table>`;
 }
 const stBadge = t => t.status === 'pending' ? '<span class="st st-low">Pending approval</span>' : t.status === 'cancelled' ? '<span class="st st-out">Cancelled</span>' : t.status === 'closed' ? '<span class="st st-ok">Closed</span>' : t.status === 'open' ? '<span class="st st-low">Open</span>' : '<span class="st st-ok">Posted</span>';
 function openView(id, kind) {
