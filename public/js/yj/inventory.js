@@ -25,7 +25,7 @@
 .yjlabels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .yjlabel{border:1px solid #999;padding:6px;text-align:center;color:#000;background:#fff;font-size:11px;break-inside:avoid}
 .yjlabel b{display:block;font-size:12px}
-.yjlabel svg{max-width:100%;height:auto}
+.yjlabel svg{max-width:100%;height:auto;shape-rendering:crispEdges}
 .yjscan{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .yjscan .search{flex:1 1 240px}
 .yjscan input.mtrin{width:150px;flex:0 0 150px}

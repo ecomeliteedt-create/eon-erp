@@ -19,7 +19,7 @@
     .mbc-pos{color:var(--grn)}
     .mbc-labels{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
     .mbc-lab{border:1px solid #999;padding:6px;text-align:center;font-size:10px;color:#111;background:#fff;break-inside:avoid}
-    .mbc-lab svg{width:100%;height:auto}
+    .mbc-lab svg{width:100%;height:auto;shape-rendering:crispEdges}
     .mbc-lab b{font-size:12px}
     .mbc-dnbox{border:1px dashed var(--line);border-radius:10px;padding:8px 10px;display:grid;gap:6px}
     .mbc-dnbox label{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 8px;align-items:center;font-size:13px}
