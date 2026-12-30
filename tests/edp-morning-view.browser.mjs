@@ -1,5 +1,5 @@
 // EDP morning check in a real browser (made-up data only): Save goes straight into the history, the saved check opens
-// view-only with no Edit control, an old saved check opens view-only, a user without the add right cannot save, and 390 px
+// view-only for everyone but an admin (who may correct it), an old saved check opens view-only, a user without the add right cannot save, and 390 px
 // has no overflow. Run: PLAYWRIGHT_MJS=/path/to/playwright/index.mjs [SHOTS=dir] node tests/edp-morning-view.browser.mjs
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -71,27 +71,33 @@ const viewOnly = p => p.evaluate(() => {
 });
 const noOverflow = p => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 
-// 1. admin, 1440 px: fill the morning check, Save, it is view-only and in the history
+// 1. admin, 1440 px (F14-006): fill the morning check, Save, it is saved and the admin can correct it in the app
 {
   const p = await openAs('admin');
   await p.click('[data-tick="c1"]'); await p.click('[data-tick="c3"]');
   await p.fill('[data-qty="butter_60"]', '25'); await p.fill('#edpNotes', 'Made-up note for the test');
   await shot(p, '1440-1-form-before-save.png');
   await p.click('#edpSave');
-  await p.waitForFunction(() => !document.getElementById('edpSave') && /can only be viewed/.test(document.getElementById('edpBody').textContent), null, { timeout: 15000 });
+  await p.waitForFunction(() => /Saved/.test((document.getElementById('edpSave') || {}).textContent || ''), null, { timeout: 15000 });
   const v = await viewOnly(p);
-  check('1440: after Save the report is view-only (no Save, every field off, no Edit)', v.save === false && v.enabled === 0 && !v.edit && !v.addPhoto, v);
+  check('1440: admin after Save: the saved check stays editable (Save and fields on, no view-only note)', v.save === true && v.enabled > 0 && !/can only be viewed/.test(await p.textContent('#edpBody')), v);
   const stored = app.doc('edp', 'mc-' + T);
   check('1440: Save wrote the report straight to the store (one step)', !!stored && stored.ticks.includes('c3') && stored.qty.butter_60 === 25, stored && stored.ticks);
   check('1440: no draft left behind on this device', await p.evaluate(() => !(JSON.parse(localStorage.getItem('erpEdpDraft') || '{}')['mc-' + document.getElementById('edpDate').value])));
-  await shot(p, '1440-2-saved-view-only-after-save.png');
+  // the admin corrects the saved check (the server allows it for an admin): 25 -> 30 pieces
+  await p.fill('[data-qty="butter_60"]', '30');
+  await p.click('#edpSave');
+  await p.waitForFunction(() => /Saved/.test((document.getElementById('edpSave') || {}).textContent || ''), null, { timeout: 15000 });
+  const corrected = app.doc('edp', 'mc-' + T);
+  check('1440: admin correction of a saved check is stored', !!corrected && corrected.qty.butter_60 === 30, corrected && corrected.qty);
+  await shot(p, '1440-2-saved-admin-can-correct.png');
   await p.click('[data-edp="hist"]'); await p.waitForSelector('.edphist');
   check('1440: the saved day is in the history', (await p.$(`[data-open="mc|${T}"] .chip`)) !== null);
   await shot(p, '1440-3-history.png');
   await p.click(`[data-open="mc|${T}"]`); await p.waitForSelector('#edpBody h3');
   const v2 = await viewOnly(p);
-  check('1440: opened from the history it is view-only too', v2.save === false && v2.enabled === 0 && !v2.edit, v2);
-  await shot(p, '1440-4-saved-opened-view-only.png');
+  check('1440: opened from the history the admin can still correct it', v2.save === true && v2.enabled > 0, v2);
+  await shot(p, '1440-4-saved-opened-admin-edit.png');
   await p.context().close();
 }
 

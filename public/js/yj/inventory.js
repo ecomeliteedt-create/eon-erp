@@ -166,7 +166,16 @@
       const html = `<div class="paper"><div class="yjlabels">${rs.map(r => `<div class="yjlabel"><b>${esc(co)}</b><div>${esc(r.roll_no)}</div><svg class="bc" data-code="${esc(r.barcode)}"></svg>
         <small>${esc(r.quality_name)} · ${esc(r.colour)} · ${esc(r.design_no)}</small><small>${YJ.mtr(r.mtr)} mtr · ${esc(r.grade_label)} · ${esc(r.godown_name || '')} ${esc(r.rack_name || '')}</small></div>`).join('')}</div></div>`;
       const d = YJ.paper(html, { title: 'Barcode labels (' + rs.length + ')' });
-      d.querySelectorAll('svg.bc').forEach(s => { try { window.JsBarcode(s, s.dataset.code, { format: 'CODE128', displayValue: true, height: 36, fontSize: 11, margin: 0, width: 1.4 }); } catch (e) { s.outerHTML = '<small>' + esc(s.dataset.code) + '</small>'; } });
+      // F15-007: whole-pixel bars. The module width is an integer and the SVG keeps its drawn size (no CSS scaling), so the same
+      // bars land on whole pixels on screen and on paper (a fractional width left white gaps). 2 px per module; 1 px only if
+      // the code would not fit in its label cell.
+      d.querySelectorAll('svg.bc').forEach(s => { try {
+        const draw = w => { window.JsBarcode(s, s.dataset.code, { format: 'CODE128', displayValue: true, height: 36, fontSize: 11, margin: 0, width: w });
+          const pw = Math.round(+s.getAttribute('width') || 0), ph = Math.round(+s.getAttribute('height') || 0);
+          s.setAttribute('width', pw); s.setAttribute('height', ph); s.style.width = pw + 'px'; s.style.height = ph + 'px'; s.style.maxWidth = 'none'; return pw; };
+        const cell = s.parentElement ? s.parentElement.clientWidth - 14 : 0;
+        if (draw(2) > cell && cell > 0) draw(1);
+      } catch (e) { s.outerHTML = '<small>' + esc(s.dataset.code) + '</small>'; } });
     }).catch(YJ.error);
   }
 
