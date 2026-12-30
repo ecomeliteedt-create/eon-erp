@@ -145,7 +145,7 @@
     ready = true; paint(d);
     // rate warnings come from the server on save; the customer picker sets the terms
     // the customer's default broker is shown (the save applies it when the broker box is blank)
-    d.addEventListener('change', e => { if (e.target.name === 'customer_id') { cust = e.target.value; const cu0 = YJ.party(cust); if (!isEdit && cu0 && cu0.broker_id) YJ.pickValue(d, 'broker_id', cu0.broker_id); recalc(d); } });
+    d.addEventListener('change', e => { if (e.target.name === 'customer_id') { cust = e.target.value; const cu0 = YJ.party(cust), b0 = cu0 && cu0.broker_id ? YJ.party(cu0.broker_id) : null; if (!isEdit && b0 && b0.active && b0.is_broker) YJ.pickValue(d, 'broker_id', cu0.broker_id); recalc(d); } }); // YJI-01: a default that is no longer a broker is not filled in
   }
 
   // order view: lines, booked rolls (unbook), challans, actions
@@ -364,7 +364,7 @@
       const h = YJ.$('input[type=hidden][name=broker_id]', d);
       if (!h || (h.value && h.value !== autoBroker)) return;
       const want = orderBroker || (customer && (YJ.party(customer) || {}).broker_id) || '', bp = want ? YJ.party(want) : null;
-      autoBroker = bp && bp.active ? want : '';
+      autoBroker = bp && bp.active && bp.is_broker ? want : '';  // YJI-01: only a live broker is filled in
       YJ.pickValue(d, 'broker_id', autoBroker);
     }
     setPickers();
