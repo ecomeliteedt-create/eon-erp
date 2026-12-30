@@ -1008,9 +1008,6 @@ async function write(u, env, request) {
   // Someone else saved this record after this device read it: refuse, so their change is not lost.
   for (const o of ops) {
     const bare = d => { if (!d) return ''; const { by, op, editedBy, ...x } = d; return JSON.stringify(x); };
-    // EON-F14-002: a daily report / morning check saved as a "new day" sends no base. If the day already has a report, that save
-    // would replace it unseen: refuse, unless the very same content is sent again (a repeated save after a lost answer).
-    if (o.base == null && o.col === 'edp' && !o.del && o.data) { const r0 = old['edp|' + o.id]; if (r0 && !r0.deleted && bare(r0.d) !== bare(o.data)) return json({ error: { code: 'aborted', message: 'Someone else changed this record just now. Close it, open it again and redo your change.', key: 'edp|' + o.id } }, 409); }
     if (o.base == null) continue;
     const r = old[o.col + '|' + o.id], at = r && !r.deleted ? r.at : 0;
     if (+o.base !== at && !(r && !o.del && (bare(r.d) === bare(o.data) || (u.level !== 'admin' && r.d && !r.deleted && (r.d.editedBy || r.d.by) === u.id && sameRec(r.d, o.data))))) return json({ error: { code: 'aborted', message: 'Someone else changed this record just now. Close it, open it again and redo your change.', key: o.col + '|' + o.id } }, 409); // (the user's own last save sent again, which the server had set to "pending", is not a clash)
@@ -1033,6 +1030,10 @@ async function write(u, env, request) {
     if (changed) return fail(400, 'invalid_argument', 'This challan has GST invoice ' + inv.no + ': it cannot be deleted, cancelled or changed here.');
   }
   const no = rightsClash(u, ops, old, ops); if (no) return fail(403, 'permission_denied', no);
+  // EON-F14-002: a daily report / morning check saved as a "new day" sends no base. If the day already has a report, that save
+  // would replace it unseen: refuse, unless the very same content is sent again (a repeated save after a lost answer).
+  for (const o of ops) { if (o.base != null || o.col !== 'edp' || o.del || !o.data) continue; const r0 = old['edp|' + o.id]; const bare = d => { if (!d) return ''; const { by, op, editedBy, ...x } = d; return JSON.stringify(x); };
+    if (r0 && !r0.deleted && bare(r0.d) !== bare(o.data)) return json({ error: { code: 'aborted', message: 'Someone else changed this record just now. Close it, open it again and redo your change.', key: 'edp|' + o.id } }, 409); }
   if (u.level === 'admin' && u.super && ops.some(o => o.col === 'ops' && (O('ops|' + o.id) || {}).role === 'super')) { // keep at least one active Super Admin
     const ids = new Set(ops.filter(o => o.col === 'ops').map(o => o.id));
     const { results } = await env.DB.prepare("SELECT id FROM docs WHERE col='ops' AND deleted=0 AND json_extract(data,'$.role')='super' AND COALESCE(json_extract(data,'$.active'),1) != 0").all();

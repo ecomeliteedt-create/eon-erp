@@ -54,7 +54,8 @@ await test('R82 (replaced by the owner rule: Tasks is for every user): a task ca
 
 await test('R115: an EDP daily report with a time out of order or a wrong row total is refused', async () => {
   const a = await base();
-  const edp = (d) => a.write([{ col: 'edp', id: 'dr-' + T, data: d }], 'e1');
+  // EON-F14-002: a save of a saved report sends the base it read (the app does this)
+  const edp = (d) => { const r = a.DB.raw.prepare("SELECT at FROM docs WHERE col='edp' AND id=?").get('dr-' + T); return a.write([{ col: 'edp', id: 'dr-' + T, data: d, ...(r ? { base: r.at } : {}) }], 'e1'); };
   eq((await edp(drDoc())).status, 200, 'a correct report is saved');
   const late = await edp(drDoc(T, { times: { start: '10:00', heat: '09:00', end: '21:00' } }));
   ok(/Heat time is before the start/.test(JSON.stringify(late.body)), 'heat before start refused: ' + JSON.stringify(late.body));

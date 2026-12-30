@@ -17,6 +17,8 @@ const app = async () => {
   return a;
 };
 const w = (a, who, id, data, extra = {}) => a.write([{ col: 'edp', id, data, ...extra }], who);
+// EON-F14-002: an edit of a saved report sends the base it read (the app does this); a save with no base is a new day.
+const wb = (a, who, id, data) => { const r = a.DB.raw.prepare("SELECT at FROM docs WHERE col='edp' AND id=?").get(id); return w(a, who, id, data, r ? { base: r.at } : {}); };
 const photo = (a, who, id, data) => a.write([{ col: 'att', id, data }], who);
 
 await test('a user with the add right saves a new morning check', async () => {
@@ -63,7 +65,7 @@ await test('a photo cannot be added to, or removed from, a saved morning check b
 await test('the admin can still correct a saved morning check through the API (existing rule kept)', async () => {
   const a = await app();
   await w(a, 'edp', 'mc-' + T, mc(T));
-  const r = await w(a, 'admin', 'mc-' + T, mc(T, { notes: 'corrected by admin' }));
+  const r = await wb(a, 'admin', 'mc-' + T, mc(T, { notes: 'corrected by admin' }));
   eq(r.status, 200, 'status');
   eq(a.doc('edp', 'mc-' + T).notes, 'corrected by admin', 'stored');
 });
@@ -87,7 +89,7 @@ await test('old saved morning checks still open for reading (the view-only scree
 await test('daily reports are not locked by this change (edit right still saves)', async () => {
   const a = await app();
   await w(a, 'edp', 'dr-' + T, dr(T));
-  const r = await w(a, 'edp', 'dr-' + T, dr(T, { notes: 'edited' }));
+  const r = await wb(a, 'edp', 'dr-' + T, dr(T, { notes: 'edited' }));
   eq(r.status, 200, 'status');
   eq(a.doc('edp', 'dr-' + T).notes, 'edited', 'stored');
 });
