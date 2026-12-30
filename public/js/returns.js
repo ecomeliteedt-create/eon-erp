@@ -452,7 +452,7 @@ function rtEdit(id) {
     <label>Condition<select id="rtEcond"${fix ? ' disabled' : ''}>${rtOpt(RT_COND, r.cond)}</select></label>
     <label>Order ID<input id="rtEorder" maxlength="80" value="${esc(r.order || '')}"></label>
     <label>${t ? 'SKU' : 'SKU or piece ID'}<input id="rtEsku" maxlength="60" list="dlSku" value="${esc(r.sku || '')}" placeholder="368_L"${fix ? ' disabled' : ''}></label>
-    ${fix ? '' : `<label>Stock goes to${rtFacSel('rtEfac')}</label><label class="chk"><input type="checkbox" id="rtEstk"${!rtNoStk(r.cond, r.type) && canS('sret', 'a') ? ' checked' : ''}${canS('sret', 'a') && !rtNoStk(r.cond, r.type) ? '' : ' disabled'}> Add this piece back to stock</label>`}
+    ${fix ? '' : `<label>Stock goes to${rtFacSel('rtEfac')}</label><label class="chk"><input type="checkbox" id="rtEstk"${canS('sret', 'a') && !rtNoStk(r.cond, r.type) ? '' : ' disabled'}> Add this piece back to stock</label>`}
     <label>Claim<select id="rtEclaim"><option value="">No claim</option>${rtOpt(RT_CLAIM, r.claim || '')}</select></label>
     <label>Ticket ID<input id="rtEticket" maxlength="40" value="${esc(r.ticket || '')}"></label>
     ${seeMoney ? `<label>Claim amount ₹<input id="rtEamt" type="number" min="0" step="0.01" value="${esc(r.amt ?? '')}"></label>` : ''}
