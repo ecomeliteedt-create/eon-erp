@@ -809,18 +809,18 @@ $('wipe').onclick = async () => { if (!(await confirm2('Delete ALL data?', 'Ever
 function ledRows() {
   const q = srchNorm($('ledQ').value), qw = q.split(' ').filter(Boolean), f = $('ledFac').value, r = [];
   V.skus.forEach(o => [...myFacList(), DMG].forEach(l => { const k = o.k + '|' + l, i = V.tin[k] || 0, x = V.tout[k] || 0; if (!i && !x) return; if (f && l !== f) return;
-    const bal = i - x, buy = unitCost(o.pid, o.s); r.push({ ...o, name: o.p.name, loc: l, tin: i, tout: x, bal, buy, val: l === DMG ? 0 : Math.max(0, bal) * buy }); }));
+    const bal = i - x, buy = unitCost(o.pid, o.s); r.push({ ...o, name: o.p.name, loc: l, tin: i, tout: x, bal, buy, val: l === DMG ? 0 : bal * buy }); }));
   // SKUs deleted from the catalog keep their movements here, so the totals still match the Inward / Outward registers (was: the rows were lost)
   { const known = new Set(V.skus.map(o => o.k)), locs = [...myFacList(), DMG];
     new Set([...Object.keys(V.tin), ...Object.keys(V.tout)]).forEach(kl => { const [pid, s, ...lp] = kl.split('|'), l = lp.join('|'), k = pid + '|' + s; if (known.has(k) || !locs.includes(l) || (f && l !== f)) return;
       const i = V.tin[kl] || 0, x = V.tout[kl] || 0; if (!i && !x) return; const p = D.products[pid] || { name: '(deleted)', code: '?' }, bal = i - x, buy = unitCost(pid, s);
-      r.push({ k, pid, s, p, code: skuCode(p, s), on: false, name: p.name + (D.products[pid] ? ' (deleted size)' : ''), loc: l, tin: i, tout: x, bal, buy, val: l === DMG ? 0 : Math.max(0, bal) * buy }); }); }
+      r.push({ k, pid, s, p, code: skuCode(p, s), on: false, name: p.name + (D.products[pid] ? ' (deleted size)' : ''), loc: l, tin: i, tout: x, bal, buy, val: l === DMG ? 0 : bal * buy }); }); }
   return r.filter(x => !q || srchHit(srchNorm(x.code + ' ' + x.name + ' ' + (x.p.cat || '') + ' ' + x.s), q, qw));
 }
 VIEWS.ledger = () => {
   fillSel('ledFac', [...myFacList(), DMG], 'All Facilities');
   const rows = ledRows(), s = $('ledSort').value;
-  const ti = rows.reduce((a, r) => a + r.tin, 0), to = rows.reduce((a, r) => a + r.tout, 0), cu = rows.filter(r => r.loc !== DMG).reduce((a, r) => a + r.bal, 0) /* the sum of the rows, negative balances too (was: counted as 0) */, cv = rows.reduce((a, r) => a + r.val, 0);
+  const ti = rows.reduce((a, r) => a + r.tin, 0), to = rows.reduce((a, r) => a + r.tout, 0), cu = rows.filter(r => r.loc !== DMG).reduce((a, r) => a + r.bal, 0) /* net: a negative balance reduces the units and the value alike (F01-007) */, cv = rows.reduce((a, r) => a + r.val, 0);
   $('ledSub').innerHTML = `<div class="kpi card"><div><small>SKU LEDGER ACCOUNTS</small><b>${num(rows.length)}</b><span>${esc($('ledFac').value || 'All Facilities')}</span></div></div><div class="kpi card c-grn"><div><small>TOTAL INWARD</small><b>+${num(ti)}</b><span>Receipts, returns, transfers in</span></div></div><div class="kpi card"><div><small>TOTAL OUTWARD</small><b>${num(to)}</b><span>Dispatch, returns, transfers, SKU changes out</span></div></div>${seeMoney ? `<div class="kpi card c-blu"><div><small>CLOSING VALUATION</small><b>${inr(cv)}</b><span>${num(cu)} closing units · ${{ last: 'last rate', wavg: 'weighted avg', fifo: 'FIFO' }[valMethod()]}</span></div></div>` : `<div class="kpi card c-blu"><div><small>CLOSING UNITS</small><b>${num(cu)}</b><span>All listed SKUs</span></div></div>`}`;
   $('ledNote').textContent = `Inward, Outward, Closing Balance${seeMoney ? ' & Cost Valuation' : ''} (${num(rows.length)} accounts). Click a row for date-wise history.`;
   const sf = { valD: (a, b) => b.val - a.val, valA: (a, b) => a.val - b.val, balD: (a, b) => b.bal - a.bal, outD: (a, b) => b.tout - a.tout, inD: (a, b) => b.tin - a.tin, code: (a, b) => cmp(a.code, b.code) }[s];

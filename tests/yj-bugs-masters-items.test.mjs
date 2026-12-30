@@ -7,14 +7,14 @@ const lock = d => core.batch(yj.db, [core.setSetting(yj.c(), 'lock_date', d)]);
 await test('YJM-002 a new ledger with an opening balance is refused inside a locked period', async () => {
   await lock('2026-12-31');
   const before = yj.q1("SELECT COUNT(*) AS n FROM yj_ledgers WHERE name='Sample Locked Ledger'").n;
-  const r = await yj.api('POST', 'ledgers', { name: 'Sample Locked Ledger', group_id: 'G_IND_EXP', opening_dr: 770000, opening_cr: 0 }, 'acc');
+  const r = await yj.api('POST', 'ledgers', { name: 'Sample Locked Ledger', group_id: 'G_CUR_ASSETS', opening_dr: 770000, opening_cr: 0 }, 'acc');
   eq(r.status, 423);
   eq(yj.q1("SELECT COUNT(*) AS n FROM yj_ledgers WHERE name='Sample Locked Ledger'").n, before);
   // without an opening the same ledger can be made in the locked period
   const ok2 = await yj.api('POST', 'ledgers', { name: 'Sample Locked Ledger', group_id: 'G_IND_EXP', opening_dr: 0, opening_cr: 0 }, 'acc');
   eq(ok2.status, 200);
   await lock('');
-  const open = await yj.api('POST', 'ledgers', { name: 'Sample Open Ledger', group_id: 'G_IND_EXP', opening_dr: 770000, opening_cr: 0 }, 'acc');
+  const open = await yj.api('POST', 'ledgers', { name: 'Sample Open Ledger', group_id: 'G_CUR_ASSETS', opening_dr: 770000, opening_cr: 0 }, 'acc');
   eq(open.status, 200);
 });
 

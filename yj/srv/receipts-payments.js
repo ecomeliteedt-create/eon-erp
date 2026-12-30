@@ -320,8 +320,15 @@ async function returnCheque(c) {
   const st = reverse(c, v, ch);
   st.push(upd(c, 'yj_vouchers', v.id, { status: 'returned', on_account: 0 }));
   st.push(upd(c, 'yj_cheques', ch.id, { status: 'returned', return_date: date, return_reason: reason, bank_charges: charges }));
-  if (charges > 0) st.push(post(c, { date, vtype: 'Expense', vno: v.voucher_no, src_type: 'cheque', src_id: ch.id, narration: 'Bank charges on returned cheque ' + ch.cheque_no,
-    lines: [{ ledger: LED.BANK_CHARGES, dr: charges }, { ledger: v.bank_ledger_id, cr: charges }] }));
+  if (charges > 0) {
+    // F09-006: a cheque never deposited never reached the bank, so the bank is not credited: the charges go to the Bank Charges expense
+    // ledger and the other side to Suspense (for the accountant to clear). A deposited cheque keeps the bank credit.
+    const bc = await first(c.db, 'SELECT l.id, g.nature FROM yj_ledgers l LEFT JOIN yj_ledger_groups g ON g.id=l.group_id WHERE l.id=?', LED.BANK_CHARGES);
+    if (!ch.deposit_date && (!bc || bc.nature !== 'expense')) throw err(409, 'No Bank Charges expense ledger found. Create it in Ledger & Groups, then record the charges again.');
+    const other = ch.deposit_date ? v.bank_ledger_id : LED.SUSPENSE;
+    st.push(post(c, { date, vtype: 'Expense', vno: v.voucher_no, src_type: 'cheque', src_id: ch.id, narration: 'Bank charges on returned cheque ' + ch.cheque_no,
+      lines: [{ ledger: LED.BANK_CHARGES, dr: charges }, { ledger: other, cr: charges }] }));
+  }
   st.push(audit(c, { action: 'return', screen: 'PDC / Cheque Register', tbl: 'yj_cheques', row_id: ch.id, doc_no: ch.cheque_no, old: { status: ch.status }, new: { status: 'returned', bank_charges: charges }, note: reason }));
   await batch(c.db, st);
   return { ok: true };
