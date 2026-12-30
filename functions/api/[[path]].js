@@ -378,6 +378,34 @@ async function invoiceNo(u, env, request) {
   } catch (e) { const again = await read(); if (again) return json(JSON.parse(again.data)); throw e; }
   const row = await read(); return json(JSON.parse(row.data));
 }
+// F06-001: a facility-limited user's device has only the challans of its own facilities. For each purchase or sales order in this
+// page (or with a challan in it), the server sends the quantities received or dispatched so far over ALL facilities, as an 'osum'
+// record: piece by piece ("pid|size" -> qty), no challan ids, dates, parties or money. The device uses it for the pending figure.
+async function orderSums(u, env, results) {
+  const refs = new Map(); // 'po:ID' / 'so:ID'
+  const add = (kind, id) => { if (id != null && id !== '' && canRead(u, kind, String(id))) refs.set(kind + ':' + String(id), [kind, String(id)]); };
+  for (const r of results) {
+    if (r.col === 'po' || r.col === 'so') { if (!r.deleted) add(r.col, r.id); continue; }
+    if (r.col !== 'txns' || !r.data) continue;
+    let t = null; try { t = JSON.parse(r.data); } catch (e) { continue; }
+    if (t && t.po) add('po', t.po);
+    if (t && t.so) add('so', t.so);
+  }
+  if (!refs.size) return [];
+  const poIds = [...refs.values()].filter(x => x[0] === 'po').map(x => x[1]), soIds = [...refs.values()].filter(x => x[0] === 'so').map(x => x[1]);
+  const { results: tx } = await env.DB.prepare("SELECT data FROM docs WHERE col='txns' AND deleted=0 AND (json_extract(data,'$.po') IN (SELECT value FROM json_each(?)) OR json_extract(data,'$.so') IN (SELECT value FROM json_each(?)))").bind(JSON.stringify(poIds), JSON.stringify(soIds)).all();
+  const done = {}; // the same rule as the device (core.js doneBy): live challans only; a receipt counts on a purchase order, a dispatch on a sales order
+  for (const r of tx || []) {
+    let t = null; try { t = JSON.parse(r.data); } catch (e) { continue; }
+    if (!liveT(t)) continue;
+    const key = t.type === 'in' && t.po ? 'po:' + t.po : t.type === 'out' && t.so ? 'so:' + t.so : null;
+    if (!key || !refs.has(key)) continue;
+    const m = done[key] = done[key] || {};
+    (t.lines || []).forEach(l => { const k = l.pid + '|' + l.size; m[k] = (m[k] || 0) + (+l.qty || 0); });
+  }
+  return [...refs.keys()].map(key => ['osum', key, JSON.stringify({ done: done[key] || {} }), 0]);
+}
+
 async function sync(u, env, url) {
   const since = Math.max(0, parseInt(url.searchParams.get('since') || '0', 10) || 0);
   // Bill photos (att) are not sent here: the app fetches one when it is opened (/doc/att/ID).
@@ -390,12 +418,14 @@ async function sync(u, env, url) {
   if (u.facs) { const ids = [...new Set(results.filter(r => sub(r) && !r.deleted).map(r => r.id))];
     if (ids.length) { const { results: tr } = await env.DB.prepare("SELECT id, data FROM docs WHERE col='txns' AND deleted=0 AND id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all(); (tr || []).forEach(t => parents.set(t.id, t.data)); } }
   for (const r of results) {
+    if (r.col === 'osum') continue; // F06-001: order summaries are computed below, never read back from the table
     if (!canRead(u, r.col, r.id)) continue;
     if (r.deleted && since === 0) continue;
     if (r.col === 'txns' && u.facs && !r.deleted && !facsTouch(u, r.data)) { if (since > 0) docs.push([r.col, r.id, null, r.at || 0]); continue; } // it may have been at this user's facility before the change: the device drops its old copy (it kept counting that stock)
     if (u.facs && sub(r) && !r.deleted && !(parents.has(r.id) && facsTouch(u, parents.get(r.id)))) { if (since > 0) docs.push([r.col, r.id, null, r.at || 0]); continue; }
     docs.push([r.col, r.id, r.deleted ? null : forUser(r.col, r.data, u), r.at || 0]);
   }
+  if (u.facs) docs.push(...await orderSums(u, env, results)); // F06-001
   // Nothing new: answer at once, no second trip to the database.
   const seq = results.length ? results[results.length - 1].seq : since;
   return json({ seq, level: u.level, lv: lvOf(u), more: results.length === PAGE, docs, now: Date.now() });
