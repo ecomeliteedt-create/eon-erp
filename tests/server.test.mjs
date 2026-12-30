@@ -342,7 +342,7 @@ await test('edp: bad data is refused', async () => {
   await bad(drDoc(T, { times: { lunch: '12:00' } }), 'unknown time');
   await bad(drDoc(T, { qty: {} }), 'stock numbers on a daily report');
   eq((await edpW(a, 'e1', drDoc(T, { rows: [{ ch: '', job: '', party: '', fab: null, fus: '', prn: 0 }], times: { start: '', heat: null } }))).status, 200, 'empty boxes are fine');
-  eq((await edpW(a, 'e1', drDoc(T, { rows: Array.from({ length: 100 }, (_, i) => ({ ch: 'DC-' + i, fresh: i })) }))).status, 200, '100 rows are fine');
+  eq((await edpW(a, 'e1', drDoc(T, { rows: Array.from({ length: 100 }, (_, i) => ({ ch: 'DC-' + i, fresh: i, total: i })) }))).status, 200, '100 rows are fine');  // F14-008: each row now carries its total
 });
 
 await test('edp: a user with only the EDP right gets no stock data and can save only EDP', async () => {

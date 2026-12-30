@@ -897,6 +897,8 @@ function edpBad(d, id) {
       if (!r || typeof r !== 'object' || Array.isArray(r)) return 'Bad delivery challan row';
       if (!txt(r.ch, 40) || !txt(r.job, 40) || !txt(r.party, 80)) return 'Text in a delivery challan row is too long';
       if (!['fab', 'fus', 'prn', 'fresh', 'total'].every(k => nn(r[k]))) return 'Metres must be numbers, 0 or more';
+      // F14-008: a missing total is NaN in the check below and passed it. A blank row (no metres) may go without one.
+      if ((r.total === undefined || r.total === null) && [r.fab, r.fus, r.prn, r.fresh].some(v => Number(v) > 0)) return 'Row total is missing';
       if (Math.abs(Number(r.total) - (Number(r.fab) + Number(r.fus) + Number(r.prn) + Number(r.fresh))) > 0.005) return 'Row total must equal the four metres added together';
     }
     if (!list(d.purchase, EDP_ROWS)) return 'Too many purchase rows (' + EDP_ROWS + ' at most)';
