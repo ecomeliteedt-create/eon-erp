@@ -1664,6 +1664,7 @@
     "Returns today|आज के रिटर्न|આજના રિટર્ન",
     "damaged or wrong|डैमेज या गलत|ડેમેજ કે ખોટા",
     "Back in stock today|आज स्टॉक में वापस|આજે સ્ટોકમાં પાછા",
+    "Today's returns back in stock|आज की वापसी, स्टॉक में वापस|આજની વાપસી, સ્ટોકમાં પાછી",
     "Back in stock|स्टॉक में वापस|સ્ટોકમાં પાછા",
     "scan the piece ID or SKU to add|जोड़ने के लिए पीस ID या SKU स्कैन करें|ઉમેરવા પીસ ID કે SKU સ્કેન કરો",
     "Claims to raise|क्लेम करने बाकी|ક્લેમ કરવાના બાકી",
