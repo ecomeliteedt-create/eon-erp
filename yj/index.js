@@ -4,7 +4,7 @@
 import { AREAS } from './areas.js';
 import { YJR, RULES, refuse, has, fileScreens } from './perm.js';
 import { fastDb } from './fastdb.js';
-import { YjError, failJson, json, err, all, first, batch, ensureSeed, getSettings, settingsOf, peekNo, saveFile, mustGet, calc, ROLES, rolesOf, V, upd, audit } from './core.js';
+import { YjError, failJson, json, err, all, first, batch, ensureSeed, getSettings, settingsOf, peekNo, saveFile, mustGet, calc, ROLES, rolesOf, V, upd, audit, canMoney } from './core.js';
 
 /* ---- what Search looks in. roles: the same people who may open that list (none = everyone in the company) ---- */
 const NOT_GODOWN = ['owner', 'accountant', 'sales', 'viewer'], BOOKS = ['owner', 'accountant', 'viewer'], LIVE = 't.cancelled=0';
@@ -44,13 +44,15 @@ const coreRoutes = [
       lite(db, 'yj_ledgers', 'id, name, group_id, kind, system, active', 'name'),
       lite(db, 'yj_ledger_groups', 'id, name, parent_id, nature', 'sort, name'),
       c.settings()]);
+    // YJR-04: Admin Panel shows when each person was last seen: stamped when the app opens (at most every 5 minutes)
+    await db.prepare('UPDATE yj_users SET last_seen=? WHERE op=? AND (last_seen IS NULL OR last_seen < ?)').bind(c.now, c.u.op || '', c.now - 300000).run();
     const money = c.u.role !== 'godown', perm = c.u.perm;
     // with screen rights: the pickers' lists stay, but bank accounts and ledger heads only reach the screens that use them
     const books = !perm || (perm.money && has(perm, Object.keys(perm.s).filter(k => /^(finance|sales|settings|reports)\//.test(k))));
     const none = perm && !Object.keys(perm.s).length;
     return { user: { id: c.u.id, name: c.u.name, role: c.u.role, money, write: perm ? Object.values(perm.s).some(v => /[aed]/.test(v)) : c.u.role !== 'viewer', ...(perm ? { perm: perm.s } : {}) }, today: c.today, fy: calc.fyOf(c.today), company,
       parties: parties.map(p => ({ ...p, roles: rolesOf(p), ...(money ? {} : { credit_limit: undefined, interest_bp: undefined, brokerage_bp: undefined }) })), qualities, colours, designs, processes: money ? processes : processes.map(p => ({ ...p, rate: undefined })),
-      godowns, racks, banks: books ? banks : [], ledgers: books ? ledgers : [], groups: books ? groups : [], settings,
+      godowns, racks, banks: books && money ? banks : [], ledgers: books ? ledgers : [], groups: books ? groups : [], settings,
       ...(none ? { company: company && { name: company.name, code: company.code, city: company.city }, parties: [], qualities: [], colours: [], designs: [], processes: [], godowns: [], racks: [], banks: [], ledgers: [], groups: [], settings: {} } : {}) };
   }],
   // search: documents by their number (never amounts); parties and screens are matched in the client from boot
@@ -76,6 +78,8 @@ const coreRoutes = [
   ['GET', 'files/:id', async c => {
     const f = await mustGet(c.db, 'yj_files', c.p.id, 'File');
     if (c.u.perm && !has(c.u.perm, fileScreens(f.ref_type))) throw err(403, 'Your role has no right to see this file');
+    // YJR-02: a scan of a bill shows its amounts: only with the money right (same as the bill itself)
+    if (['purchase_bill', 'mill_bill'].includes(f.ref_type) && !canMoney(c.u)) throw err(403, 'Your role cannot see amounts: this scan shows them');
     let bin; try { bin = Uint8Array.from(atob(String(f.data || '').replace(/\s/g, '')), ch => ch.charCodeAt(0)); } catch (e) { return failJson(422, 'This file is damaged and cannot be shown'); }
     const safe = /^(image\/(png|jpeg|webp|gif)|application\/pdf)$/.test(f.mime || '') ? f.mime : 'application/octet-stream';
     return new Response(bin, { headers: { 'content-type': safe, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff', 'content-disposition': (safe === 'application/octet-stream' ? 'attachment' : 'inline') + '; filename="file"', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });

@@ -410,7 +410,10 @@ async function backupTable(c) {
   const names = (await all(c.db, "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'yj\\_%' ESCAPE '\\'")).map(r => r.name);
   if (!names.includes(name)) throw err(404, 'Unknown table');
   const sql = name === 'yj_files' ? 'SELECT id, name, mime, size, ref_type, ref_id, created_at FROM yj_files' : `SELECT * FROM ${name}`;
-  return { table: name, rows: await all(c.db, sql + ' LIMIT 200000') };
+  // YJR-03: a table can be bigger than one page: rows come in pages of 200000 (in insertion order); `more` = ask again with ?offset=
+  const PAGE = 200000, offset = V.int(c.q, 'offset', { max: 1e12 });
+  const rows = await all(c.db, sql + ' ORDER BY rowid LIMIT ? OFFSET ?', PAGE + 1, offset);
+  return { table: name, rows: rows.slice(0, PAGE), more: rows.length > PAGE ? 1 : 0 };
 }
 
 /* ---------- routes ---------- */
