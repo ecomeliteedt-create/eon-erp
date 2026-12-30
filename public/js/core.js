@@ -89,7 +89,7 @@ function eff(t, l) {
 
 /* ---------- data ---------- */
 const COLS_ADMIN = ['products', 'costs', 'txns', 'txnprice', 'settings', 'team', 'seen', 'log', 'ops', 'po', 'so', 'pay', 'tags', 'roles', 'store', 'storemv', 'inv', 'returns', 'repack', 'edp'];
-const COLS_STAFF = ['products', 'txns', 'settings', 'team', 'ops', 'so', 'tags', 'roles', 'costs', 'txnprice', 'po', 'pay', 'store', 'storemv', 'inv', 'returns', 'repack', 'edp']; // the server sends only what the role may read (edp: only with the EDP right)
+const COLS_STAFF = ['products', 'txns', 'settings', 'team', 'ops', 'so', 'tags', 'roles', 'costs', 'txnprice', 'po', 'pay', 'store', 'storemv', 'inv', 'returns', 'repack', 'edp', 'osum']; // the server sends only what the role may read (edp: only with the EDP right); osum: order totals over all facilities (F06-001)
 const D = {}; COLS_ADMIN.forEach(c => D[c] = {});
 // Stock, value and piece IDs are worked out again only when one of these changes (not for log, users, store ...).
 const STOCK_COLS = new Set(['products', 'costs', 'txns', 'txnprice', 'settings', 'po', 'so', 'tags']);
@@ -231,7 +231,8 @@ function derive() {
     const m = doneBy[key[0]][key[1]] = doneBy[key[0]][key[1]] || {}; (t.lines || []).forEach(l => { const k = l.pid + '|' + l.size; m[k] = (m[k] || 0) + (+l.qty || 0); }); });
   const reserved = {}, poPend = {}, orderState = {};
   [['po', D.po], ['so', D.so]].forEach(([kind, col]) => Object.values(col).forEach(o => {
-    const done = doneBy[kind][o.id] || {}; let want = 0, got = 0; const pend = {};
+    // F06-001: a facility-limited device has only its own challans; the server sends the received/dispatched totals over all facilities (osum)
+    const sv = D.osum && D.osum[kind + ':' + o.id], done = sv ? (sv.done || {}) : (doneBy[kind][o.id] || {}); let want = 0, got = 0; const pend = {};
     (o.lines || []).forEach(l => { const k = l.pid + '|' + l.size, w = +l.qty || 0; want += w; });
     const left = { ...done };
     (o.lines || []).forEach(l => { const k = l.pid + '|' + l.size, w = +l.qty || 0, g = Math.min(w, left[k] || 0); left[k] = (left[k] || 0) - g; got += g; pend[k] = (pend[k] || 0) + (w - g); });
