@@ -215,6 +215,8 @@ async function create(c, vt) {
 async function edit(c, vt) {
   need(c, ...WRITE);
   const ex = await loadV(c, vt);
+  // YJC-01: a receipt / payment made from a Bank Import line is changed there (its bank line would no longer match)
+  if (ex.bank_line_id) throw err(409, 'This entry came from Bank Import: change it there');
   const p = await plan(c, vt, c.body, ex);
   await batch(c.db, build(c, p, ex.voucher_no));
   return { id: ex.id, voucher_no: ex.voucher_no };
@@ -231,6 +233,7 @@ async function cancel(c, vt) {
   need(c, ...WRITE);
   const v = await loadV(c, vt);
   if (!LIVE.includes(v.status)) throw err(409, LABEL[vt] + ' is already ' + v.status);
+  if (v.bank_line_id) throw err(409, 'This entry came from Bank Import: unpost the line there');   // YJC-01
   await checkLock(c, v.date);
   const reason = V.str(c.body, 'reason', { req: true, max: 200, label: 'Reason' });
   const ch = await first(c.db, 'SELECT * FROM yj_cheques WHERE voucher_id=?', v.id);

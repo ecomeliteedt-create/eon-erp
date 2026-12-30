@@ -198,7 +198,7 @@
       <div class="sec">Ledger entry</div><div class="scroll"><table><thead><tr><th>Account</th><th>Narration</th><th class="n">Dr</th><th class="n">Cr</th></tr></thead><tbody>${gl || '<tr><td colspan="4" class="c note">No ledger entry (cancelled or returned)</td></tr>'}</tbody></table></div>
       <div class="foot acts"><span class="note">On account Rs ${rs(v.on_account)}</span><span class="sp"></span>
         <button type="button" data-act="print">Print</button>
-        ${live && YJ.canWrite() ? `<button type="button" data-act="edit">Edit</button>${v.is_pdc || v.status === 'posted' ? '' : ''}<button type="button" data-act="cancel">Cancel entry</button>` : ''}
+        ${live && YJ.canWrite() && !v.bank_line_id ? `<button type="button" data-act="edit">Edit</button>${v.is_pdc || v.status === 'posted' ? '' : ''}<button type="button" data-act="cancel">Cancel entry</button>` : ''}
         ${v.cheque_id ? '' : ''}</div></form>`;
     YJ.dialog(html, { cls: 'big', actions: {
       print: () => printVoucher(vt, id),
@@ -261,7 +261,7 @@
           { k: 'dt', l: 'Discount / TDS', n: 1, money: 1, v: r => r.discount + r.rate_diff + r.tds, r: r => rs(r.discount + r.rate_diff + r.tds) },
           { k: 'chq', l: 'Cheque / UTR', v: r => r.cheque_no || '', r: r => esc(r.cheque_no || '—') },
           { k: 'st', l: 'Status', v: r => vStatus(r), r: r => YJ.status(vStatus(r)) },
-          { k: 'a', l: '', x: false, r: r => `<div class="acts"><button data-act="view" data-id="${esc(r.id)}">View</button>${YJ.canWrite() && ['posted', 'pdc'].includes(r.status) ? `<button data-act="edit" data-id="${esc(r.id)}">Edit</button>` : ''}<button data-act="print" data-id="${esc(r.id)}">Print</button><button data-act="wa" data-id="${esc(r.id)}">WhatsApp</button>${r.cheque_id && ['in_hand', 'deposited'].includes(r.cheque_status) && YJ.canWrite() ? `<button data-act="ret" data-id="${esc(r.id)}">Cheque Return</button>` : ''}${r.status !== 'cancelled' ? `<button data-act="interest" data-id="${esc(r.id)}">Interest Debit Note</button>` : ''}</div>` }
+          { k: 'a', l: '', x: false, r: r => `<div class="acts"><button data-act="view" data-id="${esc(r.id)}">View</button>${YJ.canWrite() && ['posted', 'pdc'].includes(r.status) && !r.bank_line_id ? `<button data-act="edit" data-id="${esc(r.id)}">Edit</button>` : ''}<button data-act="print" data-id="${esc(r.id)}">Print</button><button data-act="wa" data-id="${esc(r.id)}">WhatsApp</button>${r.cheque_id && ['in_hand', 'deposited'].includes(r.cheque_status) && YJ.canWrite() ? `<button data-act="ret" data-id="${esc(r.id)}">Cheque Return</button>` : ''}${r.status !== 'cancelled' ? `<button data-act="interest" data-id="${esc(r.id)}">Interest Debit Note</button>` : ''}</div>` }
         ], list, { onRow: id => openView('receipt', id), empty: 'No receipts in this period. Use + New Receipt to enter money received.' });
     });
   } });
@@ -299,7 +299,7 @@
           { k: 'bank', l: 'Bank', v: r => r.bank_name || '', r: r => esc(r.bank_name || '—') },
           { k: 'chq', l: 'Cheque / UTR', v: r => r.cheque_no || '', r: r => esc(r.cheque_no || '—') },
           { k: 'st', l: 'Status', v: r => vStatus(r), r: r => YJ.status(vStatus(r)) },
-          { k: 'a', l: '', x: false, r: r => `<div class="acts"><button data-act="view" data-id="${esc(r.id)}">View</button>${YJ.canWrite() && ['posted', 'pdc'].includes(r.status) ? `<button data-act="edit" data-id="${esc(r.id)}">Edit</button>` : ''}<button data-act="print" data-id="${esc(r.id)}">Print</button><button data-act="wa" data-id="${esc(r.id)}">WhatsApp</button></div>` }
+          { k: 'a', l: '', x: false, r: r => `<div class="acts"><button data-act="view" data-id="${esc(r.id)}">View</button>${YJ.canWrite() && ['posted', 'pdc'].includes(r.status) && !r.bank_line_id ? `<button data-act="edit" data-id="${esc(r.id)}">Edit</button>` : ''}<button data-act="print" data-id="${esc(r.id)}">Print</button><button data-act="wa" data-id="${esc(r.id)}">WhatsApp</button></div>` }
         ], list, { onRow: id => openView('payment', id), empty: 'No payments in this period. Use + New Payment to pay a weaver, mill, jobber or broker.' });
     });
   } });
