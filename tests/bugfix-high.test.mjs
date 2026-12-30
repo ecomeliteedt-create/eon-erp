@@ -352,6 +352,7 @@ async function load() {
   ctx.URL.revokeObjectURL = () => {};
   ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
+  vm.runInContext(readFileSync(path.join(root, 'public/vendor/qrcode.js'), 'utf8'), ctx, { filename: 'qrcode.js' }); // label QR encoder (global qrcode)
   for (const f of FILES) vm.runInContext(readFileSync(path.join(root, 'public/js', f), 'utf8'), ctx, { filename: f });
   ctx.__els = els;
   return {
@@ -424,6 +425,14 @@ await test('EON-F05-002: an old transfer keeps its GST split when a facility\'s 
   c.api.setD({ settings: { main: { facs: ['Shop North', 'Shop South'], company: 'Test Co', state: 'Gujarat', facInfo: { 'Shop North': { gstin: '24AAAAA0000A1Z5', state: 'Gujarat' }, 'Shop South': { gstin: '24AAAAA0000A1Z5', state: 'Gujarat' } } } } });
   eq(c.run('trSupply("Shop North", "Shop South", ' + JSON.stringify(line) + ')'), 'i', 'the stored state still decides after Settings changed');
   eq(c.run('trSupply("Shop North", "Shop South")'), '', 'a line without stored states follows the facilities as now');
+});
+
+await test('EON-F13-001: a SKU with a non-ASCII letter gets no QR code (it would encode another SKU); an ASCII SKU still gets one', async () => {
+  const c = await fresh();
+  const bad = c.run('lblCodes("\u015a-5_M", "qr")');
+  eq(bad.qr, null, 'no QR for the non-ASCII SKU (the encoder would print Z-5_M)');
+  const good = c.run('lblCodes("A-481_M", "qr")');
+  ok(good.qr !== null, 'ASCII SKU still gets a QR image (the test canvas gives an empty URL, so only non-null is checked)');
 });
 
 done();

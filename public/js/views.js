@@ -950,7 +950,8 @@ function lblCodes(code, kind) {
   if (Object.keys(lblImg).length > 200) Object.keys(lblImg).forEach(k => { delete lblImg[k]; }); // bounded: the picture cache is cleared past 200 labels
   let bar = null, qr = null;
   if (kind !== 'qr') { try { const c = document.createElement('canvas'); if (!/^[\x20-\x7e]+$/.test(String(code))) throw new Error('barcode'); JsBarcode(c, code, { format: 'CODE128', width: 3, height: 100, displayValue: false, margin: 0 }); bar = c.toDataURL('image/png'); } catch (e) { bar = null; toast('This code has characters a bar code cannot hold (use plain letters, digits and - _ . /). Its label shows no bar code.'); } }
-  if (kind !== 'bar') qr = qrCanvas(code, 6).toDataURL('image/png');
+  // EON-F13-001: the vendored QR encoder keeps only the low byte of each character, so a non-ASCII code would print a different SKU. Such a code gets no QR (the same rule as the bar code).
+  if (kind !== 'bar') { if (/^[\x20-\x7e]+$/.test(String(code))) qr = qrCanvas(code, 6).toDataURL('image/png'); else if (kind === 'qr') toast('This code has characters a QR code cannot hold safely (use plain letters, digits and - _ . /). Its label shows no QR code.'); }
   return lblImg[key] = { bar, qr };
 }
 const lblCtx = document.createElement('canvas').getContext('2d');
@@ -975,7 +976,7 @@ function lblOps(k, L, F, t, extra) {
   const nm = F.name ? d.name : '';
   if (t === 'qr') {
     const qs = Math.min(H - 2 * pad, W * .45), x0 = pad * 1.5 + qs, tw = W - x0 - pad;
-    ops.push({ t: 'img', src: im.qr, x: pad * .5, y: (H - qs) / 2, w: qs, h: qs });
+    if (im.qr) ops.push({ t: 'img', src: im.qr, x: pad * .5, y: (H - qs) / 2, w: qs, h: qs });
     stack([{ s: nm, pt: 8 * sc, b: 1 }, { s: sizeT, pt: 9.5 * sc, b: 1 }, { s: F.code ? d.code : '', pt: 7 * sc, b: 1 }, { s: sub, pt: 6.5 * sc }, { s: price, pt: 7.5 * sc, b: 1 }, { s: meta, pt: 6 * sc }], x0, pad, tw, H - 2 * pad);
     return ops;
   }
@@ -988,7 +989,7 @@ function lblOps(k, L, F, t, extra) {
   const qs = Math.min(H - 2 * pad, W * .36), tw = W - 2 * pad - (qs ? qs + pad : 0), minBar = H * .38;
   const y = stack([{ s: nm, pt: 8.5 * sc, b: 1 }, { s: [sizeT, sub].filter(Boolean).join(' · '), pt: 7.5 * sc, b: !sub }, { s: price, pt: 7.5 * sc, b: 1 }, { s: meta, pt: 6 * sc }], pad, pad, tw, H - 2 * pad - minBar);
   bar(pad, y + .4, tw, H - pad - y - .4);
-  if (qs) ops.push({ t: 'img', src: im.qr, x: W - pad * .5 - qs, y: (H - qs) / 2, w: qs, h: qs });
+  if (qs && im.qr) ops.push({ t: 'img', src: im.qr, x: W - pad * .5 - qs, y: (H - qs) / 2, w: qs, h: qs });
   return ops;
 }
 const lblHtml = (ops, L) => `<div class="lb" style="width:${L.W}mm;height:${L.H}mm">${ops.map(o => o.t === 'img' ? `<img src="${o.src}" alt="" style="left:${r2(o.x)}mm;top:${r2(o.y)}mm;width:${r2(o.w)}mm;height:${r2(o.h)}mm">`
