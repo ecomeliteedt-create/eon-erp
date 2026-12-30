@@ -244,9 +244,16 @@ async function gstr1Json(c) {
     e.txval += r.taxable; e.iamt += r.igst; e.camt += r.cgst; e.samt += r.sgst; b2csMap.set(k, e);
   }
   const b2cs = [...b2csMap.values()].map(e => ({ ...e, txval: rup(e.txval), iamt: rup(e.iamt), camt: rup(e.camt), samt: rup(e.samt) }));
-  // F03-002: a note to a buyer with no GSTIN is a CDNUR row: typ B2CL when it is an inter-state note over the B2CL limit (as the invoice above).
-  // Other notes keep 'B2CS' (not a CDNUR typ in the layout as we know it): NEEDS OWNER CHECK against the GST offline tool.
-  const cdnur = g.notes.filter(x => isNote(x) && !x.gstin).map(d => ({ typ: b2clOk(d) ? 'B2CL' : 'B2CS', ntty: ntty(d), nt_num: d.no, nt_dt: dmy(d.date), val: rup(d.total), pos: posOf(d), itms: itmsOf(d) }));
+  // CDNUR (owner decision, GSTR-1): typ B2CL when the note relates to an inter-state supply AND the ORIGINAL invoice value is over Rs 2,50,000 (25000000 paise); otherwise B2CS.
+  // The ORIGINAL invoice decides (its place of supply and its invoice value), not the note's own value. If the original invoice is not found
+  // (not in this period and not in the database), the note's own place of supply and value are used.
+  const origs = new Map(g.rows.filter(r => r.kind === 'Invoice').map(r => [r.no, { pos: posOf(r), total: r.total }]));
+  const cdnurNotes = g.notes.filter(x => isNote(x) && !x.gstin);
+  const missing = [...new Set(cdnurNotes.map(d => d.ref).filter(n => n && !origs.has(n)))];
+  if (missing.length) for (const r of await allIn(c.db, 'SELECT i.invoice_no, i.total, p.state_code, p.gstin FROM yj_invoices i LEFT JOIN yj_parties p ON p.id = i.customer_id WHERE i.invoice_no IN (??)', missing))
+    origs.set(r.invoice_no, { pos: stateOf(r) || co.state_code || '24', total: r.total });
+  const cdnurB2cl = d => { const o = d.ref ? origs.get(d.ref) : null; const pos = o ? o.pos : posOf(d), val = o ? o.total : d.total; return pos !== String(co.state_code || '24') && val > 25000000; };
+  const cdnur = cdnurNotes.map(d => ({ typ: cdnurB2cl(d) ? 'B2CL' : 'B2CS', ntty: ntty(d), nt_num: d.no, nt_dt: dmy(d.date), val: rup(d.total), pos: posOf(d), itms: itmsOf(d) }));
   return {
     gstin: co.gstin || '', period: g.to.slice(5, 7) + g.to.slice(0, 4), note: 'Upload layout for manual filing. Check on the GST portal before you file.',
     gstr1: {

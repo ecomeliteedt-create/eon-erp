@@ -317,6 +317,9 @@ async function returnCheque(c) {
   if (ch.deposit_date) await checkLock(c, ch.deposit_date);
   const reason = V.str(b, 'reason', { req: true, max: 200, label: 'Reason' });
   const charges = V.int(b, 'bank_charges', { min: 0, label: 'Bank charges' });
+  // HUNT-YJF-02 (EON-F09-006): a received PDC returned before it was deposited never reached the bank, so the bank charges
+  // were not incurred: they are not posted to the bank ledger
+  if (charges > 0 && ch.direction === 'received' && !ch.deposit_date) throw err(400, 'The cheque was not deposited, so no bank charges arise. Enter 0 bank charges');
   const st = reverse(c, v, ch);
   st.push(upd(c, 'yj_vouchers', v.id, { status: 'returned', on_account: 0 }));
   st.push(upd(c, 'yj_cheques', ch.id, { status: 'returned', return_date: date, return_reason: reason, bank_charges: charges }));
