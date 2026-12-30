@@ -1,6 +1,7 @@
 // Tests for the HIGH-severity bug fixes of the bugs-500 round (server side). Made-up data only.
 // Run: node --no-warnings tests/bugfix-high.test.mjs
 import { makeApp, test, eq, ok, done, today } from './harness.mjs';
+import { makeYj, core, calc, TODAY } from './yj-harness.mjs';
 const T = today();
 const prod = (sizes, x = {}) => ({ id: 'p1', code: 'K-1', name: 'Test Kurta', sizes, sale: Object.fromEntries(sizes.map(s => [s, 500])), mrp: {}, loc: 'Shop North', brand: 'B', cat: 'C', ...x });
 const stockIn = (id, size, qty, loc = 'Shop North') => ({ col: 'txns', id, data: { id, type: 'in', no: 'IN-' + id, date: T, party: 'V', lines: [{ pid: 'p1', size, qty, loc, rate: 100 }] } });
@@ -161,6 +162,47 @@ await test('EON-F14-002: sending the same saved daily report again (no base) is 
   const d = { kind: 'dr', date: T, rows: [{ c: 'Same row' }], photos: [], notes: '' };
   a.seed('edp', 'dr-' + T, { ...d, by: 'ed' });
   eq((await a.write([{ col: 'edp', id: 'dr-' + T, data: d }], 'ed')).status, 200, 'same content accepted');
+});
+
+// ---- YJ (accounts): TDS on payments, and the bill register ----
+const yj = await makeYj();
+const { api, S } = yj;
+const yq1 = (sql, ...a) => yj.q1(sql, ...a);
+const yc = yj.c();
+const payBill = (bill_id, pay, tds, extra = {}) => ({ bill_id, pay, tds, ...extra });
+
+await test('EON-F09-001 / EON-F16-002: 194Q is cut on the excess over the yearly limit (a payment that crosses it partly)', async () => {
+  // Rs 40,00,000 bought earlier this year; the new bill Rs 20,00,000 crosses the Rs 50,00,000 limit by Rs 10,00,000
+  await yj.fx.purchaseBill({ type: 'grey', taxable: 400000000, gst_bp: 0, date: '2026-10-05' });
+  const pb = await yj.fx.purchaseBill({ type: 'grey', taxable: 200000000, gst_bp: 0, date: '2026-12-01' });
+  const bill = yq1('SELECT * FROM yj_bills WHERE doc_id=?', pb.id);
+  // the excess Rs 10,00,000 at 0.1% is Rs 1,000.00 (100000 paise): the whole gross is the bill
+  const tds = 100000;
+  const r = await api('POST', 'payments', { date: '2026-12-01', party_id: S.weaverA, mode: 'neft', bank_id: S.bank, tds_section: '194Q', amount: 200000000 - tds,
+    bills: [payBill(bill.id, 200000000 - tds, tds)] }, 'acc');
+  eq(r.status, 200, 'correct excess TDS is accepted: ' + JSON.stringify(r.body));
+  eq(yq1("SELECT amount FROM yj_tds_entries WHERE src_type='voucher' AND src_id=?", r.body.id).amount, tds, 'TDS on the excess saved');
+});
+
+await test('EON-F09-002 / EON-F16-004: TDS is not cut again on an expense bill whose TDS was deducted at entry', async () => {
+  const expId = 'EXP-HIGH-1';
+  // the expense bill, net of the TDS posted when the voucher was entered (src voucher = the expense id)
+  await core.batch(yj.db, [core.bill(yc, { side: 'P', party_id: S.millM1, doc_type: 'expense', doc_id: expId, doc_no: 'EXP/H/1', doc_date: TODAY, credit_days: 0, amount: 90000 }).stmt,
+    core.tdsEntry(yc, { date: TODAY, direction: 'payable', section: '194C', party_id: S.millM1, pan: 'AAACA0003A', base: 100000, rate_bp: 100, amount: 10000, src_type: 'voucher', src_id: expId, doc_no: 'EXP/H/1' })]);
+  const bill = yq1("SELECT * FROM yj_bills WHERE doc_type='expense' AND doc_id=?", expId);
+  const r = await api('POST', 'payments', { date: TODAY, party_id: S.millM1, mode: 'neft', bank_id: S.bank, amount: 80000, tds_section: '194C', bills: [payBill(bill.id, 80000, 10000)] }, 'acc');
+  eq(r.status, 400, 'second TDS refused: ' + JSON.stringify(r.body));
+  ok(/already deducted/.test(JSON.stringify(r.body)), 'message says TDS was already deducted');
+});
+
+await test('EON-F09-003 / EON-F16-003: TDS is not cut again on a brokerage bill (its commission TDS was cut at the invoice)', async () => {
+  const invId = 'INV-HIGH-1';
+  await core.batch(yj.db, [core.bill(yc, { side: 'P', party_id: S.brokerP, doc_type: 'brokerage', doc_id: invId, doc_no: 'BRK/H/1', doc_date: TODAY, credit_days: 0, amount: 90000 }).stmt,
+    core.tdsEntry(yc, { date: TODAY, direction: 'payable', section: '194H', party_id: S.brokerP, pan: 'AAAPA0006A', base: 100000, rate_bp: 200, amount: 10000, src_type: 'invoice', src_id: invId, doc_no: 'BRK/H/1' })]);
+  const bill = yq1("SELECT * FROM yj_bills WHERE doc_type='brokerage' AND doc_id=?", invId);
+  const r = await api('POST', 'payments', { date: TODAY, party_id: S.brokerP, mode: 'neft', bank_id: S.bank, amount: 80000, tds_section: '194H', bills: [payBill(bill.id, 80000, 10000)] }, 'acc');
+  eq(r.status, 400, 'TDS on the brokerage bill refused: ' + JSON.stringify(r.body));
+  ok(/already deducted/.test(JSON.stringify(r.body)), 'message says TDS was already deducted');
 });
 
 done();

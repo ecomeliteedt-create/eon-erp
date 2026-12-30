@@ -57,12 +57,19 @@ async function checkTds(c, rows, party, section, date) {
     if (bl.doc_id) {
       const pb = await first(c.db, 'SELECT tds FROM yj_purchase_bills WHERE id=?', bl.doc_id);
       if (pb && pb.tds > 0) throw err(400, 'TDS was already deducted on bill ' + bl.doc_no + ' when it was entered. Enter 0 here');
+      // EON-F09-002 / F09-003 / F16-003 / F16-004: an expense voucher (src voucher) or a brokerage bill (src invoice) is posted net of
+      // the TDS it deducted at entry; that TDS entry is the proof, whatever the bill's table
+      const te = await first(c.db, "SELECT COUNT(*) AS n FROM yj_tds_entries WHERE direction='payable' AND amount > 0 AND src_type IN ('voucher','invoice') AND src_id=?", bl.doc_id);
+      if (te && te.n > 0) throw err(400, 'TDS was already deducted on bill ' + bl.doc_no + ' when it was entered. Enter 0 here');
     }
     const base0 = (r.amt.pay || 0) + (r.amt.dn || 0) + (r.amt.disc || 0);
     // the year base is the other bills of the party: the bill being paid is not counted twice
     const tr = await tdsFor(c, { party_id: party.id, section, base: base0 + t, date, exclude_src_id: bl.doc_id || '' });
     if (!tr.applies) throw err(400, 'TDS section ' + section + ' does not apply to this party for bill ' + bl.doc_no + '. Enter 0');
-    const exp = Math.round(base0 * tr.bp / (10000 - tr.bp));
+    // EON-F09-001 / F16-002: 194Q (excess mode) is cut on the part of the year above the threshold, so the amount is tdsFor's on the gross;
+    // the gross-up of the whole bill (bill mode) does not apply to it
+    const excess = String((tr.rule && tr.rule.code) || section).toUpperCase().includes('194Q');
+    const exp = excess ? Math.round(tr.amount) : Math.round(base0 * tr.bp / (10000 - tr.bp));
     if (Math.abs(exp - t) > 1) throw err(400, 'TDS on bill ' + bl.doc_no + ' should be Rs ' + fmt(exp) + ' at ' + calc.fmtPct(tr.bp) + ' (on the amount paid plus deductions)');
     r.tds_bp = tr.bp;
   }
