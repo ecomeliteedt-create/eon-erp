@@ -1108,7 +1108,11 @@ async function write(u, env, request) {
           if (B0 != null) return fail(400, 'invalid_argument', B0 ? 'Facility ' + B0 + ' is not in your list. Choose one from the list.' : 'Choose the storage facility.');
         }
       }
-      if (approval && u.level !== 'admin' && d.status !== 'cancelled' && (!was || ch || !liveT(was) || apprKey(was) !== apprKey(d))) d.status = 'pending'; // a changed entry needs approval again (c1.3: also a changed number, party, bill no. or sale rate)
+      // EON-F02-002: a change of the buy rates or the other charges (txnprice) is a change too
+      const pNew = (ops.find(x => x.col === 'txnprice' && String(x.id) === String(o.id) && !x.del) || {}).data, pOld = O('txnprice|' + o.id);
+      const pk = (p, n) => JSON.stringify(Array.from({ length: n }, (_, i) => +((p && p.rates) || [])[i] || 0)) + '|' + (+((p && p.extra) || 0));
+      const priceChg = !!pNew && pk(pNew, (d.lines || []).length) !== pk(pOld, (d.lines || []).length);
+      if (approval && u.level !== 'admin' && d.status !== 'cancelled' && (!was || ch || !liveT(was) || apprKey(was) !== apprKey(d) || priceChg)) d.status = 'pending'; // a changed entry needs approval again (c1.3: also a changed number, party, bill no. or sale rate)
       if (!money && (d.type === 'in' || d.type === 'pret') && ch) d.lines.forEach(l => needCost.add(String(l.pid)));
     }
     // R272: a customer GSTIN starts with the state code: it must fit the customer state (checked when either is changed, so old dispatches still save)

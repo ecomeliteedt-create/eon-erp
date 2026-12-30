@@ -50,4 +50,51 @@ await test('EON-F01-001: a size on an open sales order cannot be removed', async
   ok(/open sales/.test(JSON.stringify(r.body)), 'message names the order');
 });
 
+const txnIn = (id, lines, x = {}) => ({ id, type: 'in', no: 'IN-' + id, date: T, party: 'Test Vendor', lines, ...x });
+const pl = (pid, size, qty, loc = 'Shop North') => ({ pid, size, qty, loc });
+
+await test('EON-F02-002: with approval on, a staff change of only the buy rate sends the inward back for approval', async () => {
+  const a = await makeApp();
+  await a.write([{ col: 'settings', id: 'main', data: { facs: ['Shop North'], approval: true } }]);
+  await a.write([{ col: 'products', id: 'p1', data: prod(['M']) }]);
+  a.seed('roles', 'buyer', { name: 'Buyer', rights: { in: 'vaed', catalog: 'v' }, money: true });
+  a.seed('ops', 'buy1', { name: 'Buyer One', role: 'buyer', pin: '1111' });
+  await a.write([{ col: 'txns', id: 'i1', data: txnIn('i1', [pl('p1', 'M', 4)]) }]);
+  await a.write([{ col: 'txnprice', id: 'i1', data: { rates: [100], extra: 0 } }]);
+  eq(a.doc('txns', 'i1').status || 'ok', 'ok', 'admin entry is live');
+  const d = { ...a.doc('txns', 'i1') };
+  const r = await a.write([{ col: 'txns', id: 'i1', data: d }, { col: 'txnprice', id: 'i1', data: { rates: [120], extra: 0 } }], 'buy1');
+  eq(r.status, 200, 'staff save: ' + JSON.stringify(r.body));
+  eq(a.doc('txns', 'i1').status, 'pending', 'rate change needs approval again');
+  eq(a.doc('txnprice', 'i1').rates, [120], 'new rate saved');
+});
+
+await test('EON-F02-002: with approval on, a staff change of only the other charges (extra) sends the inward back for approval', async () => {
+  const a = await makeApp();
+  await a.write([{ col: 'settings', id: 'main', data: { facs: ['Shop North'], approval: true } }]);
+  await a.write([{ col: 'products', id: 'p1', data: prod(['M']) }]);
+  a.seed('roles', 'buyer', { name: 'Buyer', rights: { in: 'vaed', catalog: 'v' }, money: true });
+  a.seed('ops', 'buy1', { name: 'Buyer One', role: 'buyer', pin: '1111' });
+  await a.write([{ col: 'txns', id: 'i1', data: txnIn('i1', [pl('p1', 'M', 4)]) }]);
+  await a.write([{ col: 'txnprice', id: 'i1', data: { rates: [100], extra: 0 } }]);
+  const d = { ...a.doc('txns', 'i1') };
+  const r = await a.write([{ col: 'txns', id: 'i1', data: d }, { col: 'txnprice', id: 'i1', data: { rates: [100], extra: 50 } }], 'buy1');
+  eq(r.status, 200, 'staff save: ' + JSON.stringify(r.body));
+  eq(a.doc('txns', 'i1').status, 'pending', 'other charges change needs approval again');
+});
+
+await test('EON-F02-002: an unchanged inward (same rates and charges) is not sent back for approval', async () => {
+  const a = await makeApp();
+  await a.write([{ col: 'settings', id: 'main', data: { facs: ['Shop North'], approval: true } }]);
+  await a.write([{ col: 'products', id: 'p1', data: prod(['M']) }]);
+  a.seed('roles', 'buyer', { name: 'Buyer', rights: { in: 'vaed', catalog: 'v' }, money: true });
+  a.seed('ops', 'buy1', { name: 'Buyer One', role: 'buyer', pin: '1111' });
+  await a.write([{ col: 'txns', id: 'i1', data: txnIn('i1', [pl('p1', 'M', 4)]) }]);
+  await a.write([{ col: 'txnprice', id: 'i1', data: { rates: [100], extra: 0 } }]);
+  const d = { ...a.doc('txns', 'i1') };
+  const r = await a.write([{ col: 'txns', id: 'i1', data: d }, { col: 'txnprice', id: 'i1', data: { rates: [100], extra: 0 } }], 'buy1');
+  eq(r.status, 200, 'staff save: ' + JSON.stringify(r.body));
+  eq(a.doc('txns', 'i1').status || 'ok', 'ok', 'no approval needed for an unchanged entry');
+});
+
 done();
