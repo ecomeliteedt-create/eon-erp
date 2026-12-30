@@ -113,7 +113,8 @@ const USES = [['yj_gl', 'party_id'], ['yj_bills', 'party_id'], ['yj_bills', 'bro
   ['yj_sale_challans', 'customer_id'], ['yj_sale_challans', 'broker_id'], ['yj_sale_challans', 'transport_id'], ['yj_invoices', 'customer_id'], ['yj_invoices', 'broker_id'], ['yj_invoices', 'transport_id'], ['yj_credit_notes', 'customer_id'],
   ['yj_vouchers', 'party_id'], ['yj_vouchers', 'broker_id'], ['yj_cheques', 'party_id'], ['yj_interest_notes', 'party_id'], ['yj_followups', 'party_id'], ['yj_rm_moves', 'party_id'], ['yj_stock_moves', 'party_id'],
   ['yj_tds_entries', 'party_id'], ['yj_parties', 'broker_id'], ['yj_parties', 'transporter_id'],
-  ['yj_ledger_letters', 'party_id'], ['yj_voucher_lines', 'party_id'], ['yj_bank_rules', 'party_id'], ['yj_bank_lines', 'party_id']];
+  ['yj_ledger_letters', 'party_id'], ['yj_voucher_lines', 'party_id'], ['yj_bank_rules', 'party_id'], ['yj_bank_lines', 'party_id'],
+  ['yj_tds_26as', 'party_id'], ['yj_rolls', 'booked_party_id']];   // HUNT-YJM-01: 26AS tax rows and rolls booked for a customer also count as use
 async function usedIn(db, id) {
   const r = await first(db, 'SELECT ' + USES.map(([t, k], i) => `EXISTS(SELECT 1 FROM ${t} WHERE ${k}=?${i + 1}) AS u${i}`).join(', '), ...USES.map(() => id)).catch(() => null);
   if (!r) { // a table is missing in an old database: check one by one

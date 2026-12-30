@@ -136,12 +136,14 @@ async function finishTransfer(c) {
     const openCk = await first(c.db, "SELECT check_no FROM yj_stock_checks WHERE status = 'open' AND godown_id IN (?, ?) LIMIT 1", r.godown_id, toGd);
     if (openCk) throw err(409, `Roll ${r.roll_no} cannot be moved: stock check ${openCk.check_no} is open for this godown. Finish or cancel that check first.`);
     if (r.finish_date && date < r.finish_date) throw err(400, `Roll ${r.roll_no} came into finish stock on ${r.finish_date}: the transfer cannot be dated before that`);
+    // HUNT-YJM-02: the guard row refuses the whole save when the roll is no longer Free or Booked (checked inside the batch, not after it)
+    stmts.push(c.db.prepare("INSERT INTO yj_job_guard (ok) SELECT NULL WHERE NOT EXISTS (SELECT 1 FROM yj_rolls WHERE id = ? AND status IN ('free','booked'))").bind(r.id));
     stmts.push(upd(c, 'yj_rolls', r.id, { godown_id: toGd, rack_id: toRk }, `status IN ('free','booked')`));
     stmts.push(ins(c, 'yj_roll_transfers', { id: newId('rt'), date, roll_id: r.id, from_godown_id: r.godown_id, from_rack_id: r.rack_id, to_godown_id: toGd, to_rack_id: toRk, note: note || null }));
     stmts.push(audit(c, { action: 'edit', screen: 'Finish Stock', tbl: 'yj_rolls', row_id: r.id, doc_no: r.roll_no, old: { godown_id: r.godown_id, rack_id: r.rack_id }, new: { godown_id: toGd, rack_id: toRk }, note: 'Transfer' }));
   }
-  const res = await batch(c.db, stmts);
-  for (let i = 0; i < rolls.length; i++) if (!res[i * 3].meta.changes) throw err(409, `Roll ${rolls[i].roll_no} changed while saving. Look at it again and retry`);
+  try { await batch(c.db, stmts); }
+  catch (e) { if (!/yj_job_guard/.test(String((e && e.message) || e))) throw e; throw err(409, 'A roll changed while saving. Look at the rolls again and retry'); }
   return { ok: true, count: rolls.length };
 }
 
