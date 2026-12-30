@@ -13,6 +13,8 @@ const MONEY_LOT = ['rate', 'est'];
 const MONEY_BILL = ['rate', 'taxable', 'cgst', 'sgst', 'igst', 'round_off', 'total', 'tds', 'net_payable', 'dn_amount', 'paid', 'pending', 'amount'];
 const MONEY_DN = ['rate', 'taxable', 'cgst', 'sgst', 'igst', 'total', 'amount'];
 const tdsSection = async c => (await c.settings()).tds_purchase_section || '194Q';
+// the weaver's own TDS section wins (as the inward entry and the mill / jobber bills do); the purchase section of Tax & Rules is the fallback
+const weaverSection = async (c, w) => (w && w.tds_section) || tdsSection(c);
 const creditDaysOf = async (c, p) => (p && p.credit_days > 0 ? p.credit_days : (await c.settings()).default_credit_days) | 0;
 async function msmeOf(c, p, billDate) {
   if (!p || !p.msme) return { msme: 0, msme_days: 0, msme_pay_by: null };
@@ -25,27 +27,30 @@ async function msmeOf(c, p, billDate) {
 // lots whose goods came in but the weaver bill did not (same question the dashboard card and the Bill Pending tab ask)
 async function pendingLots(c) {
   const rows = await all(c.db, `SELECT l.id, l.lot_no, l.date, l.weaver_id, l.broker_id, l.challan_no, l.quality_id, l.rate, l.gst_bp, l.hsn, l.tp_count, l.total_mtr,
-      w.name AS weaver_name, w.phone AS weaver_phone, b.name AS broker_name, b.phone AS broker_phone, q.name AS quality_name
+      w.name AS weaver_name, w.phone AS weaver_phone, w.tds_section AS weaver_tds, b.name AS broker_name, b.phone AS broker_phone, q.name AS quality_name
     FROM yj_grey_lots l LEFT JOIN yj_parties w ON w.id=l.weaver_id LEFT JOIN yj_parties b ON b.id=l.broker_id LEFT JOIN yj_qualities q ON q.id=l.quality_id
     WHERE l.cancelled=0 AND l.bill_status='pending' ORDER BY l.date, l.lot_no`);
   return rows.map(r => ({ ...r, est: calc.amt(r.total_mtr, r.rate), days: Math.max(0, calc.daysBetween(r.date, c.today)) }));
 }
 // what the Attach Bill popup needs to know about one weaver (dhara, MSME, 194Q so far this year, bill numbers already used)
-async function weaverInfo(c, id, date, excludeBillId) {
-  // the party, its TDS figures and its bill numbers are asked for together (was five reads, one after the other, for every weaver)
-  const [p, t, nos] = await Promise.all([party(c.db, id),
-    tdsSection(c).then(section => tdsFor(c, { party_id: id, section, base: 0, date: date || c.today, exclude_src_id: excludeBillId || '' })),
-    all(c.db, "SELECT bill_no FROM yj_purchase_bills WHERE party_id=? AND type='grey' AND cancelled=0 AND id<>?", id, excludeBillId || '')]);
+async function weaverInfo(c, id, date, excludeBillId, listSec) {
+  // the party, its TDS figures and its bill numbers are asked for together (was five reads, one after the other, for every weaver).
+  // listSec = the weaver's TDS section when the caller already has it (the list does): then the TDS reading does not wait for the party
+  const tdsOf = section => tdsFor(c, { party_id: id, section, base: 0, date: date || c.today, exclude_src_id: excludeBillId || '' });
+  const [p, nos, t0] = await Promise.all([party(c.db, id),
+    all(c.db, "SELECT bill_no FROM yj_purchase_bills WHERE party_id=? AND type='grey' AND cancelled=0 AND id<>?", id, excludeBillId || ''), listSec ? tdsOf(listSec) : null]);
   if (!p) return null;
+  const t = t0 || await tdsOf(await weaverSection(c, p));
   const m = await msmeOf(c, p, null);
   return { id, name: p.name, phone: p.phone || '', credit_days: await creditDaysOf(c, p), msme: m.msme, msme_days: m.msme_days, tds_section: t.section, tds_kind: t.kind || 'other',
     tds_rule: t.rule ? { code: t.rule.code, rate_ind_bp: t.rule.rate_ind_bp, rate_other_bp: t.rule.rate_other_bp, threshold_single: t.rule.threshold_single, threshold_year: t.rule.threshold_year } : null,
     ytd: t.year_before || 0, bill_nos: nos.map(r => r.bill_no) };
 }
 async function listPending(c) {
-  const [rows, n] = await Promise.all([pendingLots(c), first(c.db, "SELECT COUNT(*) AS n FROM yj_purchase_bills WHERE type='grey' AND cancelled=0")]), weavers = {};
+  const [rows, n, purchaseSec] = await Promise.all([pendingLots(c), first(c.db, "SELECT COUNT(*) AS n FROM yj_purchase_bills WHERE type='grey' AND cancelled=0"), tdsSection(c)]), weavers = {};
+  const secOf = new Map(rows.map(r => [r.weaver_id, r.weaver_tds || purchaseSec]));
   // every weaver's details are asked for together (one trip for all of them; was five trips for each weaver)
-  if (canMoney(c.u)) { const ids = [...new Set(rows.map(r => r.weaver_id))], got = await Promise.all(ids.map(id => weaverInfo(c, id, c.today))); ids.forEach((id, i) => { weavers[id] = got[i]; }); }
+  if (canMoney(c.u)) { const ids = [...new Set(rows.map(r => r.weaver_id))], got = await Promise.all(ids.map(id => weaverInfo(c, id, c.today, '', secOf.get(id)))); ids.forEach((id, i) => { weavers[id] = got[i]; }); }
   const kpi = { lots: rows.length, mtr: rows.reduce((s, r) => s + r.total_mtr, 0), est: rows.reduce((s, r) => s + r.est, 0), over15: rows.filter(r => r.days > 15).length, over30: rows.filter(r => r.days > 30).length };
   return { rows: stripMoney(c, rows, MONEY_LOT), kpi: stripMoney(c, kpi, ['est']), weavers, entered: n.n };
 }
@@ -110,7 +115,7 @@ async function readBill(c, old) {
   const g = await gstFor(c, weaver_id, taxable, gst_bp), total = taxable + g.tax + round_off;
   if (total <= 0) throw err(400, 'Bill amount must be more than zero');
   let tds = 0, t = null;
-  if (tds_on) { t = await tdsFor(c, { party_id: weaver_id, section: await tdsSection(c), base: taxable, date: bill_date, exclude_src_id: old ? old.id : '' }); tds = t.applies ? t.amount : 0; }
+  if (tds_on) { t = await tdsFor(c, { party_id: weaver_id, section: await weaverSection(c, w), base: taxable, date: bill_date, exclude_src_id: old ? old.id : '' }); tds = t.applies ? t.amount : 0; }
   const credit_days = await creditDaysOf(c, w);
   return { weaver: w, weaver_id, bill_no, bill_date, rate, gst_bp, round_off, remarks, scan_file, lines, mtr, inward_mtr, taxable, g, total, tds, t, net: total - tds, credit_days, due_date: calc.dueDate(bill_date, credit_days), hsn: lines[0].lot.hsn || null, broker_id };
 }
@@ -208,7 +213,7 @@ async function getBill(c) {
 // the 194Q answer for a bill being typed (the popup shows the same figure the save will use)
 async function tdsCheck(c) {
   const weaver_id = V.id(c.q, 'weaver_id', { req: true, label: 'Weaver' }), date = V.date(c.q, 'date', { def: c.today }), base = V.int(c.q, 'taxable', { def: 0 });
-  const t = await tdsFor(c, { party_id: weaver_id, section: await tdsSection(c), base, date, exclude_src_id: V.id(c.q, 'exclude') || '' });
+  const t = await tdsFor(c, { party_id: weaver_id, section: await weaverSection(c, await party(c.db, weaver_id)), base, date, exclude_src_id: V.id(c.q, 'exclude') || '' });
   return { applies: !!t.applies, section: t.section, bp: t.bp || 0, amount: t.amount || 0, on: t.on || 0, year_before: t.year_before || 0, threshold: t.rule ? t.rule.threshold_year : 0 };
 }
 
