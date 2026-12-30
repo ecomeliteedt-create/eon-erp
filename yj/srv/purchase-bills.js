@@ -331,6 +331,9 @@ async function cancelDn(c) {
   need(c, 'owner', 'accountant');
   const d = await mustGet(c.db, 'yj_debit_notes', c.p.id, 'Debit note'); if (d.cancelled) throw err(409, 'This debit note is already cancelled');
   await checkLock(c, d.date);
+  // EON-F16-005: a payment that adjusted this note still counts it; cancelling would leave that bill settled by nothing
+  const used = await first(c.db, "SELECT COUNT(*) AS n FROM yj_allocs WHERE kind='debit_note' AND src_no=? AND NOT (src_type='debit_note' AND src_id=?)", d.dn_no, d.id);
+  if (used && used.n > 0) throw err(409, 'Debit note ' + d.dn_no + ' is used by a payment. Cancel or change that payment first.');
   const tps = d.kind === 'grey_return' ? await all(c.db, 'SELECT tp_id FROM yj_debit_note_lines WHERE dn_id=? AND tp_id IS NOT NULL', d.id) : [];
   await batch(c.db, [undoDn(c, d.id, tps.map(t => t.tp_id)), audit(c, { action: 'cancel', screen: SCREEN_D, tbl: 'yj_debit_notes', row_id: d.id, doc_no: d.dn_no, old: d, note: V.str(c.body, 'reason', { max: 300 }) || null })]);
   return { ok: true };

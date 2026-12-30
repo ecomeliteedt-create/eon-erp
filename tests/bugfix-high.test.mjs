@@ -217,4 +217,16 @@ await test('EON-F16-001: a receipt edit is refused when part of it was adjusted 
   eq(yq1("SELECT COALESCE(SUM(amount),0) AS s FROM yj_allocs WHERE bill_id=?", bill.id).s, 300000, 'the bill keeps Rs 3,000.00');
 });
 
+await test('EON-F16-005: a debit note that a payment adjusted cannot be cancelled while that payment stands', async () => {
+  const pb = await yj.fx.purchaseBill({ type: 'grey', party_id: S.weaverA, taxable: 1000000, date: '2026-11-01' });
+  const dnId = core.newId('dn');
+  await core.batch(yj.db, [core.ins(yj.c(), 'yj_debit_notes', { id: dnId, dn_no: 'DN-HIGH-1', date: '2026-11-02', party_id: S.weaverA, kind: 'rate', total: 200000, cancelled: 0, status: 'posted' })]);
+  const p = await api('POST', 'payments', { date: '2026-12-10', party_id: S.weaverA, mode: 'neft', amount: 100000, bank_id: S.bank, cheque_no: 'UTR-HIGH-1',
+    debit_note_id: dnId, bills: [{ bill_id: pb.bill_id, pay: 100000, dn: 200000 }] }, 'acc');
+  eq(p.status, 200, 'payment adjusted against the note');
+  const c1 = await api('POST', 'grey-returns/' + dnId + '/cancel', { reason: 'test' }, 'acc');
+  eq(c1.status, 409, 'cancel refused while the payment uses the note: ' + JSON.stringify(c1.body));
+  eq(yj.q1('SELECT cancelled FROM yj_debit_notes WHERE id=?', dnId).cancelled, 0, 'note still live');
+});
+
 done();
