@@ -572,7 +572,16 @@ async function rmMove(c) {
   }
   st.push(ins(c, 'yj_rm_moves', { id, date, item_id: item.id, type, qty: signed, rate, amount, party_id, bill_no, bill_id: billId, remarks: remarks || null }));
   st.push(audit(c, { action: 'add', screen: 'Raw Material', tbl: 'yj_rm_moves', row_id: id, doc_no: item.name, new: { type, qty: signed, rate } }));
-  await batch(c.db, st);
+  // F15-010: the balance is checked again inside the save: two issues read at the same time could both pass the check above.
+  // The guard row (yj_job_guard, see schema-jobwork.sql) refuses the whole batch when the balance is no longer enough.
+  const take = type === 'out' ? qty : type === 'adjust' && qty < 0 ? -qty : 0;
+  const rmGuard = take > 0 ? c.db.prepare('INSERT INTO yj_job_guard (ok) SELECT NULL WHERE NOT ((SELECT COALESCE(SUM(qty), 0) FROM yj_rm_moves WHERE item_id = ?) >= ?)').bind(item.id, take) : null;
+  try { await batch(c.db, [rmGuard, st]); }
+  catch (e) {
+    if (!/yj_job_guard/.test(String((e && e.message) || e))) throw e;
+    const now = (await first(c.db, 'SELECT COALESCE(SUM(qty), 0) AS b FROM yj_rm_moves WHERE item_id = ?', item.id)).b;
+    throw type === 'out' ? err(409, `Only ${calc.fmtMtr(now)} ${item.unit} in stock. Someone may have used it just now.`) : err(409, `The balance cannot go below zero (now ${calc.fmtMtr(now)} ${item.unit})`);
+  }
   return { id, balance: bal + signed };
 }
 
