@@ -1034,6 +1034,8 @@ dialog.tcpdf{width:min(960px,96vw);height:min(86vh,900px);max-height:92vh;paddin
 .tcpdf_h{display:flex;gap:10px;align-items:baseline;min-width:0}.tcpdf_h b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tcpdf_h small{flex:none;color:var(--mute)}
 .tcpdf_f{flex:1 1 auto;width:100%;min-height:0;border:1px solid var(--line);border-radius:8px;background:var(--soft)}
 dialog.tcpdf .foot{flex:none}
+/* Quick Scan: the closed PDF viewer card (its display:flex above shows it under the screen) is not drawn here; it still opens from the chat */
+body:has(#v-scan:not([hidden])) dialog#tcPdfDlg:not([open]){display:none!important}
 .tca_dl,.tca_play{flex:none;width:44px;min-height:44px;padding:0;border-radius:999px;font-size:17px;color:var(--ind)}
 .tca_voice{display:flex;gap:10px;align-items:center;width:min(260px,62vw);margin:2px 0}
 .tca_bar{flex:1 1 auto;height:6px;border-radius:999px;background:color-mix(in srgb,var(--ink) 14%,transparent);overflow:hidden}.tca_bar i{display:block;height:100%;background:var(--ind);border-radius:999px}
