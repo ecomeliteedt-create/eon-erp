@@ -2255,7 +2255,10 @@
     "Pop-up and bell alerts for Tasks stay off for you while this is on. The list and the overdue count still work.|जब तक यह चालू है, आपके लिए टास्क के पॉप-अप और घंटी के अलर्ट बंद रहेंगे। सूची और अतिदेय गिनती चलती रहेगी।|આ ચાલુ હોય ત્યાં સુધી તમારા માટે ટાસ્કના પોપ-અપ અને ઘંટીના એલર્ટ બંધ રહેશે. યાદી અને મુદત વીતેલી ગણતરી ચાલુ રહેશે.",
     "Do not disturb is on for Tasks|टास्क के लिए परेशान न करें चालू है|ટાસ્ક માટે ખલેલ ન પાડો ચાલુ છે",
     "Do not disturb is off|परेशान न करें बंद है|ખલેલ ન પાડો બંધ છે",
-    "Choose a due date between 2020 and 2099|2020 और 2099 के बीच की नियत तारीख चुनें|2020 અને 2099 વચ્ચેની નિયત તારીખ પસંદ કરો"
+    "Choose a due date between 2020 and 2099|2020 और 2099 के बीच की नियत तारीख चुनें|2020 અને 2099 વચ્ચેની નિયત તારીખ પસંદ કરો",
+    "Set the state of {0} in Stock settings first (it has a GSTIN).|स्टॉक सेटिंग्स में {0} का राज्य (state) पहले सेट करें (इसका GSTIN है)।|સ્ટૉક સેટિંગ્સમાં {0} નું રાજ્ય (state) પહેલાં સેટ કરો (તેનો GSTIN છે).",
+    "Row {0}: opening stock must be a whole number (0 or more), not “{1}”.|पंक्ति {0}: शुरुआती स्टॉक पूरी संख्या होनी चाहिए (0 या उससे ज़्यादा), “{1}” नहीं।|પંક્તિ {0}: શરૂઆતનો સ્ટૉક પૂર્ણ સંખ્યા હોવો જોઈએ (0 કે વધુ), “{1}” નહીં.",
+    "Row {0}: {1} is on facility {2} (row {3}). All sizes of one item go to one facility: use the same facility on every row.|पंक्ति {0}: {1} फ़ैसिलिटी {2} पर है (पंक्ति {3})। एक आइटम की सभी साइज़ एक ही फ़ैसिलिटी पर जाती हैं: हर पंक्ति पर वही फ़ैसिलिटी लिखें।|પંક્તિ {0}: {1} સુવિધા {2} પર છે (પંક્તિ {3}). એક આઇટમની બધી સાઇઝ એક જ સુવિધામાં જાય છે: દરેક પંક્તિ પર એ જ સુવિધા લખો."
   ].join("\n");
   const LANGS = ['hi', 'gu'], MAP = { hi: new Map(), gu: new Map() };
   const norm = s => s.replace(/\s+/g, ' ').trim().toLowerCase();
