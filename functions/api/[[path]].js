@@ -979,7 +979,7 @@ async function write(u, env, request) {
   }
   // Everything the checks need, in one trip: the rows as they are now, the challans behind bill photos, prices, settings.
   const keys = new Set(ops.map(o => o.col + '|' + o.id));
-  ops.forEach(o => { if (o.col === 'att' && EDP_ATT.test(o.id)) keys.add('edp|' + edpOfAtt(o.id)); });
+  ops.forEach(o => { if (o.col === 'att' && EDP_ATT.test(o.id)) { keys.add('edp|' + edpOfAtt(o.id)); keys.add('settings|main'); } }); // EON-F14-001: the lock date is read for a report photo too
   ops.forEach(o => { if (o.col === 'att') keys.add('txns|' + o.id); if (o.col === 'txns') { keys.add('txnprice|' + o.id); keys.add('inv|' + o.id); /* the issued-invoice check below never saw the invoice: it was not read */ } if (o.col === 'txnprice') keys.add('txns|' + o.id); });
   if (ops.some(o => ['txns', 'txnprice', 'po', 'so', 'pay', 'storemv', 'returns', 'repack', 'inv', 'edp'].includes(o.col))) keys.add('settings|main'); // po/so: the facility list (T31)
   ops.forEach(o => { if (o.col === 'repack' && !o.del && Array.isArray(o.data.lines)) o.data.lines.slice(0, 200).forEach(l => { if (l && typeof l.rid === 'string' && ID_RE.test(l.rid)) keys.add('returns|' + l.rid); }); }); // the return parcels of a repacking challan
@@ -1007,9 +1007,12 @@ async function write(u, env, request) {
   }
   // Someone else saved this record after this device read it: refuse, so their change is not lost.
   for (const o of ops) {
+    const bare = d => { if (!d) return ''; const { by, op, editedBy, ...x } = d; return JSON.stringify(x); };
+    // EON-F14-002: a daily report / morning check saved as a "new day" sends no base. If the day already has a report, that save
+    // would replace it unseen: refuse, unless the very same content is sent again (a repeated save after a lost answer).
+    if (o.base == null && o.col === 'edp' && !o.del && o.data) { const r0 = old['edp|' + o.id]; if (r0 && !r0.deleted && bare(r0.d) !== bare(o.data)) return json({ error: { code: 'aborted', message: 'Someone else changed this record just now. Close it, open it again and redo your change.', key: 'edp|' + o.id } }, 409); }
     if (o.base == null) continue;
     const r = old[o.col + '|' + o.id], at = r && !r.deleted ? r.at : 0;
-    const bare = d => { if (!d) return ''; const { by, op, editedBy, ...x } = d; return JSON.stringify(x); };
     if (+o.base !== at && !(r && !o.del && (bare(r.d) === bare(o.data) || (u.level !== 'admin' && r.d && !r.deleted && (r.d.editedBy || r.d.by) === u.id && sameRec(r.d, o.data))))) return json({ error: { code: 'aborted', message: 'Someone else changed this record just now. Close it, open it again and redo your change.', key: o.col + '|' + o.id } }, 409); // (the user's own last save sent again, which the server had set to "pending", is not a clash)
   }
   // b1.3: a save whose answer was lost is sent again by the app. For add-only staff the second try was refused ("no edit right",
@@ -1051,6 +1054,8 @@ async function write(u, env, request) {
   }
   const approval = !!(O('settings|main') || {}).approval, lockDate = String((O('settings|main') || {}).lockDate || '');
   if (lockDate && u.level !== 'admin') for (const o of ops) {
+    if (o.col === 'att' && EDP_ATT.test(o.id)) { const rd = edpOfAtt(o.id).slice(3); // EON-F14-001: a photo of a locked daily report is locked with it (the report's date is in its id)
+      if (rd && rd <= lockDate) return fail(403, 'permission_denied', 'Entries up to ' + lockDate + ' are locked by the admin'); continue; }
     if (o.col === 'txnprice') { // buy prices of a locked challan are locked too
       const t = O('txns|' + o.id), wp = O('txnprice|' + o.id);
       if (t && t.date && t.date <= lockDate && (o.del || JSON.stringify([(wp || {}).rates || {}, +(wp || {}).extra || 0]) !== JSON.stringify([o.data.rates || {}, +o.data.extra || 0]))) return fail(403, 'permission_denied', 'Entries up to ' + lockDate + ' are locked by the admin');

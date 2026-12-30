@@ -128,4 +128,39 @@ await test('EON-F18-001: a task made from a chat card is hidden from a person re
   eq((await a.call('GET', 'tasks/get?id=' + TID, null, 'cara')).status, 200, 'creator still in the chat sees it');
 });
 
+const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+await test('EON-F14-001: a photo of a daily report dated on or before the lock date cannot be replaced by staff', async () => {
+  const a = await makeApp();
+  a.seed('roles', 'edpuser', { name: 'EDP User', rights: { edp: 'vae' }, money: false });
+  a.seed('ops', 'ed', { name: 'EDP One', role: 'edpuser' });
+  a.seed('settings', 'main', { facs: ['Main'], lockDate: T });
+  a.seed('edp', 'dr-' + T, { kind: 'dr', date: T, rows: [], photos: [1], by: 'ed' });
+  a.seed('att', 'edp-dr-' + T + '-1', { img: PNG });
+  const r = await a.write([{ col: 'att', id: 'edp-dr-' + T + '-1', data: { img: 'data:image/png;base64,iVBORw0KGgo=' } }], 'ed');
+  eq(r.status, 403, 'photo of a locked report refused');
+  ok(/locked/.test(JSON.stringify(r.body)), 'lock message');
+  eq(a.doc('att', 'edp-dr-' + T + '-1').img, PNG, 'photo unchanged');
+});
+
+await test('EON-F14-002: a new-day save of a daily report that already exists is refused (no silent overwrite)', async () => {
+  const a = await makeApp();
+  a.seed('roles', 'edpuser', { name: 'EDP User', rights: { edp: 'vae' }, money: false });
+  a.seed('ops', 'ed', { name: 'EDP One', role: 'edpuser' });
+  a.seed('edp', 'dr-' + T, { kind: 'dr', date: T, rows: [{ c: 'Saved row' }], photos: [], by: 'other' });
+  const other = { kind: 'dr', date: T, rows: [{ c: 'Other device row' }], photos: [], notes: '' };
+  const r = await a.write([{ col: 'edp', id: 'dr-' + T, data: other }], 'ed');
+  eq(r.status, 409, 'refused with a conflict');
+  ok(/aborted|changed/.test(JSON.stringify(r.body)), 'says someone else changed it');
+  eq(a.doc('edp', 'dr-' + T).rows[0].c, 'Saved row', 'saved report kept');
+});
+
+await test('EON-F14-002: sending the same saved daily report again (no base) is not a conflict', async () => {
+  const a = await makeApp();
+  a.seed('roles', 'edpuser', { name: 'EDP User', rights: { edp: 'vae' }, money: false });
+  a.seed('ops', 'ed', { name: 'EDP One', role: 'edpuser' });
+  const d = { kind: 'dr', date: T, rows: [{ c: 'Same row' }], photos: [], notes: '' };
+  a.seed('edp', 'dr-' + T, { ...d, by: 'ed' });
+  eq((await a.write([{ col: 'edp', id: 'dr-' + T, data: d }], 'ed')).status, 200, 'same content accepted');
+});
+
 done();
