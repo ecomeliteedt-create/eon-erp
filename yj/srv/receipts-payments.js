@@ -143,7 +143,10 @@ async function plan(c, vt, b, ex) {
   if (ex) {
     if (!LIVE.includes(ex.status)) throw err(409, 'This ' + LABEL[vt].toLowerCase() + ' is ' + ex.status + ' and cannot be changed');
     // money adjusted later from the on-account part (Adjust) is dated on the day it was made: an edit would wipe it, so refuse
-    const later = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS s FROM yj_allocs WHERE src_type='voucher' AND src_id=? AND kind='payment' AND date<>?", ex.id, ex.date);
+    // EON-F16-001: an Adjust made on the same day is dated like the entry, so it is counted by the amount: the payment allocations
+    // beyond what the entry itself allocated (its amount less its on-account part) are money adjusted later
+    const alloced = await first(c.db, "SELECT COALESCE(SUM(amount),0) AS s FROM yj_allocs WHERE src_type='voucher' AND src_id=? AND kind='payment'", ex.id);
+    const later = { s: alloced.s - Math.max(0, (+ex.amount || 0) - (+ex.on_account || 0)) };
     if (later.s > 0) throw err(409, 'Rs ' + fmt(later.s) + ' of this ' + LABEL[vt].toLowerCase() + ' was adjusted to bills later. It cannot be edited: enter a new ' + LABEL[vt].toLowerCase() + ' instead');
     oldCheque = await first(c.db, 'SELECT * FROM yj_cheques WHERE voucher_id=?', ex.id);
     if ((ex.mode === 'cheque') !== (mode === 'cheque')) throw err(400, 'The mode cannot change to or from cheque. Cancel this entry and enter a new one');

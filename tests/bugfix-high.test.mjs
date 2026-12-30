@@ -205,4 +205,16 @@ await test('EON-F09-003 / EON-F16-003: TDS is not cut again on a brokerage bill 
   ok(/already deducted/.test(JSON.stringify(r.body)), 'message says TDS was already deducted');
 });
 
+await test('EON-F16-001: a receipt edit is refused when part of it was adjusted to a bill on the SAME day', async () => {
+  const inv = await yj.fx.invoice({ customer_id: S.custZ, taxable: 1000000, gst_bp: 0, date: '2026-10-05', credit_days: 30 });
+  const bill = yq1('SELECT * FROM yj_bills WHERE doc_id=?', inv.id);
+  const r = await api('POST', 'receipts', { date: '2026-10-10', party_id: S.custZ, mode: 'neft', bank_id: S.bank, amount: 1000000, bills: [] }, 'acc');
+  eq(r.status, 200, 'receipt on account saved');
+  const adj = await api('POST', `receipts/${r.body.id}/adjust`, { date: '2026-10-10', bills: [{ bill_id: bill.id, amount: 300000 }] }, 'acc');
+  eq(adj.status, 200, 'adjusted to the bill on the same day');
+  const ed = await api('PUT', `receipts/${r.body.id}`, { date: '2026-10-10', party_id: S.custZ, mode: 'neft', bank_id: S.bank, amount: 1000000, bills: [] }, 'acc');
+  eq(ed.status, 409, 'edit refused: it would wipe the same-day adjustment');
+  eq(yq1("SELECT COALESCE(SUM(amount),0) AS s FROM yj_allocs WHERE bill_id=?", bill.id).s, 300000, 'the bill keeps Rs 3,000.00');
+});
+
 done();
