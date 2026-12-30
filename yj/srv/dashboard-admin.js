@@ -33,7 +33,8 @@ async function dashboard(c) {
     all(db, 'SELECT total_mtr, rate FROM yj_grey_lots WHERE cancelled=0 AND date BETWEEN ? AND ?', from, to),
     stockByStage(db, to),
     stageBalances(db, 'tp', 'grey', to),
-    stageBalances(db, 'roll', 'finish', to),
+    // EON-F15-002: finish stock = the Finish Stock screen's roll set (finish, sample and jobber stages)
+    Promise.all(['finish', 'sample', 'jobber'].map(st => stageBalances(db, 'roll', st, to))).then(x => x.flat()),
     first(db, "SELECT COUNT(*) AS n FROM yj_mill_challans WHERE cancelled=0 AND status<>'closed' AND date<=?", to),
     first(db, "SELECT COUNT(*) AS n FROM yj_job_challans WHERE cancelled=0 AND status<>'closed' AND date<=?", to),
     outstanding(db, { side: 'R', asOn: to }),
@@ -76,7 +77,7 @@ async function dashboard(c) {
     grey: { v: stock.grey, s: tpRows.length + ' TP' },
     mill: { v: stock.mill, s: millOpen.n + ' challans open' },
     jobber: { v: stock.jobber, s: jobOpen.n + ' job challans open' },
-    finish: { v: stock.finish, s: finRows.length + ' rolls', val: money ? finVal : null },
+    finish: { v: ['finish', 'sample', 'jobber'].reduce((a, st) => a + (stock[st] || 0), 0), s: finRows.length + ' rolls', val: money ? finVal : null },
     receivable: M(recPend, { s: 'Bill-wise, see Outstanding' }),
     payable: M(payPend, { s: 'Mill, weaver, jobber' }),
     overdue: M(sum(overdueRows, r => r.pending), { s: overdueParties + (overdueParties === 1 ? ' party' : ' parties') }),

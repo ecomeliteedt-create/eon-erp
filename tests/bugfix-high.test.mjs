@@ -292,4 +292,17 @@ await test('EON-F15-005: a receipt at the mill re-costs the sample rolls of the 
   eq(new Set(live.map(x => x.cost_rate)).size, 1, 'sample and checking rolls carry the same cost per metre: ' + JSON.stringify(live));
 });
 
+await test('EON-F15-002: the dashboard finish card counts rolls on sample and at the jobber too (same as Finish Stock)', async () => {
+  const [r1, r2] = await yj.fx.rolls({ count: 2, mtr: 10000, cost_rate: 4444 });
+  const before = (await yj.api('GET', 'dashboard', undefined, 'owner')).body.f.finish;
+  const base = before.v;
+  ok(before.s, 'roll count shown');
+  await core.batch(yj.db, [core.move(yj.c(), { date: TODAY, item_type: 'roll', item_id: r1.id, from: 'finish', to: 'sample', mtr: 10000, quality_id: r1.quality_id, doc_type: 'sample', doc_id: 'SMP-HIGH-1', ref_type: 'sample', ref_id: 'SMP-HIGH-1' })]);
+  yj.db.raw.prepare("UPDATE yj_rolls SET status='sample' WHERE id=?").run(r1.id);
+  const after = (await yj.api('GET', 'dashboard', undefined, 'owner')).body.f.finish;
+  eq(after.v, base, 'metres on sample still counted in finish stock');
+  eq(after.s, before.s, 'the roll count still includes the sample roll: ' + after.s);
+  ok(r2 && r2.id, 'second roll kept');
+});
+
 done();
