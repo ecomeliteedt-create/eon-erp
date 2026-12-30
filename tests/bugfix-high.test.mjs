@@ -407,4 +407,13 @@ await test('EON-F20-001: Back (hash change) closes an empty dialog, but keeps a 
   eq(typedD.closed, false, 'dialog with typed data stays open');
 });
 
+await test('EON-F05-001: a transfer to or from a facility with a GSTIN but no state is refused (the GST split is not guessed)', async () => {
+  const c = await fresh();
+  c.api.setD({ settings: { main: { facs: ['Shop North', 'Shop South'], gstSlab: true, incl: true, company: 'Test Co', state: 'Gujarat', facInfo: { 'Shop South': { gstin: '24AAAAA0000A1Z5', state: '' } } } },
+    products: { p1: { id: 'p1', code: 'TK-1', name: 'Test Kurta', sizes: ['M'], loc: 'Shop North' } } });
+  const src = { type: 'tr', no: 'TR-HIGH-1', date: today(), fac: 'Shop North', to: 'Shop South', party: '', lines: [{ pid: 'p1', code: 'TK-1', size: 'M', qty: '1', loc: 'Shop North', to: 'Shop South', rate: '' }] };
+  const msg = await c.ctx.saveEntry(src);
+  ok(typeof msg === 'string' && /Set the state of Shop South in Stock settings/.test(msg), 'refused with the message: ' + JSON.stringify(msg));
+});
+
 done();

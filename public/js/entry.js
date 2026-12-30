@@ -254,7 +254,9 @@ async function saveEntry(src) {
   if (!ord) { // facility must come from the admin's list (no typing, no silent default)
     if (out.some(l => !l.loc) || (type === 'tr' && out.some(l => !l.to))) return 'Choose the storage facility (top box or on each line).';
     const known = new Set([...(SET().facs || []), ...facAll(), DMG, ...((old && old.lines) || []).flatMap(l => [l.loc, l.to])]), unk = out.flatMap(l => [l.loc, l.to]).find(f => f && !known.has(f));
-    if (unk) return `“${unk}” is not a storage facility. Choose one from the list (admin can add facilities in Stock ⚙).`; }
+    if (unk) return `“${unk}” is not a storage facility. Choose one from the list (admin can add facilities in Stock ⚙).`; 
+    // EON-F05-001: a transfer between facilities with a GSTIN needs the state of each (the GST split depends on it); without it the split was guessed
+    if (type === 'tr') { const gf = [...new Set(out.flatMap(l => [l.loc, l.to]))].find(f => f && facInfo(f).gstin && !facInfo(f).state); if (gf) return `Set the state of ${gf} in Stock settings first (it has a GSTIN).`; } }
   if (myFacs && !ord) { const bad = out.flatMap(l => [l.loc, l.to]).filter(f => f && f !== DMG && !myFacs.includes(f)); if (bad.length) return `You can only work in: ${myFacs.join(', ')}. “${bad[0]}” is not allowed.`; }
   const nowS = Date.now() - (window.cfClockOff || 0); // the server-corrected clock, as for the date: entries of one day are ordered by this time
   const id = src.id || uid(ord ? 'o' : 't'), base = { ...(old && old._at ? { _at: old._at } : {}), no: src.no, date: src.date || srvToday(), party: src.party || '', ref: src.ref || '', note: src.note || '', lines: out, by: old ? old.by || me : me, op: old ? old.op || null : (opNow() ? sess.id : null), at: old ? old.at : nowS, ...(old ? { editedBy: me, editedAt: nowS } : {}) };
