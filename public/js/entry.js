@@ -168,7 +168,10 @@ function addScan(code, n = 1) {
 $('eScan').addEventListener('keydown', e => { if (e.key !== 'Enter') return; e.preventDefault(); const v = $('eScan').value.trim(); if (!v) return; if (addScan(v)) { $('eScan').value = ''; beep(); } else $('eScan').select(); /* a code not found: the next scan replaces it */ });
 $('eStyle').addEventListener('keydown', e => { if (e.key !== 'Enter') return; e.preventDefault(); const p = V.styleBy[$('eStyle').value.trim().toLowerCase()];
   if (!p) return toast('Style code not found.'); E.lines = E.lines.filter(l => l.pid || l.code);
-  (p.sizes || []).slice().sort(sizeSort).forEach(s => { if (!E.lines.some(l => l.pid === p.id && l.size === s)) { const l = blankLine(); defaults(l, V.skuBy[skuCode(p, s).toLowerCase()]); l.sty = 1; /* added by style: left out on save while its qty is empty */ E.lines.push(l); } });
+  (p.sizes || []).slice().sort(sizeSort).forEach(s => { if (!E.lines.some(l => l.pid === p.id && l.size === s)) {
+    // F02-005: the size is this style's own product (a code shared with another product, a twin, must not take its line)
+    const o = (V.skus || []).find(x => x.pid === p.id && x.s === s); if (!o) return;
+    const l = blankLine(); defaults(l, o); l.sty = 1; /* added by style: left out on save while its qty is empty */ E.lines.push(l); } });
   $('eStyle').value = ''; drawLines(); const q = $('eLines').querySelector('[data-f=qty]'); q && q.focus(); });
 let actx; function beep() { try { actx = actx || new AudioContext(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 880; g.gain.value = .05; o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + .06); } catch (e) {} }
 $('eImp').onclick = () => $('eImpF').click();
@@ -176,12 +179,12 @@ $('eImpF').onchange = async () => {
   const f = $('eImpF').files[0]; $('eImpF').value = ''; if (!f) return;
   let rows; try { await load('xlsx'); const wb = XLSX.read(await f.arrayBuffer()); rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' }); } catch (e) { return toast('Could not read this file.'); }
   const pick = (r, ...ks) => { for (const k of Object.keys(r)) if (ks.includes(k.toLowerCase().replace(/[^a-z]/g, ''))) return String(r[k]).trim(); return ''; };
-  let n = 0, bad = [], badR = 0; E.lines = E.lines.filter(l => l.pid || l.code);
+  let n = 0, bad = [], badR = 0; E.lines = E.lines.filter(l => l.pid || l.code); const type = E.type; // F02-003: a minus is only for an adjustment
   const fl = [...facAll(), ...V.fac, DMG], fkey = x => String(x).trim().toLowerCase().replace(/\s+/g, ' ');
   rows.forEach((r, i) => { const code = pick(r, 'sku', 'skucode', 'code'), qs = pick(r, 'qty', 'quantity', 'pcs').replace(/,/g, '').replace(/\.0+$/, ''), q = /^-?\d+$/.test(qs) ? +qs : 0; if (!code) return; const o = V.skuBy[code.toLowerCase()]; // qty: whole numbers only ("1,000" is 1000; 2.5 or "12 pcs" is skipped, not cut)
-    if (!o || !q) return bad.push(i + 2); const l = blankLine(); defaults(l, o); l.qty = q; const rt = pick(r, 'rate', 'price', 'buyrate', 'salerate'); if (rt) { const rv = +rt.replace(/[,₹\s]|rs\.?|inr/gi, ''); if (rv >= 0) l.rate = rv; else badR++; } // "1,200" or "₹500" is a rate too; text that is no number is left out
+    if (!o || !q || (q < 0 && type !== 'adj')) return bad.push(i + 2); const l = blankLine(); defaults(l, o); l.qty = q; const rt = pick(r, 'rate', 'price', 'buyrate', 'salerate'); if (rt) { const rv = +rt.replace(/[,₹\s]|rs\.?|inr/gi, ''); if (rv >= 0) l.rate = rv; else badR++; } // "1,200" or "₹500" is a rate too; text that is no number is left out
     const fc = pick(r, 'facility', 'location'); if (fc) l.loc = fl.find(f => fkey(f) === fkey(fc)) || fc; /* "main" = "Main" */ const lot = pick(r, 'lot', 'lotno'); if (lot) l.lot = lot; E.lines.push(l); n++; });
-  if (!E.lines.length) E.lines.push(blankLine()); drawLines(); toast(`${n} line(s) imported` + (bad.length ? `, ${bad.length} row(s) skipped (unknown SKU, or qty is not a whole number)` : '') + (badR ? `, ${badR} rate(s) could not be read: check them` : ''));
+  if (!E.lines.length) E.lines.push(blankLine()); drawLines(); toast(`${n} line(s) imported` + (bad.length ? `, ${bad.length} row(s) skipped (unknown SKU, qty is not a whole number, or a minus on this entry type)` : '') + (badR ? `, ${badR} rate(s) could not be read: check them` : ''));
 };
 $('eAtt').onchange = async () => { const f = $('eAtt').files[0]; if (!f) return; try { const d = await imgToData(f, 1400, 1400, .7); if (d.length > 700000) return toast('Photo is too large. Try a smaller photo.'); E.att = d; drawAtt(); } catch (e) { toast('Could not read this photo.'); } };
 function drawAtt() { $('eAttP').innerHTML = safeImg(E.att) ? `<img src="${E.att}" alt="Bill photo" class="attp"> <button type="button" class="xs" id="eAttX">Remove</button>` : ''; }
@@ -441,7 +444,8 @@ const fyOf = d => { const y = +d.slice(0, 4), m = +d.slice(5, 7); return m >= 4 
 const invBusy = {}, invSer = {};
 async function invNoOf(t) {
   const have = D.inv[t.id]; if (have && have.no) return have.no;
-  if (local || typeof window.cfInvoice !== 'function') return 'INV-' + t.no; /* R210: the check is for the function that is called */
+  // F03-007: no made-up number here. 'INV-' + challan no is not in the INV/yy-yy/nnnn series and is not saved, so a tax invoice is not printed without the server's number.
+  if (local || typeof window.cfInvoice !== 'function') throw Object.assign(new Error('The tax invoice number comes from the server. Connect to the server and print again. No number was used.'), { userMsg: 'The tax invoice number comes from the server. Connect to the server and print again. No number was used.' }); /* R210: the check is for the function that is called */
   if (!canWrite) throw Object.assign(new Error('An admin or staff member must make this invoice first.'), { code: 'permission_denied' });
   // a second click while the first is still running (or before the saved number has come back) gets the same number, not a new one
   return invBusy[t.id] || (invBusy[t.id] = invNoNew(t).finally(() => { delete invBusy[t.id]; })); // batch 2 bug 71: the entry is dropped once the number is back (or failed)
@@ -457,7 +461,7 @@ async function taxInvoice(t) {
   // R177: one invoice has one seller GSTIN and one tax split. Lines sent from facilities in different states cannot be on one invoice.
   { const sts = [...new Set((t.lines || []).map(l => sst(l).trim().toLowerCase()))]; if (sts.length > 1) return toast('This dispatch has lines from facilities in different states. One GST invoice cannot mix them: make one dispatch per state. No invoice number was used.'); }
   if (!seeMoney) return toast('The GST invoice needs the “see prices” right: sale rates are not on this device.'); // was: every line printed at Rs. 0 and an invoice number was used up
-  let no; try { no = await invNoOf(t); } catch (e) { return toast(e.code ? failMsg(e) : 'Could not make the invoice number. Try again.'); }
+  let no; try { no = await invNoOf(t); } catch (e) { return toast(e.code ? failMsg(e) : e.userMsg || 'Could not make the invoice number. Try again.'); }
   let tot = { tx: 0, c: 0, s: 0, i: 0, amt: 0 }; const rows = (t.lines || []).map((l, i) => { const same = sameOf(l), p = D.products[l.pid] || {}, g = gstOf(p, +l.rate || 0, incl), amt = (+l.rate || 0) * l.qty, tx0 = incl ? amt / (1 + g / 100) : amt, tax0 = tx0 * g / 100;
     const tx = r2(tx0), tax = r2(tax0), cg = same ? r2(tax / 2) : 0, sg = same ? r2(tax - cg) : 0, ig = same ? 0 : tax, lt = r2(tx + tax); // paise: each line rounded once, the footer adds the rounded lines
     tot.tx = r2(tot.tx + tx); tot.c = r2(tot.c + cg); tot.s = r2(tot.s + sg); tot.i = r2(tot.i + ig); tot.amt = r2(tot.amt + lt);
