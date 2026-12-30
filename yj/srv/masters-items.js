@@ -154,7 +154,8 @@ const godownRoutes = master({ path: 'godowns', table: 'yj_godowns', prefix: 'gd'
   canOff: async (c, g) => {
     const n = await cnt(c.db, `yj_rolls WHERE godown_id=? AND ${IN_GODOWN}`, g.id); if (n) throw err(409, n + ' roll(s) are lying in ' + g.name + '. Transfer them first.');
     if (await cnt(c.db, 'yj_godowns WHERE active=1 AND id<>?', g.id) === 0) throw err(409, 'At least one godown must stay active');
-    const gr = await cnt(c.db, "yj_grey_tps t JOIN yj_grey_lots l ON l.id=t.lot_id WHERE t.stage='grey' AND l.cancelled=0 AND l.godown_id=?", g.id);
+    // F15-004: a piece sits in the godown of its own rack (a partial move puts the TP on another godown's rack; the lot's godown stays)
+    const gr = await cnt(c.db, "yj_grey_tps t JOIN yj_grey_lots l ON l.id=t.lot_id LEFT JOIN yj_racks rk ON rk.id=COALESCE(t.rack_id, l.rack_id) WHERE t.stage='grey' AND l.cancelled=0 AND COALESCE(rk.godown_id, l.godown_id)=?", g.id);
     if (gr) throw err(409, gr + ' grey piece(s) are lying in ' + g.name + '. Move them first.');
   } });
 const rackRoutes = master({ path: 'racks', table: 'yj_racks', prefix: 'rk', label: 'Rack', screen: 'Other Masters', cols: ['name', 'godown_id'],

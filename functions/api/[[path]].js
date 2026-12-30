@@ -87,10 +87,12 @@ async function opAndRole(env, id) {
   const o = JSON.parse(r.data), joined = typeof o.role === 'string' && /^[\w-]{1,60}$/.test(o.role);
   return { o, joined, rd: joined && r.rd ? JSON.parse(r.rd) : null };
 }
+// F11-003/004: paused = active false or 0 (sign-in, the session check and the SQL count all treat 0 as paused).
+const pausedAt = o => !!o && (o.active === false || o.active === 0);
 async function userOf(env, opId) {
   const got = await opAndRole(env, opId), o = got.o;
   let v = null;
-  if (o && o.active !== false && o.active !== 0) { // F08-001: active 0 is paused too (as in the task code)
+  if (o && !pausedAt(o)) { // F08-001: active 0 is paused too (as in the task code)
     v = { id: 'op:' + opId, op: opId, name: o.name, role: o.role || 'staff', level: levelOf(o), pinTag: tagOf(o), oldPin: oldPin(o), outs: o.outs || null, R: null, X: {}, facs: Array.isArray(o.facs) && o.facs.length ? o.facs.map(String) : null };
     if (v.level === 'admin') v.super = o.role === 'super'; // only the explicit Super Admin role (a regular Admin is never promoted)
     else { const rd = got.joined ? got.rd : await roleRow(env, v.role); const r = rightsOf(o, rd); v.R = r.R; v.X = r.X; v.level = r.write ? 'staff' : 'view'; v.yj = yjOf(rd, v.role); }
@@ -286,7 +288,7 @@ async function logout(env, request, url) {
 // (The chat right does not change this: chat has its own routes and tables, and gives no stock or sales data.)
 const edpOnly = u => u.level !== 'admin' && !!u.co && u.co.has('edp') && !u.co.has('eon'); // EDP company and not EON (see cosOf)
 const EDP_ONLY_READ = new Set(['settings', 'team', 'ops', 'roles', 'edp', 'att']), EDP_ONLY_WRITE = new Set(['edp', 'att']);
-const canRead = (u, col, id) => coOk(u, coOfRec(col, id)) && (!freeCol(col) || has(u, freeCol(col), 'v')) && (edpOnly(u) ? EDP_ONLY_READ.has(col) : u.level === 'admin' || !ADMIN_ONLY.has(col)
+const canRead = (u, col, id) => coOk(u, coOfRec(col, id)) && (!freeCol(col) || has(u, freeCol(col), 'v')) && (edpOnly(u) ? EDP_ONLY_READ.has(col) && (col !== 'edp' || has(u, 'edp', 'v')) : u.level === 'admin' || !ADMIN_ONLY.has(col)
   || ((col === 'costs' || col === 'txnprice') && !!u.X.money) || (col === 'po' && has(u, 'po', 'v')) || (col === 'pay' && has(u, 'finance', 'v')) || (col === 'edp' && has(u, 'edp', 'v')));
 // First check, by collection; write() then checks each record against the screen rights.
 const RIGHT_COLS = new Set(['txns', 'products', 'costs', 'txnprice', 'so', 'po', 'pay', 'tags']);
@@ -312,7 +314,7 @@ const hideMoney = (col, data, u) => {
   const o = JSON.parse(data);
   if (col === 'po' || col === 'tags') { if (Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l[col === 'po' ? 'rate' : 'r']; }); }
   else if (col === 'products') { delete o.sale; delete o.mrp; }
-  else if (col === 'txns') { if ((o.type === 'out' || o.type === 'tr' /* a transfer value is the item's cost */) && Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l.rate; }); }
+  else if (col === 'txns') { if ((o.type === 'out' || o.type === 'tr' /* a transfer value is the item's cost */ || o.type === 'sret' /* F11-008: a sales return line carries the sale rate */) && Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l.rate; }); }
   else if (col === 'so') { if (Array.isArray(o.lines)) o.lines.forEach(l => { if (l && typeof l === 'object') delete l.rate; }); }
   else delete o[col === 'returns' ? 'amt' : 'rate'];
   return JSON.stringify(o);
@@ -509,7 +511,7 @@ function rightsClash(u, ops, old, allOps) {
     if (col === 'log') { if (o.del || was) return 'Not allowed: ' + col + ' can only be added'; continue; } // T108: added only; its time and who are set by the server
     if (col === 'store') {
       if (o.del) return 'Only an admin can delete store items';
-      if (o.data && o.data.active === false && (!was || was.active !== false)) return 'Only an admin can remove store items';
+      if (o.data && pausedAt(o.data) && !pausedAt(was)) return 'Only an admin can remove store items'; // F11-005: active 0 removes an item too
       if (!has(u, 'store', was ? 'e' : 'a')) return 'Not allowed: Store (' + (was ? 'edit' : 'add') + ')';
       continue;
     }
@@ -539,6 +541,7 @@ function rightsClash(u, ops, old, allOps) {
       const rid = edpOfAtt(o.id), rw = O('edp|' + rid), inOps = allOps.some(x => x.col === 'edp' && String(x.id) === rid && !x.del);
       if (rw && rw.kind === 'mc' && u.level !== 'admin') return EDP_MC_LOCKED; // photos of a saved morning check are fixed too
       if (!(has(u, 'edp', 'e') || (has(u, 'edp', 'a') && ((!rw && inOps) || (rw && (!rw.by || rw.by === u.id)))))) return 'Not allowed: EDP photo';
+      if (!o.del && !o.same && O('att|' + o.id) && !has(u, 'edp', 'e')) return 'Not allowed: EDP photo (replacing a photo needs the edit right)'; // F14-005: add alone may fill an empty slot, not replace a photo that is there
       // a photo is removed from a report only together with the report save that takes it off (or by an admin)
       if (o.del && u.level !== 'admin') { const pr = allOps.find(x => x.col === 'edp' && String(x.id) === rid && !x.del); if (!(pr && Array.isArray(pr.data && pr.data.photos) && !pr.data.photos.map(String).includes(String(o.id).slice(('edp-' + rid + '-').length)))) return 'Only an admin can delete an EDP photo that is still on its report'; }
       continue;
@@ -934,7 +937,7 @@ function edpBad(d, id) {
       if (!r || typeof r !== 'object' || Array.isArray(r)) return 'Bad delivery challan row';
       if (!txt(r.ch, 40) || !txt(r.job, 40) || !txt(r.party, 80)) return 'Text in a delivery challan row is too long';
       if (!['fab', 'fus', 'prn', 'fresh', 'total'].every(k => nn(r[k]))) return 'Metres must be numbers, 0 or more';
-      if (Math.abs(Number(r.total) - (Number(r.fab) + Number(r.fus) + Number(r.prn) + Number(r.fresh))) > 0.005) return 'Row total must equal the four metres added together';
+      if (Math.abs(Number(r.total) - (Number(r.fab) + Number(r.fus) + Number(r.prn) + Number(r.fresh))) > 0.0051) return 'Row total must equal the four metres added together'; // F14-004: the app rounds the total to 2 decimals, so a half-cent difference (0.005 plus float error) is allowed
     }
     if (!list(d.purchase, EDP_ROWS)) return 'Too many purchase rows (' + EDP_ROWS + ' at most)';
     for (const r of d.purchase || []) {
@@ -964,8 +967,10 @@ async function opsPin(u, env, request) {
   const pin = String(d.pin || '');
   if (!/^\d{4,8}$/.test(pin)) return fail(400, 'invalid_argument', 'PIN must be 4 to 8 digits');
   delete d.salt; delete d.ptag; delete d.outs; // the server makes the salt and keeps these
+  // F12-005: the copy's saved time goes along, so a PIN saved from an old copy is refused when someone changed the user since (as a normal save is)
+  const base = b.base; delete d._at;
   const id = typeof b.id === 'string' && b.id ? b.id : 'op' + hex(crypto.getRandomValues(new Uint8Array(8)));
-  const req = new Request(request.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: [{ col: 'ops', id, data: d }] }) });
+  const req = new Request(request.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: [{ col: 'ops', id, data: d, base: base == null ? undefined : base }] }) });
   return write(u, env, req);
 }
 async function write(u, env, request) {
@@ -1055,6 +1060,9 @@ async function write(u, env, request) {
   // EON-F12-003: an invoice number is given only by POST /api/invoice, also for an Admin (a typed number could repeat another challan's).
   // A restore (bulk) writes the saved invoice records as they were; deleting a record is still allowed (as before).
   if (!bulk && ops.some(o => o.col === 'inv' && !o.del)) return fail(403, 'permission_denied', 'Not allowed: invoice numbers are given by the server');
+  // F12-007: the activity log is add-only for every user, Admin included (T108). Restore (bulk) may write it back as before.
+  // A client may not send an access line: those are written by the server (kind 'access', in the save that changes company access).
+  if (!bulk && ops.some(o => o.col === 'log' && !o.same && (o.del || O('log|' + o.id) || (o.data && o.data.kind === 'access')))) return fail(403, 'permission_denied', 'The activity log can only be added to');
   const no = rightsClash(u, ops, old, ops); if (no) return fail(403, 'permission_denied', no);
   // EON-F14-002: a daily report / morning check saved as a "new day" sends no base. If the day already has a report, that save
   // would replace it unseen: refuse, unless the very same content is sent again (a repeated save after a lost answer).
@@ -1063,15 +1071,15 @@ async function write(u, env, request) {
   if (u.level === 'admin' && u.super && ops.some(o => o.col === 'ops' && (O('ops|' + o.id) || {}).role === 'super')) { // keep at least one active Super Admin
     const ids = new Set(ops.filter(o => o.col === 'ops').map(o => o.id));
     const { results } = await env.DB.prepare("SELECT id FROM docs WHERE col='ops' AND deleted=0 AND json_extract(data,'$.role')='super' AND COALESCE(json_extract(data,'$.active'),1) != 0").all();
-    const left = results.filter(r => !ids.has(r.id)).length + ops.filter(o => o.col === 'ops' && !o.del && o.data.role === 'super' && o.data.active !== false).length;
+    const left = results.filter(r => !ids.has(r.id)).length + ops.filter(o => o.col === 'ops' && !o.del && o.data.role === 'super' && !pausedAt(o.data)).length;
     if (!left) return fail(403, 'permission_denied', 'Keep at least one active Super Admin');
   }
   // Admin company access: an admin cannot shut the door behind them by mistake.
   // 1. Nobody pauses or removes their own account. 2. At least one active Admin (or Super Admin) always stays.
   if (ops.some(o => o.col === 'ops')) { // EON-F12-002: a restore (bulk) keeps these checks too
-    const actAdm = o => !!o && ['admin', 'super'].includes(o.role) && o.active !== false && !o.removed;
+    const actAdm = o => !!o && ['admin', 'super'].includes(o.role) && !pausedAt(o) && !o.removed;
     const mine = ops.find(o => o.col === 'ops' && o.id === u.op);
-    if (mine && O('ops|' + u.op) && (mine.del || mine.data.active === false || mine.data.removed)) return fail(403, 'permission_denied', 'You cannot pause or remove your own account. Ask another admin.');
+    if (mine && O('ops|' + u.op) && (mine.del || pausedAt(mine.data) || mine.data.removed)) return fail(403, 'permission_denied', 'You cannot pause or remove your own account. Ask another admin.');
     if (ops.some(o => o.col === 'ops' && actAdm(O('ops|' + o.id)) && (o.del || !actAdm(o.data)))) {
       const ids = new Set(ops.filter(o => o.col === 'ops').map(o => o.id));
       const { results } = await env.DB.prepare("SELECT id FROM docs WHERE col='ops' AND deleted=0 AND json_extract(data,'$.role') IN ('admin','super') AND COALESCE(json_extract(data,'$.active'),1) != 0 AND json_extract(data,'$.removed') IS NULL").all();
@@ -1258,6 +1266,8 @@ async function write(u, env, request) {
       if (was && was.outs) d.outs = was.outs; else delete d.outs;
       if (was && was.tkDnd !== undefined) d.tkDnd = was.tkDnd; else delete d.tkDnd; // Tasks Do not disturb: set only by POST /api/tasks/dnd
       if (was && +was.sv > (+d.sv || 0)) d.sv = +was.sv;
+      // F11-007: pausing a user ends their sessions for good (a new session tag), not only while the pause lasts: sessions made before stay dead after the user is made active again.
+      if (was && pausedAt(d) && !pausedAt(was)) d.ptag = randTag();
     }
   }
   // Audit trail of access: every change of a user's companies (or of Admin on / off) is written to the Activity log by the

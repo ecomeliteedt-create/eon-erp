@@ -477,7 +477,7 @@
       const t = e.target;
       if (t.dataset.f) { st[t.dataset.f] = t.value; return YJ.redraw(); }
       if (t.dataset.sel) { if (t.checked) st.sel[t.dataset.sel] = 1; else delete st.sel[t.dataset.sel]; return YJ.redraw(); }
-      if (t.dataset.selall) { base().forEach(r => { if (t.checked) st.sel[r.id] = 1; else delete st.sel[r.id]; }); return YJ.redraw(); }
+      if (t.dataset.selall) { base().filter(r => st.chip === 'all' || r.status_label === st.chip).forEach(r => { /* F15-006: only the rows on screen (the chip filter), as the header box shows */ if (t.checked) st.sel[r.id] = 1; else delete st.sel[r.id]; }); return YJ.redraw(); }
     });
     // a new search starts on page 1 of the matching rolls (the shell's search handler redraws after this)
     el.addEventListener('input', e => { if (e.target.matches && e.target.matches('[data-search="q"]') && st.pgr) st.pgr.pg = 1; });

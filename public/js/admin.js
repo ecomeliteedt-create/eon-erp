@@ -281,8 +281,8 @@ function pickGroupOwners(groups) {
     dlg.showModal();
   });
 }
-async function opsPinSave(id, data) {
-  const r = await fetch('/api/ops/pin', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, data }) });
+async function opsPinSave(id, data, base) { // base: the saved time of the copy this was edited from (F12-005)
+  const r = await fetch('/api/ops/pin', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, data, base }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error((j.error && j.error.message) || 'Could not save'), { code: j.error && j.error.code });
   return j;
@@ -299,7 +299,7 @@ $('oForm').onsubmit = async e => {
   const h = p /* P8: the server checks the digits and makes the hash */, old = tgt ? D.ops[tgt] : null, toRole = old && !old.removed ? opRole : null;
   const sb = $('oForm').querySelector('button:not([type=button])'); opBusy = true; if (sb) sb.disabled = true;
   /* b4.15: a removed user added again starts clean: no old facility limits or extra rights */
-  try { await opsPinSave(tgt || '', old ? { ...strip(old), pin: h, phone: $('oPhone').value.trim(), ...(toRole ? { role: toRole, facs: [] } : {}), ...(old.removed ? { active: true, removed: null, role: $('oRole').value || old.role, facs: [], perms: {}, cos: coPicked($('oDlg'), 'oCo') } : {}) } : { name, phone: $('oPhone').value.trim(), role: $('oRole').value, facs: [], perms: {}, active: true, pin: h, added: Date.now(), addedBy: me, cos: coPicked($('oDlg'), 'oCo') }); /* new users: Chat and Tasks, plus the companies ticked in the form */
+  try { await opsPinSave(tgt || '', old ? { ...strip(old), pin: h, phone: $('oPhone').value.trim(), ...(toRole ? { role: toRole, facs: [] } : {}), ...(old.removed ? { active: true, removed: null, role: $('oRole').value || old.role, facs: [], perms: {}, cos: coPicked($('oDlg'), 'oCo') } : {}) } : { name, phone: $('oPhone').value.trim(), role: $('oRole').value, facs: [], perms: {}, active: true, pin: h, added: Date.now(), addedBy: me, cos: coPicked($('oDlg'), 'oCo') }, old && old._at); /* new users: Chat and Tasks, plus the companies ticked in the form */
     const readd = !!(old && old.removed); /* R283: a removed user added again is a new user, not a PIN change */
     logIt(toRole ? `Changed user ${old.name}'s role to ${roleName(toRole)} and set a new PIN` : old && !readd ? 'Reset PIN for operator ' + old.name : 'Added operator ' + name); $('oDlg').close(); toast(toRole ? 'Role updated. Tell them the new PIN.' : old && !readd ? 'PIN changed' : 'User added. They can now sign in with their name and PIN.'); if (window.cfNewLogs) window.cfNewLogs(); } catch (x) { err.textContent = x && /Super Admin/.test(x.message || '') ? x.message : failMsg(x); } finally { opBusy = false; if (sb) sb.disabled = false; }
 };
