@@ -283,7 +283,8 @@
       ct.innerHTML = d._chs.length ? d._chs.map((c, i) => `<label class="chk"><span><input type="checkbox" data-chk value="${esc(c.id)}" ${want.length ? (want.includes(c.id) ? 'checked' : '') : (i === 0 ? 'checked' : '')}> ${esc(c.challan_no)} · ${dmy(c.date)} · ${mt(c.mtr)} mtr</span></label>`).join('')
         : '<span class="note">No unbilled challan for this customer. Make a Sale Challan first.</span>';
       const chBroker = (d._chs.find(x => x.broker_id) || {}).broker_id || p.broker_id; // the challan's broker first, else the customer's
-      if (chBroker) YJ.pickValue(d, 'broker_id', chBroker);
+      const cbRow = chBroker ? YJ.party(chBroker) : null; // YJI-01: a default that is no longer a live broker is not filled in
+      if (cbRow && cbRow.active && cbRow.is_broker) YJ.pickValue(d, 'broker_id', chBroker);
       pre = { challan_ids: null };
     }
     const key = checkedIds(d).join(',');

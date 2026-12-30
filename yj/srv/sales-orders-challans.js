@@ -35,7 +35,8 @@ async function customerOf(db, id) {
   if (!p.active) throw err(400, p.name + ' is switched off in Party Master');
   return p;
 }
-const activeOrNull = async (db, id) => { if (!id) return null; const p = await first(db, 'SELECT active FROM yj_parties WHERE id=?', id); return p && p.active ? id : null; };
+// a default (customer's or order's broker): kept only while it is switched on and still a broker (YJI-01)
+const activeOrNull = async (db, id) => { if (!id) return null; const p = await first(db, 'SELECT active, is_broker FROM yj_parties WHERE id=?', id); return p && p.active && p.is_broker ? id : null; };
 // keep: the value the document already has (an edit may keep a party that was switched off since)
 async function roleOf(db, id, col, label, keep) {
   if (!id) return null;
@@ -176,8 +177,10 @@ async function saveChallan(c, mode, old, b) {
     lines = await all(db, 'SELECT * FROM yj_sales_order_lines WHERE order_id=? ORDER BY created_at, id', order.id);
   }
   // the customer's default broker is only a default: a switched-off one is dropped, not refused
-  const brokerDefault = brokerIn || (order && order.broker_id) ? null : await activeOrNull(db, customer.broker_id);
-  const broker = await roleOf(db, brokerIn || (order && order.broker_id) || brokerDefault, 'is_broker', 'Broker', old ? old.broker_id : null);
+  // the order's broker is a default too (YJI-01): dropped when it is switched off or no longer a broker
+  const orderBroker = order && order.broker_id ? await activeOrNull(db, order.broker_id) : null;
+  const brokerDefault = brokerIn || orderBroker ? null : await activeOrNull(db, customer.broker_id);
+  const broker = await roleOf(db, brokerIn || orderBroker || brokerDefault, 'is_broker', 'Broker', old ? old.broker_id : null);
 
   // the rows the user picked: unique rolls, each with its rate when there is no order
   const seen = new Set(), items = [];
