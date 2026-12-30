@@ -129,7 +129,7 @@ await test('EON-F06-007: stock in one facility still fills the line from that fa
 // ---- F10-004: an interest debit note past its date is not "not due (-N days left)" in the reminder text ----
 await test('EON-F10-004: an interest note in the reminder is not given a negative "days left"', () => {
   const src = [block('yj/srv/outstanding-interest.js', 'const TONE_EN'), block('yj/srv/outstanding-interest.js', 'function partyText(')].join('\n');
-  const ctx = { RS: p => 'Rs ' + p, calc: { dmy: d => d, fmtPct: p => p, fmtRs: p => String(p) } };
+  const ctx = { RS: p => 'Rs ' + p, sum: (a, f) => a.reduce((t, x) => t + f(x), 0), calc: { dmy: d => d, fmtPct: p => p, fmtRs: p => String(p) } };
   ctx.TONE_HI = {}; ctx.TONE_EN = null;
   vm.runInNewContext(src.replace('const TONE_EN', 'var TONE_EN').replace('function partyText', 'var partyText = function'), ctx);
   const st = {

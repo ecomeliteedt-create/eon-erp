@@ -128,7 +128,9 @@ await test('EON-F14-004: a row whose total is the app-rounded sum (0.125 + 0 + 0
   const a = await makeApp();
   const r = await a.write([{ col: 'edp', id: 'dr-' + T, data: drDoc(T, { rows: [{ ch: 'DC-1', job: 'JC-7', party: 'Test Party', fab: 0.125, fus: 0, prn: 0, fresh: 0, total: 0.13 }] }) }]);
   eq(r.status, 200, 'accepted: ' + JSON.stringify(r.body));
-  const bad = await a.write([{ col: 'edp', id: 'dr-' + T, data: drDoc(T, { rows: [{ ch: 'DC-1', job: 'JC-7', party: 'Test Party', fab: 0.125, fus: 0, prn: 0, fresh: 0, total: 0.2 }] }) }]);
+  // a second report on another day: the first one is saved, so a save without its base is refused as a conflict (F14-002)
+  const yest = new Date(Date.now() - 86400000 * 2).toISOString().slice(0, 10);
+  const bad = await a.write([{ col: 'edp', id: 'dr-' + yest, data: drDoc(yest, { rows: [{ ch: 'DC-1', job: 'JC-7', party: 'Test Party', fab: 0.125, fus: 0, prn: 0, fresh: 0, total: 0.2 }] }) }]);
   eq(bad.status, 400, 'a real difference is still refused');
 });
 
