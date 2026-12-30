@@ -98,7 +98,7 @@ await test('a person who left the chat cannot change the Tasks item: refused, an
   const msg = (await a.make(c, 'ua', 'ub', '')).body.msg.id, tk = a.link(msg);
   eq((await a.P('leave', { c }, 'ub')).status, 200);
   const r = await a.T('status', { id: tk, status: 'done' }, 'ub');
-  eq(r.status, 403, 'refused'); eq(a.row(tk).status, 'todo', 'Tasks unchanged'); eq((await a.card(msg, 'ua', c)).meta.st, 'open', 'card unchanged');
+  eq(r.status, 404, 'refused: the task is no longer visible to a person who left the chat (EON-F18-001), so it answers as not found'); eq(a.row(tk).status, 'todo', 'Tasks unchanged'); eq((await a.card(msg, 'ua', c)).meta.st, 'open', 'card unchanged');
 });
 
 await test('an earlier card (made before the link) keeps working and gets no Tasks item', async () => {
