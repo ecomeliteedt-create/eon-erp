@@ -298,7 +298,8 @@ function itemState(i) {
     const diff = found - i.book_mtr;
     return { state: diff === 0 ? 'ok' : diff < 0 ? 'short' : 'excess', found, diff };
   }
-  if (['free', 'booked'].includes(i.roll_status)) return { state: 'moved', found: i.found_mtr ?? i.roll_mtr ?? 0, diff: 0 };
+  // EON-F15-003: a roll in this godown's stock but not in its book: the metres typed at the scan are compared with the roll's metres
+  if (['free', 'booked'].includes(i.roll_status)) { const found = i.found_mtr ?? i.roll_mtr ?? 0; return { state: 'moved', found, diff: found - (i.roll_mtr ?? found) }; }
   return { state: 'extra', found: i.found_mtr || 0, diff: i.found_mtr || 0 };
 }
 const withState = (i) => { const s = itemState(i), value = calc.amt(Math.abs(s.diff), i.cost_rate || 0) * Math.sign(s.diff); return { ...s, value }; };
@@ -440,7 +441,7 @@ async function checkPost(c) {
       set.status = "gone"; set.mtr = 0; set.booked_order_id = null; set.booked_party_id = null;
       mv.push(move(c, { date: ck.date, item_type: "roll", item_id: it.roll_id, from: "finish", to: "adjust", mtr: it.book_mtr, quality_id: it.quality_id, doc_type: "stock_check", doc_id: ck.id, doc_no: ck.check_no, ref_type: "stock_check", ref_id: ck.id }));
       loss += calc.amt(it.book_mtr, cost);
-    } else if (it.state === "short" || it.state === "excess") {
+    } else if (it.state === "short" || it.state === "excess" || (it.state === "moved" && it.diff !== 0)) { // EON-F15-003: a moved roll with other metres is adjusted like a short or excess one
       set.mtr = it.found;
       if (it.diff < 0) { mv.push(move(c, { date: ck.date, item_type: "roll", item_id: it.roll_id, from: "finish", to: "adjust", mtr: -it.diff, quality_id: it.quality_id, doc_type: "stock_check", doc_id: ck.id, doc_no: ck.check_no, ref_type: "stock_check", ref_id: ck.id })); loss += calc.amt(-it.diff, cost); }
       else { mv.push(move(c, { date: ck.date, item_type: "roll", item_id: it.roll_id, from: null, to: "finish", mtr: it.diff, quality_id: it.quality_id, doc_type: "stock_check", doc_id: ck.id, doc_no: ck.check_no, ref_type: "stock_check", ref_id: ck.id })); gain += calc.amt(it.diff, cost); }

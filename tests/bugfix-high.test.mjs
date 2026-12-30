@@ -262,4 +262,20 @@ await test('EON-F15-001: a roll of a godown with an open stock check cannot be t
   eq(t2.status, 200, 'after the check is finished the transfer is allowed: ' + JSON.stringify(t2.body));
 });
 
+await test('EON-F15-003: a roll in godown stock but not in its book is posted with the metres found (difference moved)', async () => {
+  const ck = await yj.api('POST', 'stock-checks', { godown_id: 'GD_MAIN', checked_by: 'Sample Checker' }, 'acc');
+  eq(ck.status, 200, 'check started');
+  const [r] = await yj.fx.rolls({ count: 1, mtr: 3000 });            // not in the book of the check
+  const sc = await yj.api('POST', `stock-checks/${ck.body.id}/scan`, { code: r.roll_no }, 'acc');
+  eq(sc.body.state, 'moved', 'state moved');
+  const itemRow = yj.q1('SELECT id FROM yj_stock_check_items WHERE check_id=? AND item_id=?', ck.body.id, r.id);
+  const f = await yj.api('POST', `stock-checks/${ck.body.id}/found`, { item_id: itemRow.id, found_mtr: 2500 }, 'acc');
+  eq(f.status, 200, 'metres found typed: ' + JSON.stringify(f.body));
+  await yj.api('POST', `stock-checks/${ck.body.id}/finish`, {}, 'acc');
+  const p = await yj.api('POST', `stock-checks/${ck.body.id}/post`, {}, 'owner');
+  eq(p.status, 200, 'posted');
+  ok(p.body.loss > 0, 'the 500 m not found are posted as a loss');
+  eq(yj.q1('SELECT mtr FROM yj_rolls WHERE id=?', r.id).mtr, 2500, 'roll now holds the metres found');
+});
+
 done();
