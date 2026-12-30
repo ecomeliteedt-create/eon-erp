@@ -2510,9 +2510,11 @@ const taskRateTidy = (env, at) => env.DB.prepare('DELETE FROM task_rate WHERE at
 const taskErr = msg => fail(400, 'invalid_argument', msg), taskGone = () => fail(404, 'not_found', 'Task not found');
 const taskActQ = (env, task, uid, what, at) => env.DB.prepare('INSERT INTO task_activity (task_id, uid, what, at) VALUES (?1, ?2, ?3, ?4)').bind(task, uid, what, at);
 // The task row, only if u may see it (creator, assignee, or admin). The one place that decides who sees a task.
+// EON-F18-001: a task made from a chat card (source 'chat:<msg>') is seen only by a person who is still in that chat (or an admin).
+const TASK_CHAT_SEE = (adm, uid) => `(t.source IS NULL OR t.source NOT LIKE 'chat:%' OR ${adm} = 1 OR EXISTS (SELECT 1 FROM chat_msgs m JOIN chat_members cm ON cm.chat = m.chat WHERE m.id = CAST(substr(t.source, 6) AS INTEGER) AND cm.uid = ${uid} AND cm.gone = 0))`;
 async function taskOf(env, u, id) {
   if (typeof id !== 'string' || !TASK_ID.test(id)) return null;
-  return (await env.DB.prepare('SELECT t.* FROM tasks t WHERE t.id = ?1 AND (?2 = 1 OR t.by_uid = ?3 OR EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.uid = ?3))').bind(id, u.level === 'admin' ? 1 : 0, u.op).first()) || null;
+  return (await env.DB.prepare('SELECT t.* FROM tasks t WHERE t.id = ?1 AND (?2 = 1 OR t.by_uid = ?3 OR EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.uid = ?3)) AND ' + TASK_CHAT_SEE('?2', '?3')).bind(id, u.level === 'admin' ? 1 : 0, u.op).first()) || null;
 }
 // One task as a list row: the project name, the creator's name and the comment count come from the same statement.
 const TASK_SELECT = `SELECT t.id, t.title, t.status, t.priority, t.due, t.due_time, t.project_id, p.name AS project_name, t.by_uid,
@@ -2813,6 +2815,7 @@ async function taskList(u, env, url) {
     }
     else if (view === 'done') conds.push("t.status = 'done'");
   }
+  conds.push(TASK_CHAT_SEE(P(u.level === 'admin' ? 1 : 0), uid)); // EON-F18-001: chat-linked tasks only for people still in that chat
   if (status) conds.push('t.status = ' + P(status));
   if (project) conds.push('t.project_id = ' + P(project));
   if (bef) { const bt = P(+bef), bi = P(befId); conds.push(`(t.updated_at < ${bt} OR (t.updated_at = ${bt} AND t.id < ${bi}))`); }

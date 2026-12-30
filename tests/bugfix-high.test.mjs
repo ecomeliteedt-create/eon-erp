@@ -110,4 +110,22 @@ await test('EON-F19-001: a facility-limited user is refused an invoice number th
   ok(!/INV\//.test(JSON.stringify(r.body)), 'no invoice number in the answer');
 });
 
+await test('EON-F18-001: a task made from a chat card is hidden from a person removed from that chat (get and list)', async () => {
+  const a = await makeApp();
+  a.seed('ops', 'cara', { name: 'Cara', role: 'staff', pin: '1111' });
+  a.seed('ops', 'dev2', { name: 'Dev Two', role: 'staff', pin: '2222' });
+  const now = Date.now(), TID = 'abcdefghijklmnopqrst';
+  a.DB.raw.prepare("INSERT INTO chat_rooms (id, kind, name, dkey, by, at, ver, last) VALUES ('room1','g','Team','','cara',?,1,1)").run(now);
+  a.DB.raw.prepare("INSERT INTO chat_members (chat, uid, seen, gone, at) VALUES ('room1','cara',0,0,?), ('room1','dev2',0,0,?)").run(now, now);
+  a.DB.raw.prepare("INSERT INTO chat_msgs (id, chat, uid, at, body, ver, kind) VALUES (7,'room1','cara',?,'Ship it',1,'task')").run(now);
+  a.DB.raw.prepare("INSERT INTO tasks (id, title, status, priority, due, due_time, by_uid, created_at, updated_at, repeat, description, source) VALUES (?, 'Ship it', 'todo', 'normal', '', '', 'cara', ?, ?, '', '', 'chat:7')").run(TID, now, now);
+  a.DB.raw.prepare("INSERT INTO task_assignees (task_id, uid) VALUES (?, 'dev2')").run(TID);
+  eq((await a.call('GET', 'tasks/get?id=' + TID, null, 'dev2')).status, 200, 'member still sees the chat task');
+  a.DB.raw.prepare("UPDATE chat_members SET gone = 5 WHERE chat = 'room1' AND uid = 'dev2'").run();
+  eq((await a.call('GET', 'tasks/get?id=' + TID, null, 'dev2')).status, 404, 'removed member gets no task');
+  const l = await a.call('GET', 'tasks/list?view=mine', null, 'dev2');
+  ok(!JSON.stringify(l.body).includes(TID), 'removed member does not see it in the list');
+  eq((await a.call('GET', 'tasks/get?id=' + TID, null, 'cara')).status, 200, 'creator still in the chat sees it');
+});
+
 done();
