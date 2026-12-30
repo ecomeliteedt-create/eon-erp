@@ -21,8 +21,8 @@ async function creditNote({ no, date, cust, taxable, gst_bp = 500, invoice_id = 
   return { id, ...g };
 }
 
-// ---- YJX-01 (EON-F03-002): a credit note to an unregistered buyer is CDNUR only when it is a B2CL note ----
-await test('YJX-01 a credit note to an unregistered buyer is in CDNUR (typ B2CL) only when it is a B2CL note; a small one reduces B2CS', async () => {
+// ---- YJX-01 (EON-F03-002, owner rule): CDNUR lists every note to an unregistered buyer; typ B2CL when inter-state over the limit (by the original invoice), else B2CS. B2CS notes are not netted into the B2CS line ----
+await test('YJX-01 CDNUR: the inter-state note of an invoice over the limit is B2CL; the small same-state note is listed as B2CS and does not reduce the B2CS line', async () => {
   const big = await yj.fx.invoice({ customer_id: 'P_W_MH', taxable: 30000000, gst_bp: 500, date: '2026-10-01' });   // Rs 3 lakh + IGST: over Rs 2.5 lakh, inter-state
   await creditNote({ no: 'YJ-CN-T-1', date: '2026-10-05', cust: 'P_W_MH', taxable: 5000000, invoice_id: big.id });  // Rs 50,000
   const small = await yj.fx.invoice({ customer_id: 'P_W_GJ', taxable: 1000000, gst_bp: 500, date: '2026-10-02' }); // Rs 10,000, same state
@@ -30,16 +30,17 @@ await test('YJX-01 a credit note to an unregistered buyer is in CDNUR (typ B2CL)
   const r = (await yj.api('GET', 'gst/gstr1-json?from=' + FROM + '&to=' + TO)).body.gstr1;
   const cd = r.cdnur.find(n => n.nt_num === 'YJ-CN-T-1');
   ok(cd, 'the inter-state note of an invoice over the B2CL limit is in cdnur');
-  eq(cd.typ, 'B2CL', 'its typ is B2CL (not B2CS)');
+  eq(cd.typ, 'B2CL', 'its typ is B2CL');
   eq(cd.pos, '27', 'place of supply');
   eq(cd.val, 5250000 / 100, 'value with IGST, in rupees: 52,500');
-  ok(!r.cdnur.some(n => n.nt_num === 'YJ-CN-T-2'), 'the small same-state note is not in cdnur');
-  ok(!r.cdnur.some(n => n.typ === 'B2CS'), 'no cdnur row has typ B2CS');
+  const sm = r.cdnur.find(n => n.nt_num === 'YJ-CN-T-2');
+  ok(sm, 'the small same-state note is listed in cdnur');
+  eq(sm.typ, 'B2CS', 'its typ is B2CS (same state)');
   const e = r.b2cs.find(x => x.pos === '24' && x.rt === 5);
   ok(e, 'the Gujarat B2CS line exists');
-  eq(e.txval, 8000, 'B2CS taxable is net of the Rs 2,000 note: Rs 8,000');
-  eq(e.camt, 200, 'CGST is net of the note: Rs 200');
-  eq(e.samt, 200, 'SGST is net of the note: Rs 200');
+  eq(e.txval, 10000, 'B2CS taxable is the invoice (Rs 10,000); the note is not netted into B2CS');
+  eq(e.camt, 250, 'CGST is the invoice (Rs 250)');
+  eq(e.samt, 250, 'SGST is the invoice (Rs 250)');
   ok(!r.b2cs.some(x => x.pos === '27'), 'the B2CL note is not netted in B2CS');
 });
 

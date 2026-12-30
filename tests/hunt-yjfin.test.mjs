@@ -7,7 +7,7 @@ const { api, S } = yj;
 const BANK_CHARGES = () => yj.q1("SELECT COALESCE(SUM(dr),0) AS v FROM yj_gl WHERE ledger_id=?", core.LED.BANK_CHARGES).v;
 const BANK_BAL = () => yj.q1('SELECT COALESCE(SUM(dr),0)-COALESCE(SUM(cr),0) AS b FROM yj_gl WHERE ledger_id=?', core.LED.BANK).b;
 
-await test('HUNT-YJF-01 GSTR-1 JSON: a credit note to an unregistered buyer is listed in cdnur with typ B2CL (never B2CS)', async () => {
+await test('HUNT-YJF-01 GSTR-1 JSON: a credit note to an unregistered buyer with no linked invoice is listed in cdnur; Rs 2.1 lakh is under the limit, so typ B2CS', async () => {
   const id = core.newId('cn'), taxable = 200000, cgst = 5000, sgst = 5000;
   await core.batch(yj.db, [core.ins(yj.c(), 'yj_credit_notes', { id, cn_no: 'CN-HUNT-1', date: '2026-11-20', customer_id: S.custZ, invoice_id: null, kind: 'return',
     reason: 'Sample return', roll_count: 0, mtr: 0, taxable, cgst, sgst, igst: 0, round_off: 0, total: taxable + cgst + sgst, irn_status: 'na', cancelled: 0 })]);
@@ -15,8 +15,7 @@ await test('HUNT-YJF-01 GSTR-1 JSON: a credit note to an unregistered buyer is l
   eq(r.status, 200, 'GSTR-1 JSON opens');
   const note = r.body.gstr1.cdnur.find(n => n.nt_num === 'CN-HUNT-1');
   ok(note, 'the note to the unregistered buyer is in cdnur');
-  eq(note.typ, 'B2CL', 'cdnur typ is B2CL');
-  ok(!r.body.gstr1.cdnur.some(n => n.typ === 'B2CS'), 'no cdnur row carries typ B2CS');
+  eq(note.typ, 'B2CS', 'no linked invoice: the note itself (Rs 2.1 lakh) is under the limit, so typ B2CS (owner rule)');
 });
 
 await test('HUNT-YJF-02 cheque return: a PDC returned before it was deposited books no bank charges to the bank', async () => {

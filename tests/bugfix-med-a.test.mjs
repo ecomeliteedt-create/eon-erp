@@ -216,7 +216,9 @@ await ytest('F03-003: a credit note with no lines of its own adds its taxable va
   const after = (await yj.api('GET', 'gst/gstr1-json?from=' + FROM + '&to=' + TO)).body.gstr1;
   eq(sum(after.hsn.data, 'txval'), sum(before, 'txval') - 5000, 'HSN taxable falls by the note (Rs 5,000)');
   eq(sum(after.hsn.data, 'camt'), sum(before, 'camt') - 125, 'HSN CGST falls by the note tax (Rs 125)');
-  ok(!after.cdnur.some(n => n.nt_num === 'YJ-CN-2627-9001'), 'a note to an unregistered buyer under B2CL limit is not in cdnur (F03-002)');
+  const cn = after.cdnur.find(n => n.nt_num === 'YJ-CN-2627-9001');
+  ok(cn, 'a note to an unregistered buyer is listed in cdnur (owner rule)');
+  eq(cn.typ, 'B2CS', 'same-state note under the limit: typ B2CS');
 });
 
 done();

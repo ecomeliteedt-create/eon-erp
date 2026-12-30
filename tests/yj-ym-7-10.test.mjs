@@ -120,7 +120,8 @@ await test('GSTR-1 upload: interest debit notes are debit notes (registered in c
   const j = (await call('GET', 'gst/gstr1-json' + DEC)).gstr1, scr = await call('GET', 'gst/gstr1' + DEC), rep = await call('GET', 'reports/gstr1' + DEC);
   const reg = j.cdnr.find(x => x.ctin === '27AAAAA0008A1Z5').nt.find(n => n.nt_num === note.note_no);
   ok(reg, 'the note is in cdnr'); eq(reg.ntty, 'D'); eq(reg.itms.length, 2); eq(reg.nt_dt, '20-12-2026'); eq(r2(reg.val), note.total);
-  ok(!j.cdnur.some(n => n.nt_num === noteZ.note_no), 'an unregistered note of this state is not in cdnur (F03-002: netted in B2CS)');
+  const cz = j.cdnur.find(n => n.nt_num === noteZ.note_no);
+  ok(cz, 'an unregistered note of this state is in cdnur (owner rule: B2CS typ, not netted)'); eq(cz.typ, 'B2CS', 'typ B2CS');
   let tx = 0, tax = 0;
   const add = (itms, sign) => { for (const t of itms) { tx += sign * r2(t.itm_det.txval); tax += sign * r2(t.itm_det.iamt + t.itm_det.camt + t.itm_det.samt); } };
   for (const x of j.b2b) for (const i of x.inv) add(i.itms, 1);
