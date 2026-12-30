@@ -545,25 +545,38 @@ async function disposeAsset(c) {
   const kind = V.one(c.body, 'kind', ['sold', 'scrapped'], { req: true, label: 'Kind' }), date = V.date(c.body, 'date', { req: true, label: 'Date' });
   if (date < a.purchase_date) throw err(400, 'Sale date is before the purchase date');
   await checkLock(c, date);
-  const wdv = a.cost - a.dep_total, sold = kind === 'sold' ? V.int(c.body, 'sold_amount', { min: 0, max: 1e12, label: 'Sale amount' }) : 0;
+  const sold = kind === 'sold' ? V.int(c.body, 'sold_amount', { min: 0, max: 1e12, label: 'Sale amount' }) : 0;
   let bankL = null;
   if (kind === 'sold' && sold > 0) bankL = (await ledgerKindCheck(c.db, V.id(c.body, 'bank_ledger_id', { req: true, label: 'Received in' }))).id;
+  // F09-007: the year of sale gets its depreciation pro rata (days from the start of that financial year, or the purchase date if later, to the sale date),
+  // the same day count and rate as the year-end run, so the loss or profit on sale is on the right written down value. Not if the run already did that year.
+  const saleFy = calc.fyOf(date), saleEnd = fyEnd(saleFy), saleStart = calc.fyRange(saleEnd)[0];
+  let depAmt = 0;
+  if (a.dep_bp > 0 && a.purchase_date <= date && !(await first(c.db, 'SELECT id FROM yj_asset_dep WHERE asset_id=? AND fy=?', a.id, saleFy))) {
+    const rem = a.cost - a.dep_total, bp = depFirstYear(a, saleFy).half ? Math.round(a.dep_bp / 2) : a.dep_bp;
+    const from = a.purchase_date > saleStart ? a.purchase_date : saleStart, days = calc.daysBetween(from, date) + 1, yearDays = calc.daysBetween(saleStart, saleEnd) + 1;
+    const full = a.method === 'slm' ? calc.pctOf(a.cost, bp) : calc.pctOf(rem, bp);
+    depAmt = Math.max(0, Math.min(rem, Math.round(full * days / yearDays)));
+  }
+  const wdv = a.cost - a.dep_total - depAmt;
   const lines = [];
+  if (depAmt > 0) lines.push({ ledger_id: LED.DEPRECIATION, dr: depAmt, cr: 0 }, { ledger_id: LED.FIXED_ASSETS, dr: 0, cr: depAmt });
   if (sold > 0) lines.push({ ledger_id: bankL, dr: sold, cr: 0 });
   if (wdv > 0) lines.push({ ledger_id: LED.FIXED_ASSETS, dr: 0, cr: wdv });
   const diff = sold - wdv;
   if (diff < 0) lines.push({ ledger_id: LED.LOSS_SALE, dr: -diff, cr: 0 });
   if (diff > 0) lines.push({ ledger_id: LED.GAIN_SALE, dr: 0, cr: diff });
   const vid = newId('vc'), d = { date, narration: (kind === 'sold' ? 'Sale of asset: ' : 'Scrapped: ') + a.name };
-  const extra = [upd(c, 'yj_assets', a.id, { status: kind, sold_date: date, sold_amount: sold }),
-    audit(c, { action: 'edit', screen: SCREEN_A, tbl: 'yj_assets', row_id: a.id, doc_no: a.name, old: { status: 'active' }, new: { status: kind, sold_amount: sold, wdv } })];
+  const extra = [upd(c, 'yj_assets', a.id, { status: kind, sold_date: date, sold_amount: sold, dep_total: a.dep_total + depAmt }),
+    audit(c, { action: 'edit', screen: SCREEN_A, tbl: 'yj_assets', row_id: a.id, doc_no: a.name, old: { status: 'active' }, new: { status: kind, sold_amount: sold, wdv, depreciation: depAmt } })];
+  if (depAmt > 0) extra.push(ins(c, 'yj_asset_dep', { id: newId('ad'), asset_id: a.id, fy: saleFy, amount: depAmt, voucher_id: vid }));
   if (lines.length) {
-    const r = await withNo(c, 'journal', date, async no => [ins(c, 'yj_vouchers', voucherRow(vid, no, 'journal', d, { amount: Math.max(sold, wdv), bank_ledger_id: bankL, to_ledger_id: LED.FIXED_ASSETS })),
-      voucherBody(c, vid, no, 'journal', d, {}, lines, [ins(c, 'yj_asset_links', { id: newId('al2'), asset_id: a.id, voucher_id: vid, kind: kind === 'sold' ? 'sale' : 'scrap' }), ...extra])].flat());
-    return { ok: true, voucher_no: r.no, wdv, gain_loss: diff };
+    const r = await withNo(c, 'journal', date, async no => [ins(c, 'yj_vouchers', voucherRow(vid, no, 'journal', d, { amount: depAmt + Math.max(sold, wdv), bank_ledger_id: bankL, to_ledger_id: LED.FIXED_ASSETS })),
+      voucherBody(c, vid, no, 'journal', d, {}, lines, [ins(c, 'yj_asset_links', { id: newId('al2'), asset_id: a.id, voucher_id: vid, kind: kind === 'sold' ? 'sale' : 'scrap' }), ...(depAmt > 0 ? [ins(c, 'yj_asset_links', { id: newId('al2'), asset_id: a.id, voucher_id: vid, kind: 'depreciation' })] : []), ...extra])].flat());
+    return { ok: true, voucher_no: r.no, depreciation: depAmt, wdv, gain_loss: diff };
   }
   await batch(c.db, extra);
-  return { ok: true, wdv, gain_loss: diff };
+  return { ok: true, depreciation: depAmt, wdv, gain_loss: diff };
 }
 
 /* ---------- routes ---------- */
