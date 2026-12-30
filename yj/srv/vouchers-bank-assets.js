@@ -11,10 +11,11 @@
    Fixed assets: purchase = journal (Dr Fixed Assets, Cr bank/cash); depreciation = journal per FY (Dr Depreciation, Cr Fixed Assets);
    sale / scrap = journal (bank Dr, Fixed Assets Cr the written-down value, loss on L_LOSS_SALE, gain on L_GAIN_SALE; scrap writes off the whole value, so it is a loss too). Old entries are not moved. */
 import { guard, raced, err, V, all, first, batch, ins, upd, audit, checkLock, need, withNo, takeNo, giveBack, post, unpost, uncost, costItem,
-  bill, alloc, unalloc, cancelBill, outstanding, billPending, tdsFor, tdsEntry, untds, gstFor, party, ledgerBalance, allIn, mustGet, newId, LED, calc, stmt } from '../core.js';
+  bill, alloc, unalloc, cancelBill, outstanding, billPending, tdsFor, tdsEntry, untds, gstFor, party, rolesOf, ledgerBalance, allIn, mustGet, newId, LED, calc, stmt } from '../core.js';
 
 const SCREEN_V = 'Journal / Contra / Expense', SCREEN_B = 'Bank Import', SCREEN_A = 'Fixed Assets';
 const WRITE = ['owner', 'accountant'];
+const PAY_ROLES = ['weaver', 'mill', 'jobber', 'broker', 'transport', 'supplier'];
 const KEY = { journal: 'journal', contra: 'contra', expense: 'expense', receipt: 'receipt', payment: 'payment', depreciation: 'journal' };
 const GLT = { journal: 'Journal', contra: 'Contra', expense: 'Expense', receipt: 'Receipt', payment: 'Payment', depreciation: 'Depreciation' };
 const EDITABLE = ['journal', 'contra', 'expense'];
@@ -310,7 +311,7 @@ async function uploadStatement(c) {
   const stmts = [ins(c, 'yj_bank_imports', { id, bank_ledger_id: bank.ledger_id, file_name: file_name || null, file_hash, period_from: dates[0], period_to: dates[dates.length - 1], closing_balance: closing, line_count: parsed.length }),
     insMany(c, 'yj_bank_lines', rowsIn), audit(c, { action: 'add', screen: SCREEN_B, tbl: 'yj_bank_imports', row_id: id, doc_no: file_name || null, new: { lines: parsed.length, added: fresh.length, skipped, matched } })].flat();
   await batch(c.db, stmts);
-  return { id, lines: fresh.length, skipped, matched, suggested: rowsIn.filter(r => r.ledger_id || r.party_id).length - matched };
+  return { id, lines: fresh.length, skipped, matched, suggested: rowsIn.filter(r => r.status === 'new' && (r.ledger_id || r.party_id)).length };   // YJC-03: a matched line is not a suggestion
 }
 function insMany(c, table, rows) { return rows.map(r => ins(c, table, r)); }
 async function importDetail(c) {
@@ -350,6 +351,10 @@ async function postLines(c) {
       let vtype, lines, header = { bank_ledger_id: bankL, amount, cheque_no: ln.ref_no || null, bank_line_id: id }, allocRows = [];
       if (party_id) {
         const p = await party(c.db, party_id); if (!p) throw err(400, 'Party is not found');
+        // YJC-04: the same party rules as Receipts and Payments (a receipt comes from a customer, a payment goes to a supplier-type party)
+        if (!p.active) throw err(400, p.name + ' is not active');
+        if (deposit && !p.is_customer) throw err(400, p.name + ' is not a customer: receipts come from customers');
+        if (!deposit && !rolesOf(p).some(r => PAY_ROLES.includes(r))) throw err(400, p.name + ' is not a weaver, mill, jobber, broker, transporter or supplier');
         vtype = deposit ? 'receipt' : 'payment';
         lines = deposit ? [{ ledger_id: bankL, dr: amount, cr: 0 }, { ledger_id: LED.DEBTORS, party_id, dr: 0, cr: amount }]
           : [{ ledger_id: LED.CREDITORS, party_id, dr: amount, cr: 0 }, { ledger_id: bankL, dr: 0, cr: amount }];
@@ -366,6 +371,8 @@ async function postLines(c) {
         header.on_account = rest > 0 ? 1 : 0;
       } else {
         const L = await ledgerOf(c.db, ledger_id, 'Ledger');
+        // YJC-05: a line cannot be moved from this bank account to itself (it would post a contra that changes nothing)
+        if (L.id === bankL) throw err(400, 'The line dated ' + calc.dmy(ln.date) + ' is on this bank account. Pick the other account it went to');
         if (['cash', 'bank'].includes(L.kind)) {
           vtype = 'contra';
           lines = deposit ? [{ ledger_id: bankL, dr: amount, cr: 0 }, { ledger_id: L.id, dr: 0, cr: amount }] : [{ ledger_id: L.id, dr: amount, cr: 0 }, { ledger_id: bankL, dr: 0, cr: amount }];
