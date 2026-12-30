@@ -7,7 +7,7 @@ const agCls = d => 'ag' + agBand(d);
 const agBandName = i => { const [a, b, c] = agBands(); return [`0–${a} days`, `${a + 1}–${b} days`, `${b + 1}–${c} days`, `${c + 1}+ days`][i]; };
 const agChip = d => `<span class="agc ${agCls(d)}">${num(d)} days</span>`;
 const pcStTxt = p => p.st === 'in' ? `In stock · ${p.loc}` : p.st === 'dmg' ? 'Damaged stock' : p.st === 'sold' ? 'Sold' : p.st === 'pret' ? 'Returned to vendor' : p.st === 'dup' ? 'Duplicate ID (not counted)' : 'Written off';
-const pcInt = p => ipd(p.buy) * pcDays(p);
+const pcInt = p => (+p.buy || 0) * intFac(dayNo(p.since), dayNo(p.out || srvToday())); // F10-001: each day at the rate of that day
 const pcSku = p => D.products[p.pid] ? skuCode(D.products[p.pid], p.size) : '(deleted)_' + p.size; // a deleted product has no code any more
 const pcName = p => (D.products[p.pid] || {}).name || '(deleted product)';
 const inr2 = v => inr(v);
@@ -23,7 +23,7 @@ function agStock() {
 function agUntracked() { let u = 0; const by = {}; Object.entries(V.stock).forEach(([kl, q]) => { if (q <= 0) return; if (myFacs && !myFacs.includes(kl.split('|')[2])) return; /* R278: only the facilities this user may see */ const t = ((V.pcPool || {})[kl] || []).length; if (q > t) { u += q - t; by[kl] = q - t; } }); return { u, by }; }
 function agGroups(list) {
   const m = {}; list.forEach(p => { const k = p.pid + '|' + p.size, g = m[k] = m[k] || { k, pid: p.pid, size: p.size, ps: [], facs: new Set(), val: 0, pd: 0, it: 0, old: 0, sum: 0, since: p.since };
-    g.ps.push(p); g.facs.add(p.loc); const d = pcDays(p); g.val += +p.buy || 0; g.pd += ipd(p.buy); g.it += ipd(p.buy) * d; g.sum += d; if (d >= g.old) { g.old = d; g.since = p.since; } });
+    g.ps.push(p); g.facs.add(p.loc); const d = pcDays(p); g.val += +p.buy || 0; g.pd += ipd(p.buy); g.it += pcInt(p); g.sum += d; if (d >= g.old) { g.old = d; g.since = p.since; } });
   return Object.values(m).map(g => ({ ...g, avg: Math.round(g.sum / g.ps.length) })).sort((a, b) => b.old - a.old || b.it - a.it);
 }
 
@@ -237,12 +237,14 @@ $('v-aging').addEventListener('change', e => { if (e.target.id === 'agPer') { ag
 $('v-aging').addEventListener('input', e => { if (e.target.id === 'agRate') agEx(); if (e.target.id === 'agPre' && $('agPreEx')) $('agPreEx').textContent = (e.target.value.toUpperCase().replace(/[^A-Z]/g, '') || 'EE') + '000001'; });
 $('v-aging').addEventListener('submit', async e => { if (e.target.id !== 'agSetF') return; e.preventDefault(); if (!admin) return;
   const r = +$('agRate').value, b = [+$('agB1').value, +$('agB2').value, +$('agB3').value], pre = $('agPre').value.toUpperCase().replace(/[^A-Z]/g, '');
+  // F10-001: a changed rate is dated from today; the days before keep the rate they had (the first entry is the rate before any change)
+  let rates = AG().rates || null; if (r !== agRate()) rates = (rates || [{ from: '0001-01-01', rate: agRate() }]).filter(x => x.from !== srvToday()).concat([{ from: srvToday(), rate: r }]).sort((x, y) => (x.from < y.from ? -1 : x.from > y.from ? 1 : 0));
   if (!(r >= 0 && r <= 20)) return $('agErr').textContent = 'Interest must be between 0 and 20% per month.';
   if (!(b[0] > 0 && b[1] > b[0] && b[2] > b[1])) return $('agErr').textContent = 'Age colours must go up: e.g. 30, 60, 90.';
   if (!pre) return $('agErr').textContent = 'Piece ID needs at least one letter.';
   // a new start letter: the old one is kept, so labels already printed still scan
   const was = pcPre(), oldPre = [...new Set([...(AG().oldPre || []), ...(was !== pre ? [was] : [])])].filter(x => x !== pre);
-  try { await put('settings', 'aging', { ...AG(), rate: r, bands: b, pre, oldPre, askLbl: $('agAsk').checked }); logIt(`Aging settings: interest ${r}% / month`); toast('Aging settings saved'); } catch (x) { $('agErr').textContent = failMsg(x); } });
+  try { await put('settings', 'aging', { ...AG(), rate: r, ...(rates ? { rates } : {}), bands: b, pre, oldPre, askLbl: $('agAsk').checked }); logIt(`Aging settings: interest ${r}% / month`); toast('Aging settings saved'); } catch (x) { $('agErr').textContent = failMsg(x); } });
 
 EXPORTS.aging = () => {
   const m = seeMoney;
@@ -270,7 +272,7 @@ let hcC = null;
 // pieces that have no IDs yet and are in stock (sellable), for the holding-cost day count
 function hcUntracked() { const vt = Object.values(V.vt || {}).reduce((a, q) => a + (+q || 0), 0), pooled = Object.values(V.pcPool || {}).reduce((a, x) => a + x.length, 0); return Math.max(0, vt - pooled); }
 function hcCalc() {
-  const t = srvToday(), h = HC(), key = JSON.stringify(h) + '|' + agRate();
+  const t = srvToday(), h = HC(), key = JSON.stringify(h) + '|' + agRate() + '|' + JSON.stringify(AG().rates || null);
   if (hcC && hcC.pc === V.pc && hcC.t === t && hcC.key === key) return hcC;
   const T = dayNo(t), stays = [], hand = {}; let min = T;
   Object.values(V.pc || {}).forEach(p => { if (p.st === 'dup') return; let s = null; const mine = [];
@@ -303,7 +305,7 @@ function hcCalc() {
 }
 // the costs of one piece between two days (default: its whole stay)
 function hcPart(p, a, b) {
-  const C = hcCalc(), i0 = Math.min(C.N, Math.max(0, a - C.min)), i1 = Math.min(C.N, Math.max(0, b - C.min)), o = { int: ipd(p.buy) * Math.max(0, b - a), rent: 0, elec: 0, sal: 0, oth: 0 };
+  const C = hcCalc(), i0 = Math.min(C.N, Math.max(0, a - C.min)), i1 = Math.min(C.N, Math.max(0, b - C.min)), o = { int: (+p.buy || 0) * intFac(a, b), rent: 0, elec: 0, sal: 0, oth: 0 };
   ['rent', 'elec', 'sal', 'oth'].forEach(f => { o[f] = C.P[f][i1] - C.P[f][i0]; });
   if (!C.byStock) { const end = p.out || C.t, last = b >= (p.out ? dayNo(p.out) : C.T); (p.ev || []).forEach(([dt, ty]) => { if (!HC_MOVE[ty] || dt < p.since || dt > end) return; const n = dayNo(dt); if (n < a || (n >= b && !(last && n === b))) return; const M = C.mon[dt.slice(0, 7)]; if (M) { o.sal += M.salPc; o.oth += M.othPc; } }); }
   return o;

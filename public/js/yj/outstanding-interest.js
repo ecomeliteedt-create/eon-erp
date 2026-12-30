@@ -385,7 +385,7 @@
         <div class="od-meta">
           <div><span>Broker</span><b>${esc(st.broker ? st.broker.name : 'Direct')}</b></div>
           <div><span>Statement date</span><b>${dmy(st.asOn)}</b></div>
-          <div><span>Interest rate</span><b>${st.rate_bp ? YJ.pct(st.rate_bp) + ' per month' : 'not applicable'}</b></div>
+          <div><span>Interest rate</span><b>${new Set(st.bills.map(r => r.interest_bp || 0).filter(Boolean)).size > 1 ? 'various (see each bill)' : st.rate_bp ? YJ.pct(st.rate_bp) + ' per month' : 'not applicable'}</b></div>
           <div><span>Bills pending</span><b>${t.n} (${t.n_over} overdue)</b></div>
         </div>
       </div>
@@ -396,7 +396,7 @@
         <table class="od-sumt">
           <tr><td>Total pending</td><td class="n">${RS(t.pending)}</td></tr>
           <tr><td>Of which overdue beyond धारा</td><td class="n od-red">${RS(t.overdue)}</td></tr>
-          ${sideR ? `<tr><td>Interest till date${st.rate_bp ? ' @ ' + YJ.pct(st.rate_bp) + ' per month' : ''}</td><td class="n">${RS(t.interest)}</td></tr>` : ''}
+          ${sideR ? `<tr><td>Interest till date${new Set(st.bills.map(r => r.interest_bp || 0).filter(Boolean)).size > 1 ? ' @ various rates' : st.rate_bp ? ' @ ' + YJ.pct(st.rate_bp) + ' per month' : ''}</td><td class="n">${RS(t.interest)}</td></tr>` : ''}
           <tr><td>Less: on account (not adjusted against a bill)</td><td class="n">${t.onacc ? '− ' + RS(t.onacc) : '0.00'}</td></tr>
           <tr class="grand"><td>${sideR ? 'Total payable with interest' : 'Net payable'}</td><td class="n">Rs ${RS(t.payable)}</td></tr>
         </table>

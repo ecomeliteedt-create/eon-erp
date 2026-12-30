@@ -254,7 +254,11 @@ const agBands = () => { const b = AG().bands || [30, 60, 90]; return [+b[0] || 3
 const pcPre = () => String(AG().pre || 'EE').toUpperCase().replace(/[^A-Z]/g, '') || 'EE';
 const pcCode = n => pcPre() + String(n).padStart(6, '0');
 const pcNum = v => { const m = String(v || '').trim().toUpperCase().match(/^([A-Z]+)0*(\d{1,9})$/); return m && (m[1] === pcPre() || (AG().oldPre || []).includes(m[1])) ? +m[2] : 0; }; // labels with an older start letter still read
-const ipd = buy => (+buy || 0) * agRate() / 100 / 30;                                                  // interest per day for one piece
+const ipd = buy => (+buy || 0) * agRate() / 100 / 30;                                                  // interest per day for one piece (today's rate)
+// F10-001: a dated rate history (settings.aging.rates, like rent): a day is charged at the rate in force that day. No history: the one rate.
+const agRates = () => { const R = AG().rates; return Array.isArray(R) && R.length ? R.map(x => ({ n: dayNo(x.from), r: +x.rate || 0 })).sort((x, y) => x.n - y.n) : null; };
+// interest factor for the days [a, b) (day numbers): the sum over the days of the rate in force that day, / 30 / 100. Multiply by the buy price.
+const intFac = (a, b) => { if (!(b > a)) return 0; const R = agRates(); if (!R) return (b - a) * agRate() / 3000; let r = R[0].r, tot = 0, cur = a; R.forEach(x => { if (x.n <= a) r = x.r; }); R.forEach(x => { if (x.n > a && x.n < b) { tot += (x.n - cur) * r; cur = x.n; r = x.r; } }); return (tot + (b - cur) * r) / 3000; };
 const pcKind = (type, q) => type === 'in' || type === 'sret' || (type === 'adj' && q > 0) ? 'add' : type === 'out' || type === 'pret' || (type === 'adj' && q < 0) ? 'rem' : type === 'tr' || type === 'dmg' || type === 'conv' ? 'move' : '';
 // the age of a piece is asked many times per draw (aging summary: 10+ times per piece); remember it per piece until its dates or the day change
 const pcDaysC = new WeakMap();
