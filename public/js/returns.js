@@ -62,7 +62,7 @@ VIEWS.returns = () => {
   const worn = t.filter(r => r.cond === 'worn').length, bad = t.filter(r => r.cond === 'dmg' || r.cond === 'wrong').length;
   const fl = {}; back.forEach(r => fl[rtTxn(r).lines[0].loc] = 1);
   $('rtKpi').innerHTML = `<div class="kpi card"><small>Returns today</small><b>${num(t.length)}</b><span>${num(t.filter(r => r.cond === 'good').length)} good · ${num(worn)} worn or tried · ${num(bad)} damaged or wrong</span></div>
-    <div class="kpi card"><small>Back in stock today</small><b class="pos">${num(back.length)}</b><span>${back.length ? 'added to ' + esc(Object.keys(fl).join(', ')) : 'scan the piece ID or SKU to add'}</span></div>
+    <div class="kpi card"><small>Today's returns back in stock</small><b class="pos">${num(back.length)}</b><span>${back.length ? 'added to ' + esc(Object.keys(fl).join(', ')) : 'scan the piece ID or SKU to add'}</span></div>
     ${rtPendKpi(all)}
     <div class="kpi card"><small>At repacking</small><b class="rtamb">${num(rpAtPcs())}</b><span>pieces out · ${num(rpAll().filter(c => c.status === 'open' || c.status === 'part').length)} open ${rpAll().filter(c => c.status === 'open' || c.status === 'part').length === 1 ? 'challan' : 'challans'} · ${num(rpWaiting(all).length)} waiting to send</span></div>
     <div class="kpi card"><small>Claims to raise</small><b class="neg">${num(n('raise'))}</b><span>damaged or wrong item</span></div>
@@ -138,9 +138,11 @@ function rtPendKpi(all) {
   const p = rtPend(all), n = p.nm.length + p.rd.length;
   return `<button type="button" class="kpi card" id="rtKpiP"><small>Pending stock</small><b class="${n ? 'rtamb' : 'pos'}">${num(n)}</b><span>${num(p.nm.length)} SKU not matched · ${num(p.rd.length)} ready to add</span></button>`;
 }
+// F04-003: the search box in Pending stock: the rows it leaves visible (Add all acts on these only)
+const rtPendHit = r => { const q = RT.pq.trim().toLowerCase(); return !q || (r.awb + ' ' + (r.order || '') + ' ' + (r.sku || '')).toLowerCase().includes(q); };
 function rtPendPane(all) {
   const ae = document.activeElement, aKey = ae && $('rtBody').contains(ae) && ae.dataset.pvin ? ae.dataset.pvin : ''; // the box being typed in keeps its place across a redraw
-  const p = rtPend(all), q = RT.pq.trim().toLowerCase(), hit = r => !q || (r.awb + ' ' + (r.order || '') + ' ' + (r.sku || '')).toLowerCase().includes(q);
+  const p = rtPend(all), hit = rtPendHit;
   const nm = p.nm.filter(hit), rd = p.rd.filter(hit), may = rtMay('e');
   Object.keys(RT.pt).forEach(k => { if (!p.rd.some(r => r.id === k)) delete RT.pt[k]; }); Object.keys(RT.pv).forEach(k => { if (!p.nm.some(r => r.id === k)) delete RT.pv[k]; });
   if (!$('rtPq')) { $('rtBody').innerHTML = `<div class="card pad"><div class="head2"><div><h3>Pending stock</h3><p class="note">Good or damaged returns that are not in stock yet. Wrong RTO, wrong item and worn or tried parcels are not listed here.</p></div></div>
@@ -189,7 +191,7 @@ async function rtPendOne(id) {
   } catch (x) { toast(failMsg(x)); } finally { rtBusy = false; refresh(); }
 }
 async function rtPendAll() {
-  if (rtBusy) return; const ids = rtPend(rtAll()).rd.filter(r => RT.pt[r.id]).map(r => r.id); if (!ids.length) return;
+  if (rtBusy) return; const ids = rtPend(rtAll()).rd.filter(r => rtPendHit(r) && RT.pt[r.id]).map(r => r.id); if (!ids.length) return;
   const fac = rtPendFac(); let ok = 0, wait = 0, fail = 0, why = '';
   rtBusy = true; $('rtPall').disabled = true;
   try { for (const id of ids) { const r = D.returns[id], res = await rtPendAdd(id, r ? rtPendVal(r) : '', fac);
@@ -448,7 +450,7 @@ function rtEdit(id) {
   $('rtDlgT').textContent = 'Return ' + r.awb;
   $('rtDlgB').innerHTML = `<div class="g2"><label>Channel<select id="rtEch">${RT_CH.map(c => `<option${r.ch === c ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
     <label>Return date<input id="rtEdate" type="date" required value="${esc(r.date)}" max="${esc(srvToday())}"${fix ? ' disabled' : ''}></label>
-    <label>Return type<select id="rtEtype">${rtOpt(RT_TYPE, r.type)}</select></label>
+    <label>Return type<select id="rtEtype"${fix ? ' disabled' : ''}>${rtOpt(RT_TYPE, r.type)}</select></label>
     <label>Condition<select id="rtEcond"${fix ? ' disabled' : ''}>${rtOpt(RT_COND, r.cond)}</select></label>
     <label>Order ID<input id="rtEorder" maxlength="80" value="${esc(r.order || '')}"></label>
     <label>${t ? 'SKU' : 'SKU or piece ID'}<input id="rtEsku" maxlength="60" list="dlSku" value="${esc(r.sku || '')}" placeholder="368_L"${fix ? ' disabled' : ''}></label>
@@ -459,13 +461,14 @@ function rtEdit(id) {
     <label>Note<input id="rtEnote" maxlength="300" value="${esc(r.note || '')}"></label></div>
     ${fix ? '' : `<p class="note" id="rtEstkN"${r.cond === 'worn' ? '' : ' hidden'}>Worn or tried: this piece is not added to stock here. It goes to Repacking and comes into stock when it is received back.</p>`}
     ${t ? `<p class="note">Stock entry ${esc(t.no)}: ${esc(rtStockTxt(r))}. To change the condition, SKU or date, change or cancel that entry in Stock → Sales returns.</p>` : ''}${rp ? `<p class="note">On repacking challan ${esc(rp.c.no)}: ${esc(rtStockTxt(r))}. Its condition, SKU and date cannot be changed here. The piece goes into stock when it is received back in the Repacking tab.</p>` : ''}`;
+  // F04-005: a Good return changed to Damaged or Wrong item gets "To raise" on screen; an explicit "No claim" is kept as chosen
+  if ($('rtEcond')) $('rtEcond').onchange = () => { const c = $('rtEcond').value; if (c !== 'good' && c !== 'worn' && r.cond === 'good' && !$('rtEclaim').value) $('rtEclaim').value = 'raise'; };
   $('rtDel').hidden = !admin; $('rtDlg').dataset.id = id; $('rtErr').textContent = ''; $('rtDlg').showModal();
 }
 $('rtForm').onsubmit = async e => {
   e.preventDefault(); const id = $('rtDlg').dataset.id, r = D.returns[id]; if (!r || rtBusy) return;
   if (!rtMay('e')) return $('rtErr').textContent = 'You have view-only access.'; /* R271 */
   const v = i => $(i).value.trim(), cond = v('rtEcond'), had = rtTxn(r); let claim = v('rtEclaim');
-  if (cond !== 'good' && cond !== 'worn' && !claim && r.cond === 'good') claim = 'raise';
   if (cond === 'good' && r.cond !== 'good' && claim === 'raise' && r.claim === 'raise' && !v('rtEticket')) claim = ''; // back to Good: the claim that was listed by itself goes away
   const doc = { ...strip(r), ch: v('rtEch'), date: v('rtEdate'), type: v('rtEtype'), cond, order: v('rtEorder'), sku: v('rtEsku'), claim, ticket: v('rtEticket'), note: v('rtEnote') };
   if ($('rtEamt')) { const a = $('rtEamt').value; if (a === '') delete doc.amt; else if (!(+a >= 0) || +a > 1e7) return $('rtErr').textContent = 'The amount must be a number from 0 to 10000000.'; else doc.amt = Math.round(+a * 100) / 100; } /* R271: no negative or unbounded claim amount */

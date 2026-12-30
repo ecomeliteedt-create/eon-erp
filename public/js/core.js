@@ -163,7 +163,8 @@ const saleCost = (t, i, l) => { const c = V.cogs && V.cogs[t.id + '|' + i]; retu
 /* A transfer between facilities: 'i' = different states (a supply, IGST), 'c' = same state under another GSTIN (CGST+SGST), '' = same state and same GSTIN (no GST). */
 // EON-F05-002: the state and GSTIN of each facility are stored on a transfer line when it is saved (line.trs); the split uses them, so a later
 // change of a facility in Settings does not re-tax an old transfer. A line saved before that is worked out from the facilities as before.
-const trStateOf = n => { const S = SET(); return { s: String(facInfo(n).state || S.state || '').trim().toLowerCase(), g: String(facInfo(n).gstin || S.gstin || '').trim().toUpperCase() }; };
+/* F05-003: a facility with no GSTIN of its own uses the company GSTIN only when it is in the company's state (the GSTIN's state code must match); elsewhere it has none. */
+const trStateOf = n => { const S = SET(), st = String(facInfo(n).state || S.state || '').trim().toLowerCase(), cs = String(S.state || '').trim().toLowerCase(), cg = String(S.gstin || '').trim().toUpperCase(), own = String(facInfo(n).gstin || '').trim().toUpperCase(); return { s: st, g: own || (cg && st && st === cs && (!GST_ST[S.state] || cg.slice(0, 2) === GST_ST[S.state]) ? cg : '') }; };
 const trSupply = (a, b, l) => { const v = l && l.trs, A = v ? { s: v.fs, g: v.fg } : trStateOf(a), B = v ? { s: v.ts, g: v.tg } : trStateOf(b); return A.s && B.s && A.s !== B.s ? 'i' : A.g && B.g && A.g !== B.g ? 'c' : ''; };
 /* Tax on transfer lines [{ pid, qty, rate, loc, to }]. The value on a transfer line is always before tax, whatever the sales "rates include GST" setting says. */
 const trTax = lines => { const o = { tx: 0, c: 0, i: 0, sup: 0, noVal: 0, g: new Set() }; (lines || []).forEach(l => { const k = trSupply(l.loc, l.to, l); if (!k) return; o.sup++; if (!(+l.rate > 0)) { o.noVal++; return; } const g = gstOf(D.products[l.pid], +l.rate, false), tx = Math.abs(+l.qty || 0) * +l.rate; o.g.add(g); o.tx += tx; if (k === 'i') o.i += tx * g / 100; else o.c += tx * g / 200; }); o.total = o.tx + 2 * o.c + o.i; return o; };
@@ -199,8 +200,14 @@ function derive() {
       if (t.type === 'conv') { const k2 = l.tpid + '|' + l.tsize, L = layers[k] = layers[k] || []; let need = q, v = 0; /* the cost layers (date + rate) go with the pieces */
         while (need > 0 && L.length) { const x = L[0], u = Math.min(x.q, need); x.q -= u; need -= u; v += u * x.r; addLayer(k2, x.d, u, x.r, true); if (x.q <= 0) L.shift(); }
         if (need > 0) { def[k] = (def[k] || 0) + need; addLayer(k2, t.date, need, last[k] || buy0()); v += need * (last[k] || buy0()); }
+        // F01-002: the moved pieces leave the old SKU's weighted-average pool at its average cost (as a sale does)
+        if (q > 0 && vm === 'wavg' && wq[k] > 0) { const a2 = wsum[k] / wq[k]; wsum[k] = (wsum[k] || 0) - a2 * q; wq[k] = (wq[k] || 0) - q; if (wq[k] <= 1e-9) { wsum[k] = 0; wq[k] = 0; } }
         if (!last[k2] && last[k]) last[k2] = last[k]; if (q > 0) { wsum[k2] = (wsum[k2] || 0) + v; wq[k2] = (wq[k2] || 0) + q; } cogs[t.id + '|' + i] = q ? v / q : 0; return; }
-      if (t.type === 'in') { const r = rates[i] || 0; if (r > 0) { wsum[k] = (wsum[k] || 0) + r * q; wq[k] = (wq[k] || 0) + q; last[k] = r; } if (net > 0) addLayer(k, t.date, net, r > 0 ? r : last[k] || buy0()); }
+      if (t.type === 'in') { const r = rates[i] || 0;
+        if (r > 0) { wsum[k] = (wsum[k] || 0) + r * q; wq[k] = (wq[k] || 0) + q; last[k] = r; }
+        // F01-003: a receipt with no rate goes into the layers at last rate (or buy price); the average must count it at that same cost
+        else if (net > 0) { const cr = last[k] || buy0(); wsum[k] = (wsum[k] || 0) + cr * net; wq[k] = (wq[k] || 0) + net; }
+        if (net > 0) addLayer(k, t.date, net, r > 0 ? r : last[k] || buy0()); }
       else if (net > 0) { const r = last[k] || buy0(); addLayer(k, t.date, net, r); cogs[t.id + '|' + i] = r; if (vm === 'wavg') { wsum[k] = (wsum[k] || 0) + r * net; wq[k] = (wq[k] || 0) + net; } }
       else if (net < 0) { const c = consume(k, -net), lr = last[k] || buy0();
         // the cost of what left, as it was on that day (profit does not move when buy prices change later)
@@ -343,8 +350,10 @@ async function pcAssign(type, out, old, src) {
       l.ser = keep; adds.push([l, miss]); need += miss;
     } else if (kind === 'rem' || kind === 'move') {
       const r = pcPick(avail, k + '|' + l.loc, want, sc.length ? sc : (oldSer[k] || []).filter(n => A(k + '|' + l.loc).includes(n)));
-      if (r.err) return r.err; if (r.got.length) l.ser = r.got; else delete l.ser;
-      if (kind === 'move') { const to = type === 'conv' ? l.tpid + '|' + l.tsize + '|' + l.loc : k + '|' + (type === 'dmg' ? DMG : l.to); r.got.forEach(n => A(to).push(n)); }
+      if (r.err) return r.err;
+      // F02-001: the server takes a line with no IDs or with exactly qty IDs. Fewer tagged pieces than qty: the line goes out untagged (not with a short list).
+      const whole = r.got.length > 0 && r.got.length === want; if (whole) l.ser = r.got; else delete l.ser;
+      if (kind === 'move') { const to = type === 'conv' ? l.tpid + '|' + l.tsize + '|' + l.loc : k + '|' + (type === 'dmg' ? DMG : l.to); (whole ? r.got : []).forEach(n => A(to).push(n)); }
     }
   }
   if (need > 0) { const fresh = await pcAlloc(need); let j = 0; adds.forEach(([l, n]) => { l.ser = l.ser.concat(fresh.slice(j, j + n)); j += n; }); }

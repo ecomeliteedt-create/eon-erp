@@ -25,6 +25,7 @@ const DMG = 'Damaged', TXN_TYPES = new Set(['in', 'out', 'sret', 'pret', 'tr', '
 const PBK = 10000; // PBKDF2 rounds on top of the PIN hash
 const COL_RE = /^[a-z]{1,20}$/, ID_RE = /^[\w.@+\-~]{1,200}$/;
 const MAX_DOC = 1_500_000, PAGE = 2000, USER_TTL = 5000;
+const WRITE_MAX = 8_000_000, ATT_PAGE_BYTES = 8_000_000; // F19-004: one save (not a bulk restore) is at most 8 MB before it is parsed
 const COOKIE = 'erp_s';
 // Sessions: signed out after 1 hour without a request and after 12 hours at most; "Keep me signed in": 30 days.
 // (SESSION_IDLE_S / SESSION_MAX_S / SESSION_KEEP_S, in seconds, may change these for testing.)
@@ -418,8 +419,13 @@ async function getDoc(u, env, col, id) {
 async function attPage(u, env, url) {
   if (u.level !== 'admin') return fail(403, 'permission_denied');
   const after = String(url.searchParams.get('after') || '');
-  const { results } = await env.DB.prepare("SELECT id, data FROM docs WHERE col='att' AND deleted=0 AND id > ? ORDER BY id LIMIT 100").bind(after).all();
-  return json({ docs: results.map(r => [r.id, JSON.parse(r.data)]), more: results.length === 100 });
+  // F19-005: a page holds at most about 8 MB of photos (at least one), so the Worker never loads 70 MB at once
+  const { results: meta } = await env.DB.prepare("SELECT id, length(data) AS n FROM docs WHERE col='att' AND deleted=0 AND id > ? ORDER BY id LIMIT 100").bind(after).all();
+  let sum = 0, cut = 0; for (const r of meta || []) { if (cut && sum + (+r.n || 0) > ATT_PAGE_BYTES) break; sum += +r.n || 0; cut++; }
+  if (!cut) return json({ docs: [], more: false });
+  const last = meta[cut - 1].id;
+  const { results } = await env.DB.prepare("SELECT id, data FROM docs WHERE col='att' AND deleted=0 AND id > ? AND id <= ? ORDER BY id").bind(after, last).all();
+  return json({ docs: results.map(r => [r.id, JSON.parse(r.data)]), more: cut < meta.length || meta.length === 100 });
 }
 
 // Two products may not share an item code. A product that already has its code keeps
@@ -811,11 +817,21 @@ function linesBad(lines, signed) {
 }
 
 // A product must have an item code and a list of sizes: one broken product would stop the app on every device.
-function prodBad(d) {
+// F01-004: prices, GST % and re-order level are checked too (the same rules as the browser). Only what this save changes is checked.
+const GST_SLABS = [0, 0.1, 0.25, 1.5, 3, 5, 6, 7.5, 12, 18, 28, 40];
+const pPriceBad = v => v != null && (typeof v !== 'number' || !isFinite(v) || v < 0 || v > 1e7);
+function prodBad(d, was) {
   if (!String(d.code == null ? '' : d.code).trim()) return 'A product needs an item code';
   if (/[\s_]/.test(String(d.code).trim())) return 'Item code cannot contain spaces or “_”';
   if (!Array.isArray(d.sizes) || !d.sizes.length || d.sizes.length > 60 || d.sizes.some(z => (typeof z !== 'string' && typeof z !== 'number') || !String(z).trim())) return 'A product needs 1 to 60 sizes';
   if (new Set(d.sizes.map(z => String(z).trim().toLowerCase())).size !== d.sizes.length) return 'A size is listed twice';
+  const w = was && typeof was === 'object' ? was : {}, sale = d.sale && typeof d.sale === 'object' ? d.sale : {}, mrp = d.mrp && typeof d.mrp === 'object' ? d.mrp : {};
+  const wsale = w.sale && typeof w.sale === 'object' ? w.sale : {}, wmrp = w.mrp && typeof w.mrp === 'object' ? w.mrp : {};
+  for (const s of Object.keys(sale)) if (sale[s] !== wsale[s] && pPriceBad(sale[s])) return 'Size ' + s + ': a price cannot be below 0, and must be a number up to 10000000.';
+  for (const s of Object.keys(mrp)) if (mrp[s] !== wmrp[s] && pPriceBad(mrp[s])) return 'Size ' + s + ': a price cannot be below 0, and must be a number up to 10000000.';
+  for (const s of Object.keys(sale)) { const mr = mrp[s]; if ((sale[s] !== wsale[s] || mr !== wmrp[s]) && typeof mr === 'number' && mr > 0 && +sale[s] > mr) return 'Size ' + s + ': sale price is above MRP.'; }
+  if (d.gst != null && d.gst !== '' && d.gst !== w.gst && !GST_SLABS.includes(+d.gst)) return 'GST % must be a GST slab: 0, 0.1, 0.25, 1.5, 3, 5, 6, 7.5, 12, 18, 28 or 40.';
+  if (d.reorder != null && d.reorder !== '' && d.reorder !== w.reorder && !(Number.isInteger(+d.reorder) && +d.reorder >= 0 && +d.reorder <= 100000)) return 'Re-order level must be between 0 and 100000.';
   return null;
 }
 
@@ -953,10 +969,16 @@ async function opsPin(u, env, request) {
   return write(u, env, req);
 }
 async function write(u, env, request) {
-  let body; try { body = await request.json(); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
+  // F19-004: the size is checked before parsing. An admin's bulk restore (rows of photos) is not capped; it is checked below if it is not bulk.
+  const capped = u.level !== 'admin', cl = +request.headers.get('content-length') || 0;
+  if (capped && cl > WRITE_MAX) return fail(413, 'too_large', 'The save is too large. Save fewer records at a time.');
+  let text = ''; try { text = await request.text(); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
+  if (capped && text.length > WRITE_MAX) return fail(413, 'too_large', 'The save is too large. Save fewer records at a time.');
+  let body; try { body = JSON.parse(text); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
   const ops = Array.isArray(body && body.ops) ? body.ops : null;
   if (!ops || !ops.length || ops.length > 500) return fail(400, 'invalid_argument', 'Send 1 to 500 changes');
   const bulk = !!body.bulk && u.level === 'admin'; // restore / wipe: rows come in any order
+  if (!bulk && text.length > WRITE_MAX) return fail(413, 'too_large', 'The save is too large. Save fewer records at a time.');
   const now = Date.now(), stmts = [], money = u.level === 'admin' || !!u.X.money;
   // T57: a save sent again with the same request id (the first answer was lost) is answered as saved, not saved twice.
   const rid = !bulk && typeof body.rid === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(body.rid) ? u.id + ':' + body.rid : null;
@@ -984,6 +1006,7 @@ async function write(u, env, request) {
   if (ops.some(o => ['txns', 'txnprice', 'po', 'so', 'pay', 'storemv', 'returns', 'repack', 'inv', 'edp'].includes(o.col))) keys.add('settings|main'); // po/so: the facility list (T31)
   ops.forEach(o => { if (o.col === 'repack' && !o.del && Array.isArray(o.data.lines)) o.data.lines.slice(0, 200).forEach(l => { if (l && typeof l.rid === 'string' && ID_RE.test(l.rid)) keys.add('returns|' + l.rid); }); }); // the return parcels of a repacking challan
   ops.forEach(o => { if (o.col === 'storemv' && !o.del && typeof o.data.item === 'string' && ID_RE.test(o.data.item)) keys.add('store|' + o.data.item); }); // b1.9: the item of a store entry
+  ops.forEach(o => { if (o.col === 'returns' && !o.del && o.data && typeof o.data.txn === 'string' && ID_RE.test(o.data.txn)) keys.add('txns|' + o.data.txn); }); // F04-002: the stock entry of a return
   if (!money) ops.forEach(o => { if ((o.col === 'txns' || o.col === 'so') && !o.del && Array.isArray(o.data.lines)) o.data.lines.forEach(l => { if (typeof l.pid === 'string' && ID_RE.test(l.pid)) keys.add('products|' + l.pid); }); }); // sale prices for the lines below
   const old = {};
   { const { results } = await env.DB.prepare("SELECT d.col, d.id, d.data, d.deleted, d.at FROM json_each(?) k JOIN docs d ON d.col = substr(k.value, 1, instr(k.value, '|') - 1) AND d.id = substr(k.value, instr(k.value, '|') + 1)").bind(JSON.stringify([...keys])).all();
@@ -1147,15 +1170,18 @@ async function write(u, env, request) {
       const low = Object.keys(done).find(k => done[k] > 0 && (now2[k] || 0) < done[k] && (now2[k] || 0) < (wasQ[k] || 0));
       if (low) return fail(400, 'invalid_argument', 'order_below_done: ' + done[low] + ' piece(s) of an item are already ' + (col === 'po' ? 'received' : 'dispatched') + ' on this order. The ordered quantity cannot be less than that.');
     }
-    if (col === 'products') { const bad = prodBad(d); if (bad) return fail(400, 'invalid_argument', bad); }
+    if (col === 'products') { const bad = prodBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'products' && !bulk && was) { const gone = (was.sizes || []).map(String).filter(x => !(d.sizes || []).map(String).includes(x)); if (gone.length) { const bad = await sizeInUse(env, o.id, gone); if (bad) return fail(400, 'invalid_argument', bad); } } // EON-F01-001
     if ((col === 'po' || col === 'so') && (!was || JSON.stringify(was.lines) !== JSON.stringify(d.lines))) { const bad = linesBad(d.lines, false); if (bad) return fail(400, 'invalid_argument', bad); }
     if ((col === 'po' || col === 'so') && (!was || was.no !== d.no || was.date !== d.date)) { const bad = orderBad(d); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'pay' && !bulk) { const bad = payBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'storemv' && !bulk) { let bad = storeMvBad(d);
-      if (!bad && !was) bad = !(O('store|' + d.item) || ops.some(x => x.col === 'store' && !x.del && x.id === d.item)) ? 'Choose the store item' : !dateOk(d.date) ? 'Enter the date' : null; // b1.9
+      // F01-005: the item and the date are checked on an edit too, when either one changes (an unchanged value is not re-checked)
+      const itemNew = !was || was.item !== d.item, dateNew = !was || was.date !== d.date;
+      if (!bad && itemNew) bad = !(O('store|' + d.item) || ops.some(x => x.col === 'store' && !x.del && x.id === d.item)) ? 'Choose the store item' : null; // b1.9
+      if (!bad && dateNew && !dateOk(d.date)) bad = 'Enter the date';
       // R187: no new movement on a store item that was removed (active false)
-      if (!bad && !was) { const si = (ops.find(x => x.col === 'store' && !x.del && x.id === d.item) || {}).data || O('store|' + d.item) || {}; if (si.active === false) bad = 'This store item was removed. Choose another item.'; }
+      if (!bad && itemNew) { const si = (ops.find(x => x.col === 'store' && !x.del && x.id === d.item) || {}).data || O('store|' + d.item) || {}; if (si.active === false) bad = 'This store item was removed. Choose another item.'; }
       if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'store' && !bulk) { const bad = storeBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'store' && !bulk && d.active !== false && (!was || normItem(was.name) !== normItem(d.name))) { // batch 2 bug 81: checked on the server too, not only in the browser
@@ -1165,6 +1191,9 @@ async function write(u, env, request) {
     }
     if (!bulk && (col === 'po' || col === 'so')) { const bad = orderFieldsBad(d, was, (O('settings|main') || {}).facs); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'returns') { const bad = returnBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
+    // F04-002: a parcel that is already in stock keeps its type; Wrong RTO / RTO needs its stock entry cancelled first
+    if (col === 'returns' && !bulk && was && was.type !== d.type && (d.type === 'wrong' || d.type === 'rto') && was.txn) { const tx = O('txns|' + was.txn);
+      if (tx && tx.type === 'sret' && (liveT(tx) || tx.status === 'pending')) return fail(400, 'invalid_argument', 'This parcel is already in stock. Cancel its stock entry before you change the return type to ' + (d.type === 'wrong' ? 'Wrong RTO' : 'RTO') + '.'); }
     if (col === 'repack' && !bulk) { const S0 = O('settings|main') || {}; const bad = repackBad(d, was, { today: new Date(now + 19800000).toISOString().slice(0, 10), facs: S0.facs, lockDate: String(S0.lockDate || ''), admin: u.level === 'admin', ret: id => O('returns|' + id), uid: u.id, now }); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'edp' && !bulk) { const bad = edpBad(d, o.id) || (u.level !== 'admin' && (!was || was.date !== d.date) && d.date > new Date(now + 19800000).toISOString().slice(0, 10) ? 'The date is in the future' : null); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'att' && EDP_ATT.test(o.id) && !bulk) { // a photo of an EDP report: a small picture, and its report is saved (or is in this save) and lists it
@@ -2979,7 +3008,8 @@ export async function onRequest(context) {
       // one batch: take the lock if it is free, and record the owner only if this call holds it (its expiry is the token)
       const expiry = now + ms;
       const [, owner] = await env.DB.batch([
-        env.DB.prepare("INSERT INTO counters (k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE counters.v < ?3").bind('lock:' + k, expiry, now),
+        // F19-002: the same person asking again (lockop = who) extends the lock it holds
+        env.DB.prepare("INSERT INTO counters (k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE counters.v < ?3 OR (SELECT v FROM counters WHERE k = ?4) = ?5").bind('lock:' + k, expiry, now, 'lockop:' + k, who),
         env.DB.prepare("INSERT INTO counters (k, v) SELECT 'lockop:' || ?1, ?2 WHERE (SELECT v FROM counters WHERE k = 'lock:' || ?1) = ?3 ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(k, who, expiry)]);
       const held = (await env.DB.prepare("SELECT v FROM counters WHERE k = ?").bind('lock:' + k).first());
       return json({ ok: !!held && held.v === expiry });

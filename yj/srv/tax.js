@@ -76,7 +76,7 @@ async function salesDocs(c, from, to) {
   // a credit note with no lines of its own (old rate-difference notes) takes the rate mix of its invoice
   const cnNoLine = cns.filter(n => n.invoice_id && !clines.some(l => l.cn_id === n.id)).map(n => n.invoice_id).filter(id => !invLines.has(id));
   const refLines = new Map(invLines);
-  if (cnNoLine.length) for (const l of await allIn(db, 'SELECT invoice_id, gst_bp, amount FROM yj_invoice_lines WHERE invoice_id IN (??)', cnNoLine)) { if (!refLines.has(l.invoice_id)) refLines.set(l.invoice_id, []); refLines.get(l.invoice_id).push(l); }
+  if (cnNoLine.length) for (const l of await allIn(db, 'SELECT invoice_id, hsn, gst_bp, amount FROM yj_invoice_lines WHERE invoice_id IN (??)', cnNoLine)) { if (!refLines.has(l.invoice_id)) refLines.set(l.invoice_id, []); refLines.get(l.invoice_id).push(l); }
   for (const i of invs) {
     const p = pm.get(i.customer_id) || {};
     i.rates = rateLines((invLines.get(i.id) || []).map(l => ({ gst_bp: l.gst_bp, w: l.amount })), i);
@@ -97,6 +97,9 @@ async function salesDocs(c, from, to) {
     const ls = cnLines.get(n.id) || [], w = ls.map(l => l.amount), wr = ls.map(l => l.amount * (l.gst_bp | 0)), tw = wr.some(x => x) ? wr : w;   // tax follows amount x rate
     const cg = allocate(n.cgst, tw), sg = allocate(n.sgst, tw), ig = allocate(n.igst, tw), tx = allocate(n.taxable, w);
     ls.forEach((l, k) => hsnLines.push({ hsn: l.hsn || '', gst_bp: l.gst_bp, mtr: l.mtr, taxable: tx[k], cgst: cg[k], sgst: sg[k], igst: ig[k], sign: -1 }));
+    // F03-003: a note with no lines of its own (old rate-difference note) takes one HSN line per rate of its invoice, so the HSN table adds up to the GSTR-1 totals
+    if (!ls.length) for (const r of n.rates) { const hsn = ((refLines.get(n.invoice_id) || []).find(l => l.hsn && (l.gst_bp | 0) === (r.gst_bp | 0)) || {}).hsn || '';
+      hsnLines.push({ hsn, gst_bp: r.gst_bp, mtr: 0, taxable: r.taxable, cgst: r.cgst, sgst: r.sgst, igst: r.igst, sign: -1 }); }
   }
   // interest debit notes: no HSN (not in the HSN table)
   const noteTax = await interestNoteTax(db, notes);
@@ -226,8 +229,14 @@ async function gstr1Json(c) {
   const cdn = new Map();
   for (const d of g.notes.filter(x => isNote(x) && x.gstin)) { if (!cdn.has(d.gstin)) cdn.set(d.gstin, []); cdn.get(d.gstin).push({ nt_num: d.no, nt_dt: dmy(d.date), ntty: ntty(d), val: rup(d.total), pos: posOf(d), rchrg: 'N', inv_typ: 'R', ...(d.kind === 'Credit Note' ? { inum: d.ref || '' } : {}), itms: itmsOf(d) }); }
   // B2C (no GSTIN): invoices summed by place of supply and rate; notes to B2C listed one by one
+  // F03-001: a B2C invoice over Rs 2,50,000 (value with GST) to another state is B2CL: one entry per invoice, IGST only
+  const b2clOk = d => posOf(d) !== String(co.state_code || '24') && d.total > 25000000;
+  const b2clMap = new Map();
+  for (const d of g.b2c.filter(b2clOk)) { const pos = posOf(d); if (!b2clMap.has(pos)) b2clMap.set(pos, []);
+    b2clMap.get(pos).push({ inum: d.no, idt: dmy(d.date), val: rup(d.total), itms: d.rates.map(r => ({ num: r.gst_bp + 1, itm_det: { rt: r.gst_bp / 100, txval: rup(r.taxable), iamt: rup(r.igst), csamt: 0 } })) }); }
+  const b2cl = [...b2clMap].map(([pos, inv]) => ({ pos, inv }));
   const b2csMap = new Map();
-  for (const d of g.b2c) for (const r of d.rates) {
+  for (const d of g.b2c) if (!b2clOk(d)) for (const r of d.rates) {
     const pos = posOf(d), rt = r.gst_bp / 100, k = pos + '|' + rt;
     const e = b2csMap.get(k) || { sply_ty: pos === (co.state_code || '24') ? 'INTRA' : 'INTER', typ: 'OE', pos, rt, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
     e.txval += r.taxable; e.iamt += r.igst; e.camt += r.cgst; e.samt += r.sgst; b2csMap.set(k, e);
@@ -238,6 +247,7 @@ async function gstr1Json(c) {
     gstin: co.gstin || '', period: g.to.slice(5, 7) + g.to.slice(0, 4), note: 'Upload layout for manual filing. Check on the GST portal before you file.',
     gstr1: {
       b2b: [...byCtin].map(([ctin, inv]) => ({ ctin, inv })),
+      b2cl,
       b2cs,
       cdnr: [...cdn].map(([ctin, nt]) => ({ ctin, nt })),
       cdnur,

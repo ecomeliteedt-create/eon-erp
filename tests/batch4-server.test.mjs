@@ -30,7 +30,9 @@ await test('R84: a lock held by one user is refused to the next, and the holder 
   const a = await base();
   const first = await a.call('POST', 'lock', { k: 'tags', ms: 300000 }, 'st2');
   eq(first.body.ok, true, 'first taker gets the lock');
-  const second = await a.call('POST', 'lock', { k: 'tags', ms: 300000 }, 'st2');
+  // F19-002: the holder asking again is not "the next" person; the second caller here is another stock user
+  a.seed('ops', 'st3', { name: 'Stock Three', role: 'stockrole' });
+  const second = await a.call('POST', 'lock', { k: 'tags', ms: 300000 }, 'st3');
   eq(second.body.ok, false, 'second caller is refused while held');
   const owner = a.DB.raw.prepare("SELECT v FROM counters WHERE k = 'lockop:tags'").get();
   ok(owner && owner.v > 0, 'owner recorded in the same batch');
