@@ -6,6 +6,8 @@
   'use strict';
   const YJ = window.YJ, { esc } = YJ, C = YJ.calc;
   const money = p => YJ.rs(p || 0);
+  // HUNT-YJS-01: the GST of a preview follows the save: IGST when the party is of another state (the server's rule)
+  const interOf = pid => { const p = YJ.party(pid) || {}, co = (YJ.boot && YJ.boot.company) || {}, to = p.state_code || C.stateOfGstin(p.gstin), from = co.state_code; return !!to && !!from && String(from).padStart(2, '0') !== String(to).padStart(2, '0'); };
   const KIND = { grey_return: 'Damage / return', rate_diff: 'Rate difference', short: 'Short', mill_shortage: 'Mill shortage', job_shortage: 'Jobber shortage', quality: 'Quality claim' };
   const WEAVER_KINDS = ['grey_return', 'rate_diff', 'short'];
   const RED = 'color:var(--red);font-weight:600';
@@ -178,7 +180,7 @@
     const rows = $$('[data-pblots] tr', d).filter(r => r.dataset.w === w && $('[name=pick]', r).checked);
     const billH = rows.reduce((s, r) => s + (C.toMtr($('[name=mtr]', r).value) || 0), 0), inwH = rows.reduce((s, r) => s + (+r.dataset.inw || 0), 0);
     const rateP = C.toPaise(($('[name=rate]', d) || {}).value || '') || 0, taxable = C.amt(billH, rateP), bp = C.toBp(($('[name=gst_bp]', d) || {}).value || '5') || 0;
-    const gst = C.gstTotal(taxable, bp), ro = C.toPaise(($('[name=round_off]', d) || {}).value || '') || 0;
+    const gst = C.gstTotal(taxable, bp, interOf(w)), ro = C.toPaise(($('[name=round_off]', d) || {}).value || '') || 0;
     return { w, rows, billH, inwH, rateP, taxable, gst, ro, bill: taxable + gst + ro, mtrDiff: rows.length && billH !== inwH };
   }
   function recalc(d, list) {
@@ -396,7 +398,7 @@
       picks.forEach(r => { const m = short ? (C.toMtr($('[name=short]', r).value) || 0) : +r.dataset.mtr; mtr += m; amount += C.amt(m, rate); });
     } else { mtr = C.toMtr(d.querySelector('[name=mtr]').value) || 0; amount = C.toPaise(d.querySelector('[name=amount]').value) || 0; }
     if (k === 'rate_diff' && !picks.length) amount = C.amt(mtr, rate);
-    const gst = C.gstTotal(amount, gstBp), tot = amount + gst;
+    const gst = C.gstTotal(amount, gstBp, interOf(d.querySelector('[name=party_id]').value)), tot = amount + gst;
     const o = d.querySelector('[data-dntot]');
     if (o) o.innerHTML = `<span>Mtr <b>${YJ.mtr(mtr)}</b></span> <span>Amount Rs <b>${money(amount)}</b></span> <span>GST Rs <b>${money(gst)}</b></span> <span>Total Rs <b>${money(tot)}</b></span>`;
   }

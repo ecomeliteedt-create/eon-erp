@@ -148,7 +148,10 @@
     if (qPick && qNow !== d.dataset.q0) { d.dataset.q0 = qNow; const h = $('[data-hsn]', d), g = $('[data-gstp]', d); if (h) h.value = qPick.hsn || ''; if (g) g.value = YJ.pct(qPick.gst_bp); }
     const rateEl = $('[name=rate]', d); if (!rateEl) return;
     const rate = C.toPaise(rateEl.value) || 0, q = qualityOf($('[name=quality_id]', d).value);
-    const gstBp = q ? q.gst_bp : 500, taxable = C.amt(tot, rate), gst = C.gstTotal(taxable, gstBp);
+    // HUNT-YJS-01: IGST when the weaver is of another state (the same split the save makes)
+    const wid = ($('[name=weaver_id]', d) || {}).value, wp = YJ.party(wid) || {}, wco = (YJ.boot && YJ.boot.company) || {}, wto = wp.state_code || C.stateOfGstin(wp.gstin);
+    const inter = !!wto && !!wco.state_code && String(wco.state_code).padStart(2, '0') !== String(wto).padStart(2, '0');
+    const gstBp = q ? q.gst_bp : 500, taxable = C.amt(tot, rate), gst = C.gstTotal(taxable, gstBp, inter);
     const rf = $('[name=round_off]', d), round = rf ? (C.toPaise(rf.value) || 0) : 0;
     const billRecv = ($('[name=bill_status]', d) || {}).value === 'received';
     const invd = $('[name=bill_date]', d).value, days = parseInt($('[name=credit_days]', d).value || '0', 10) || 0;
