@@ -248,7 +248,9 @@ function drawCount() {
   cSumUpdate();
 }
 $('cBody').addEventListener('click', e => { if (e.target.id === 'cMore') { cLim += 200; drawCount(); } });
-$('cFac').onchange = () => { CNT.got = {}; CNT.ids = {}; drawCount(); }; $('cQ').oninput = drawCount; $('cOnly').onchange = drawCount;
+// F07-005: changing the facility drops the counted numbers, so it asks first (as Close does); a cancel puts the old facility back
+$('cFac').onfocus = () => { $('cFac').dataset.prev = $('cFac').value; };
+$('cFac').onchange = async () => { const prev = $('cFac').dataset.prev || ''; if (Object.keys(CNT.got).length && !(await confirm2('Change facility?', 'The counted numbers and piece IDs will be lost.', 'Change facility'))) { $('cFac').value = prev; return; } CNT.got = {}; CNT.ids = {}; $('cFac').dataset.prev = $('cFac').value; drawCount(); }; $('cQ').oninput = drawCount; $('cOnly').onchange = drawCount;
 $('cBody').addEventListener('change', e => { const k = e.target.dataset.ck; if (!k) return; if (e.target.value === '') { delete CNT.got[k]; Object.keys(CNT.ids || {}).forEach(n => { if (CNT.ids[n] === k) delete CNT.ids[n]; }); } else { CNT.got[k] = Math.max(0, parseInt(e.target.value) || 0); // T72: a typed count keeps only as many scanned IDs as it has pieces
     const ids = Object.keys(CNT.ids || {}).filter(n => CNT.ids[n] === k); ids.slice(CNT.got[k]).forEach(n => delete CNT.ids[n]); } cRowUpdate(e.target, k); cSumUpdate(); });
 // A scanned SKU barcode or piece-ID label counts one piece of that SKU.
@@ -278,6 +280,8 @@ $('cGo').onclick = async () => {
   if ($('cGo').disabled) return; // pressed twice: post only once
   const f = $('cFac').value, lines = Object.entries(CNT.got).map(([k, g]) => { const [pid, size] = k.split('|'); return { pid, size, qty: g - (V.stock[k + '|' + f] || 0), loc: f }; }).filter(l => l.qty).map(l => ({ ...l, ...countIds(l, f) }));
   if (!lines.length) return $('cErr').textContent = 'No differences to post.';
+  // F07-004: the server takes at most 3000 lines in one entry; say so here instead of refusing after the save
+  if (lines.length > 3000) return $('cErr').textContent = `Count is too large: ${num(lines.length)} SKUs differ, and one count can post at most 3000. Post it in parts: count some shelves, post, then count the rest.`;
   $('cGo').disabled = true;
   const r = await saveEntry({ type: 'adj', lines: lines.map(l => ({ ...l, code: skuCode(D.products[l.pid], l.size) })), no: nextNo('adj', srvToday()), date: srvToday(), reason: 'Physical count', note: `Physical count at ${f}` }).catch(x => failMsg(x));
   if (typeof r === 'string') { $('cGo').disabled = false; return $('cErr').textContent = r; }
@@ -745,7 +749,7 @@ $('bImgs').onchange = async () => {
     else if (/^image\//.test(f.type) || /\.(jpe?g|png|webp|gif)$/i.test(f.name)) bPics.set(picKey(f.name), f); }
   $('bPhN').textContent = `✓ ${bPics.size} photo${bPics.size === 1 ? '' : 's'}`; planBulk(); };
 $('bCancel').onclick = () => $('bDlg').close();
-$('bGo').onclick = async () => { let n = 0, dupSkip = 0; const todo = bulk.filter(g => g.act !== 'skip'), d = srvToday(), usedNo = new Set();
+$('bGo').onclick = async () => { let n = 0, dupSkip = 0, lastOk = ''; /* F07-003: the last item code saved, named when the import stops */ const todo = bulk.filter(g => g.act !== 'skip'), d = srvToday(), usedNo = new Set();
   // rights are checked before anything is sent (was: the server refused a whole part of up to 40 products)
   if (todo.some(g => g.act === 'new') && !canS('catalog', 'a')) return $('bErr').textContent = 'You do not have permission to add products.';
   if (todo.some(g => g.act === 'update') && !canS('catalog', 'e')) return $('bErr').textContent = 'Changing products that already exist needs the Products: Edit right. Untick “Update”, or ask the admin.';
@@ -778,11 +782,11 @@ $('bGo').onclick = async () => { let n = 0, dupSkip = 0; const todo = bulk.filte
         opn.forEach(([lines, rates, ops]) => { const tid = uid('t'); ops.push(['txns', tid, { type: 'in', status: SET().approval && !admin ? 'pending' : 'ok', no: opnNo(), date: d, party: 'Opening stock', ref: 'Bulk upload', note: '', lines, by: me, op: opNow() ? sess.id : null, at: Date.now() }]);
           if (seeMoney) ops.push(['txnprice', tid, { rates, extra: 0 }]); }); }
       const ops = grps.flat();
-      try { await putMany(ops); }
-      catch (x) { if (/duplicate_code/.test(String(x && x.message || x)) && grps.length > 1) { for (const o of grps) { if (!o.length) continue; try { await putMany(o); } catch (y) { if (/duplicate_code/.test(String(y && y.message || y))) dupSkip++; else throw y; } } } else { n -= part.length; throw x; } }
+      try { await putMany(ops); part.forEach((g, i) => { if (grps[i].length) lastOk = String(g.code || ''); }); }
+      catch (x) { if (/duplicate_code/.test(String(x && x.message || x)) && grps.length > 1) { for (let i = 0; i < grps.length; i++) { const o = grps[i]; if (!o.length) continue; try { await putMany(o); lastOk = String(part[i].code || ''); } catch (y) { if (/duplicate_code/.test(String(y && y.message || y))) dupSkip++; else { n -= part.length - i; /* the groups from this one on are not saved */ throw y; } } } } else { n -= part.length; throw x; } }
       $('bTxt').textContent = `Importing… ${n} of ${todo.length}`; }
     logIt(`Bulk import: ${n} products${bFileName ? ' from ' + bFileName : ''}`); $('bDlg').close(); toast(`${n - dupSkip} ${n - dupSkip === 1 ? 'product' : 'products'} imported` + (dupSkip ? ` · ${dupSkip} skipped: item code already exists` : ''));
-  } catch (e) { $('bErr').textContent = `${n} done, then stopped: ` + failMsg(e); $('bGo').disabled = false; } };
+  } catch (e) { $('bErr').textContent = `${n} done, then stopped: ` + failMsg(e) + (lastOk ? ` Last item saved: ${lastOk}. Re-run the same file to finish: new items already saved are skipped.` : ''); $('bGo').disabled = false; } };
 $('wipe').onclick = async () => { if (!(await confirm2('Delete ALL data?', 'Every product, price, challan, order, piece ID, bill photo, payment and store record will be removed for everyone. Download a backup first (Admin Panel). This cannot be undone.', 'Delete everything'))) return;
   // in big batches (200 per request), piece IDs and bill photos too
   window.cfBulk = true;
