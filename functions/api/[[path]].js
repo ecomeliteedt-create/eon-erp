@@ -608,14 +608,18 @@ function orderFieldsBad(d, was, F0) { // purchase and sales orders: date, due da
   if (Array.isArray(d.facs) && Array.isArray(F0) && F0.length) { const bad = d.facs.find(f => !F0.includes(f)); if (bad != null) return 'Facility ' + bad + ' is not in your list. Choose one from the list.'; }
   return null;
 }
-function returnBad(d, was) {
+// F04-006: c = { today (India's date), minDate (the back-date limit for staff, or ''), money (may see money) }. Checked when the date or claim changes.
+function returnBad(d, was, c = {}) {
   const t = (v, n) => v == null || (typeof v === 'string' && v.length <= n);
   if (typeof d.awb !== 'string' || !/^[A-Za-z0-9_\-]{4,40}$/.test(d.awb)) return 'AWB / tracking number: 4 to 40 letters or digits';
   if (!RET_CH.has(d.ch)) return 'Choose the channel';
   if (d.type !== 'cr' && d.type !== 'rto' && d.type !== 'wrong') return 'Choose customer return, RTO or Wrong RTO';
   if (!['good', 'worn', 'dmg', 'wrong'].includes(d.cond)) return 'Choose the condition';
   if (typeof d.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d.date) || (!(was && was.date === d.date) && !dateOk(d.date))) return 'Wrong date';
+  if ((!was || was.date !== d.date) && c.today && d.date > c.today) return 'Choose a return date, not after today.';
+  if ((!was || was.date !== d.date) && c.minDate && d.date < c.minDate) return 'You can enter dates up to ' + c.backDays + ' day(s) back only. Ask an admin for older entries.';
   if (!RET_CLAIM.has(d.claim || '')) return 'Unknown claim status';
+  if (c.today && d.claim === 'paid' && (!was || was.claim !== 'paid') && (!c.money || !(d.amt > 0))) return 'Write the amount that was paid. Only a user who can see money can mark a claim as paid.';
   if (d.amt != null && (typeof d.amt !== 'number' || !isFinite(d.amt) || d.amt < 0 || d.amt > 1e7)) return 'Claim amount must be 0 or more';
   if (!t(d.order, 80) || !t(d.sku, 60) || !t(d.ticket, 40) || !t(d.note, 300) || !t(d.byName, 80) || !t(d.txn, 40)) return 'Text is too long';
   if (d.pc != null && !(Number.isInteger(d.pc) && d.pc > 0 && d.pc < 1e9)) return 'Wrong piece ID';
@@ -931,6 +935,8 @@ async function opsPin(u, env, request) {
   const req = new Request(request.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: [{ col: 'ops', id, data: d }] }) });
   return write(u, env, req);
 }
+// The records a save answers with (the server may have filled in who / status / rates): used by write() and its replay.
+const SAVED_COLS = ['txns', 'po', 'so', 'pay', 'log', 'storemv', 'inv', 'returns', 'repack', 'edp'];
 async function write(u, env, request) {
   let body; try { body = await request.json(); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
   const ops = Array.isArray(body && body.ops) ? body.ops : null;
@@ -939,7 +945,17 @@ async function write(u, env, request) {
   const now = Date.now(), stmts = [], money = u.level === 'admin' || !!u.X.money;
   // T57: a save sent again with the same request id (the first answer was lost) is answered as saved, not saved twice.
   const rid = !bulk && typeof body.rid === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(body.rid) ? u.id + ':' + body.rid : null;
-  const replay = async at => json({ ok: true, seq: ((await env.DB.prepare('SELECT COALESCE(MAX(seq),0) AS m FROM docs').first()) || {}).m || 0, at, saved: [] });
+  // F19-003: a replay answers with the records as they are stored now (the same ones the first try returned), so the device does not keep its own copy.
+  const replay = async at => {
+    const saved = [];
+    for (const o of ops) {
+      if (!o || typeof o !== 'object' || o.del || !COL_RE.test(String(o.col || '')) || !ID_RE.test(String(o.id || '')) || !canWrite(u, o.col, o.id)) continue;
+      if (!SAVED_COLS.includes(o.col) && !(o.col === 'txnprice' && money)) continue;
+      const r = await env.DB.prepare('SELECT data FROM docs WHERE col = ? AND id = ? AND deleted = 0').bind(o.col, String(o.id)).first();
+      if (r && r.data) saved.push([o.col, String(o.id), money ? JSON.parse(r.data) : JSON.parse(hideMoney(o.col, r.data, u))]);
+    }
+    return json({ ok: true, seq: ((await env.DB.prepare('SELECT COALESCE(MAX(seq),0) AS m FROM docs').first()) || {}).m || 0, at, saved });
+  };
   if (rid) { const w = await env.DB.prepare('SELECT at FROM write_ids WHERE id = ?').bind(rid).first(); if (w) return replay(w.at); }
   for (const o of ops) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return fail(400, 'invalid_argument', 'Bad change');
@@ -1129,7 +1145,10 @@ async function write(u, env, request) {
       if (taken) return fail(400, 'invalid_argument', 'A store item named ' + d.name + ' already exists');
     }
     if (!bulk && (col === 'po' || col === 'so')) { const bad = orderFieldsBad(d, was, (O('settings|main') || {}).facs); if (bad) return fail(400, 'invalid_argument', bad); }
-    if (col === 'returns') { const bad = returnBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
+    if (col === 'returns') { // F04-006: the same date and claim rules as the app (future date, back-date limit for staff, paid needs an amount); a restore (bulk) keeps old rows
+      const S1 = O('settings|main') || {}, bd1 = Math.floor(+S1.backDays) || 0, today1 = new Date(now + 19800000).toISOString().slice(0, 10);
+      const bad = returnBad(d, was, bulk ? {} : { today: today1, money, backDays: bd1, minDate: bd1 > 0 && u.level !== 'admin' ? new Date(now + 19800000 - (bd1 + 1) * 86400000).toISOString().slice(0, 10) : '' });
+      if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'repack' && !bulk) { const S0 = O('settings|main') || {}; const bad = repackBad(d, was, { today: new Date(now + 19800000).toISOString().slice(0, 10), facs: S0.facs, lockDate: String(S0.lockDate || ''), admin: u.level === 'admin', ret: id => O('returns|' + id), uid: u.id, now }); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'edp' && !bulk) { const bad = edpBad(d, o.id) || (u.level !== 'admin' && (!was || was.date !== d.date) && d.date > new Date(now + 19800000).toISOString().slice(0, 10) ? 'The date is in the future' : null); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'att' && EDP_ATT.test(o.id) && !bulk) { // a photo of an EDP report: a small picture, and its report is saved (or is in this save) and lists it
@@ -1306,7 +1325,7 @@ async function write(u, env, request) {
     return json({ error: { code: 'aborted', message: 'Someone else saved at the same moment. Close it, open it again and redo your change.' } }, 409);
   }
   // the records as saved (the server may have filled in who / status / rates), so the device shows the same
-  const saved = ops.filter(o => !o.del && ['txns', 'po', 'so', 'pay', 'log', 'storemv', 'inv', 'returns', 'repack', 'edp'].concat(money ? ['txnprice'] : []).includes(o.col)).map(o => [o.col, o.id, money ? o.data : JSON.parse(hideMoney(o.col, JSON.stringify(o.data), u))]); // b1.2: no rates back to a user without "see prices"
+  const saved = ops.filter(o => !o.del && SAVED_COLS.concat(money ? ['txnprice'] : []).includes(o.col)).map(o => [o.col, o.id, money ? o.data : JSON.parse(hideMoney(o.col, JSON.stringify(o.data), u))]); // b1.2: no rates back to a user without "see prices"
   return json({ ok: true, seq: res[res.length - 1].results[0].m, at: now, saved });
 }
 
@@ -2403,10 +2422,12 @@ async function ai(u, env, request, context) {
   if (!env.ANTHROPIC_API_KEY) return fail(503, 'not_granted', 'AI key is not set on the server');
   let b; try { b = await request.json(); } catch (e) { return fail(400, 'invalid_argument', 'Bad request: send JSON with a prompt'); }
   const prompt = String((b && b.prompt) || '').slice(0, 200000); if (!prompt) return fail(400, 'invalid_argument', 'Write what to ask');
+  // F19-006: more than 8 photos or files is refused, not cut to 8 without a word
+  if (Array.isArray(b.images) && b.images.length > 8) return fail(400, 'invalid_argument', 'Send at most 8 photos or files with one question (you sent ' + b.images.length + ').');
   const images = Array.isArray(b.images) ? b.images.slice(0, 8) : [];
   // Keep the Claude bill in check: photo size, and at most AI_PER_HOUR asks per user per hour.
-  let total = 0; for (const im of images) { if (!im || typeof im !== 'object') return fail(400, 'invalid_argument', 'Bad photo or file'); const n = String(im.data || '').length; total += n; if (n > 7_000_000) return fail(413, 'too_large', 'A photo or PDF is too large (max about 5 MB)'); }
-  if (total > 20_000_000) return fail(413, 'too_large', 'Too many large photos in one go');
+  let total = 0; for (const im of images) { if (!im || typeof im !== 'object') return fail(400, 'invalid_argument', 'Bad photo or file'); const n = String(im.data || '').length; total += n; if (n > 7_000_000) return fail(413, 'too_large', 'A photo or PDF is too large (max 7,000,000 characters of encoded data, about 5 MB of file)'); }
+  if (total > 20_000_000) return fail(413, 'too_large', 'Too many large photos in one go (max 20,000,000 characters of encoded data in all)');
   const lim = +env.AI_PER_HOUR || 60, hr = Math.floor(Date.now() / 3600000);
   // R190: an attachment type the model cannot read is refused now (it used to be dropped while the request still counted)
   for (const im of images) { const t = String(im.type || ''); if (!(t === 'application/pdf' || /^image\/(jpeg|png|webp|gif)$/.test(t))) return fail(400, 'invalid_argument', 'Use a JPEG, PNG, WebP, GIF or PDF file.'); }
