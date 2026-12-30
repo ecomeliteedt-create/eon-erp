@@ -219,21 +219,22 @@ await test('group: add under a parent takes its nature; system group cannot chan
 /* ---------- ledgers ---------- */
 let led;
 await test('ledger: add with opening balance (one side only, whole paise); it counts in the balance', async () => {
-  const r = await api('POST', 'ledgers', { name: 'Sample Office Rent', group_id: grp, opening_dr: 2500050, gst_on: 1, tds_on: 1 }); eq(r.status, 200); led = r.body.id;
+  const r = await api('POST', 'ledgers', { name: 'Sample Office Rent', group_id: 'G_CUR_ASSETS', opening_dr: 2500050, gst_on: 1, tds_on: 1 }); eq(r.status, 200); led = r.body.id;
   const l = yj.q1('SELECT * FROM yj_ledgers WHERE id=?', led); eq(l.opening_dr, 2500050); eq(l.opening_cr, 0); eq(l.gst_on, 1); eq(l.tds_on, 1); eq(l.system, 0); eq(l.kind, null);
   eq((await core.ledgerBalance(yj.db, led)).bal, 2500050);
   eq((await api('POST', 'ledgers', { name: 'Sample Both', group_id: grp, opening_dr: 100, opening_cr: 200 })).status, 400);
   eq((await api('POST', 'ledgers', { name: 'Sample Float', group_id: grp, opening_dr: 10.5 })).status, 400);
   eq((await api('POST', 'ledgers', { name: 'Sample Neg', group_id: grp, opening_cr: -5 })).status, 400);
-  eq((await api('POST', 'ledgers', { name: 'sample office rent', group_id: grp })).status, 409);
+  eq((await api('POST', 'ledgers', { name: 'sample office rent', group_id: 'G_CUR_ASSETS' })).status, 409);
   eq((await api('POST', 'ledgers', { name: 'Sample Top', group_id: 'G_ASSETS' })).status, 400);
   eq((await api('POST', 'ledgers', { name: 'Sample NoGroup' })).status, 400);
   eq((await api('POST', 'ledgers', { name: 'Sample BadGroup', group_id: 'G_NOPE' })).status, 404);
+  await api('POST', 'ledgers', { name: 'Sample Office Misc', group_id: grp }); // a ledger with no opening
   eq((await api('DELETE', 'ledger-groups/' + grp, {})).status, 409); // has a ledger
 });
 await test('ledger: a ledger under Cash-in-hand / Bank Accounts gets the kind so it shows in receipt and payment pickers', async () => {
   const r = await api('POST', 'ledgers', { name: 'Sample Petty Cash', group_id: 'G_CASH', opening_dr: 100000 }); eq(yj.q1('SELECT kind FROM yj_ledgers WHERE id=?', r.body.id).kind, 'cash');
-  eq((await api('PUT', 'ledgers/' + r.body.id, { name: 'Sample Petty Cash', group_id: grp, opening_dr: 100000 })).status, 200);
+  eq((await api('PUT', 'ledgers/' + r.body.id, { name: 'Sample Petty Cash', group_id: 'G_CUR_ASSETS', opening_dr: 100000 })).status, 200);
   eq(yj.q1('SELECT kind FROM yj_ledgers WHERE id=?', r.body.id).kind, null);
 });
 await test('ledger: list balance = opening + debit - credit of the postings', async () => {
@@ -241,7 +242,7 @@ await test('ledger: list balance = opening + debit - credit of the postings', as
   await core.batch(yj.db, core.post(c, { date: '2026-12-02', vtype: 'Journal', vno: 'T-2', src_type: 'voucher', src_id: 'v_test2', lines: [{ ledger: led, dr: 1000000 }, { ledger: core.LED.CASH, cr: 1000000 }] }));
   await core.batch(yj.db, core.post(c, { date: '2026-12-03', vtype: 'Journal', vno: 'T-3', src_type: 'voucher', src_id: 'v_test3', lines: [{ ledger: core.LED.CASH, dr: 250075 }, { ledger: led, cr: 250075 }] }));
   const row = (await api('GET', 'ledgers')).body.rows.find(r => r.id === led);
-  eq(row.balance, 2500050 + 1000000 - 250075); eq(row.entries, 2); eq(row.group_name, 'Sample Office Expenses'); eq(row.nature, 'expense');
+  eq(row.balance, 2500050 + 1000000 - 250075); eq(row.entries, 2); eq(row.group_name, 'Current Assets'); eq(row.nature, 'asset');
   const t = yj.q1("SELECT SUM(dr) AS dr, SUM(cr) AS cr FROM yj_gl WHERE src_id IN ('v_test2','v_test3')"); eq(t.dr, t.cr);
   const g = (await api('GET', 'ledgers', null, 'godown')).body.rows.find(r => r.id === led); ok(!('balance' in g) && !('opening_dr' in g));
 });
@@ -251,7 +252,7 @@ await test('ledger: with entries it cannot be deleted, with a balance it cannot 
   eq(yj.q1('SELECT active FROM yj_ledgers WHERE id=?', led).active, 1);
   const c = yj.c(), bal = 2500050 + 1000000 - 250075;
   await core.batch(yj.db, core.post(c, { date: '2026-12-04', vtype: 'Journal', vno: 'T-4', src_type: 'voucher', src_id: 'v_test4', lines: [{ ledger: core.LED.CASH, dr: bal - 2500050 }, { ledger: led, cr: bal - 2500050 }] }));
-  eq((await api('PUT', 'ledgers/' + led, { name: 'Sample Office Rent', group_id: grp, opening_dr: 0, opening_cr: 0 })).status, 200);
+  eq((await api('PUT', 'ledgers/' + led, { name: 'Sample Office Rent', group_id: 'G_CUR_ASSETS', opening_dr: 0, opening_cr: 0 })).status, 200);
   eq((await api('POST', 'ledgers/' + led + '/active', { active: 0 })).status, 200); eq(yj.q1('SELECT active FROM yj_ledgers WHERE id=?', led).active, 0);
   ok(yj.q1('SELECT COUNT(*) AS n FROM yj_gl WHERE ledger_id=?', led).n === 3); // nothing was removed from the books
 });
@@ -266,10 +267,10 @@ await test('ledger: system ledgers: no delete, no switch off, group fixed; openi
   eq(yj.q1('SELECT kind FROM yj_ledgers WHERE id=?', core.LED.CASH).kind, 'cash');
 });
 await test('ledger: a new unused ledger can be deleted; opening balance is locked with the period', async () => {
-  const r = await api('POST', 'ledgers', { name: 'Sample Temp Ledger', group_id: grp, opening_cr: 100 });
+  const r = await api('POST', 'ledgers', { name: 'Sample Temp Ledger', group_id: 'G_CUR_ASSETS', opening_cr: 100 });
   const c = yj.c(); await core.batch(yj.db, [core.setSetting(c, 'lock_date', '2026-06-30')]);
-  eq((await api('PUT', 'ledgers/' + r.body.id, { name: 'Sample Temp Ledger', group_id: grp, opening_cr: 200 })).status, 423);
-  eq((await api('PUT', 'ledgers/' + r.body.id, { name: 'Sample Temp Ledger 2', group_id: grp, opening_cr: 100 })).status, 200); // name only: allowed
+  eq((await api('PUT', 'ledgers/' + r.body.id, { name: 'Sample Temp Ledger', group_id: 'G_CUR_ASSETS', opening_cr: 200 })).status, 423);
+  eq((await api('PUT', 'ledgers/' + r.body.id, { name: 'Sample Temp Ledger 2', group_id: 'G_CUR_ASSETS', opening_cr: 100 })).status, 200); // name only: allowed
   await core.batch(yj.db, [core.setSetting(c, 'lock_date', '')]);
   eq((await api('DELETE', 'ledgers/' + r.body.id, {})).status, 200); eq(yj.q1('SELECT COUNT(*) AS n FROM yj_ledgers WHERE id=?', r.body.id).n, 0);
   ok(yj.q("SELECT * FROM yj_audit WHERE tbl='yj_ledgers' AND row_id=? AND action='delete'", r.body.id).length === 1);

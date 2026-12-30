@@ -172,7 +172,9 @@
         : YJ.field('Group', `<select name="group_id">${gOpts}</select>`))
         + money('opening_dr', 'Opening balance Dr (Rs)', old ? old.opening_dr : 0) + money('opening_cr', 'Opening balance Cr (Rs)', old ? old.opening_cr : 0)
         + chk('gst_on', 'GST applies to this ledger (Y)', old && old.gst_on) + chk('tds_on', 'TDS applies to this ledger (Y)', old && old.tds_on),
-      save: d => YJ.api(old ? 'PUT' : 'POST', 'ledgers' + (old ? '/' + old.id : ''), { name: d.name, group_id: d.group_id, opening_dr: d.opening_dr || 0, opening_cr: d.opening_cr || 0, gst_on: d.gst_on ? 1 : 0, tds_on: d.tds_on ? 1 : 0 }) });
+      save: d => { const g = D.groups.find(x => x.id === d.group_id); /* F09-005: no opening on an income or expense ledger (the server refuses it too) */
+        if (g && (g.nature === 'income' || g.nature === 'expense') && (+(d.opening_dr || 0) || +(d.opening_cr || 0))) throw new Error('An income or expense ledger cannot have an opening balance. Clear the opening balance first.');
+        return YJ.api(old ? 'PUT' : 'POST', 'ledgers' + (old ? '/' + old.id : ''), { name: d.name, group_id: d.group_id, opening_dr: d.opening_dr || 0, opening_cr: d.opening_cr || 0, gst_on: d.gst_on ? 1 : 0, tds_on: d.tds_on ? 1 : 0 }); } });
   }
   function groupForm(old) {
     form({ title: old ? 'Edit Group' : '+ New Group', sub: 'A group sits under Assets, Liabilities, Income or Expenses. Its nature follows its parent.', reboot: true, done: old ? 'Group saved' : 'Group added',

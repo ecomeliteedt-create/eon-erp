@@ -5,9 +5,9 @@ const yj = await makeYj();
 const ledger = name => yj.q1('SELECT * FROM yj_ledgers WHERE name=?', name);
 
 await test('YJM2-001 a ledger saved without its opening fields keeps its opening balance', async () => {
-  const made = await yj.api('POST', 'ledgers', { name: 'Sample Opening Keep', group_id: 'G_IND_EXP', opening_dr: 10000 }, 'acc');
+  const made = await yj.api('POST', 'ledgers', { name: 'Sample Opening Keep', group_id: 'G_CUR_ASSETS', opening_dr: 10000 }, 'acc');
   eq(made.status, 200);
-  const r = await yj.api('PUT', 'ledgers/' + made.body.id, { name: 'Sample Opening Keep 2', group_id: 'G_IND_EXP' }, 'acc');
+  const r = await yj.api('PUT', 'ledgers/' + made.body.id, { name: 'Sample Opening Keep 2', group_id: 'G_CUR_LIAB' }, 'acc');
   eq(r.status, 200);
   const l = ledger('Sample Opening Keep 2');
   eq(l.opening_dr, 10000, 'opening Dr is not wiped by a save that does not send it');
@@ -15,7 +15,7 @@ await test('YJM2-001 a ledger saved without its opening fields keeps its opening
 });
 
 await test('YJM2-001 a ledger saved with the opening sent as 0 is set to 0', async () => {
-  const made = await yj.api('POST', 'ledgers', { name: 'Sample Opening Zero', group_id: 'G_IND_EXP', opening_dr: 500 }, 'acc');
+  const made = await yj.api('POST', 'ledgers', { name: 'Sample Opening Zero', group_id: 'G_CUR_ASSETS', opening_dr: 500 }, 'acc');
   const r = await yj.api('PUT', 'ledgers/' + made.body.id, { name: 'Sample Opening Zero', group_id: 'G_IND_EXP', opening_dr: 0, opening_cr: 0 }, 'acc');
   eq(r.status, 200);
   eq(ledger('Sample Opening Zero').opening_dr, 0);
