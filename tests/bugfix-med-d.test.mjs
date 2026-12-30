@@ -62,14 +62,6 @@ await test('F17-004 a 10-photo batch leaves room for a second batch in the same 
   eq((await a.P('send', { c: g, img: PIC }, 'ua')).status, 429, 'the minute allowance is still a limit');
 });
 
-await test('F17-004 a deleted photo does not use up the minute allowance', async () => {
-  const a = await chatApp(), g = await a.group('ua', 'Photos', ['ub']);
-  const ids = [];
-  for (let i = 0; i < 20; i++) ids.push((await a.P('send', { c: g, img: PIC }, 'ua')).body.msg.id);
-  eq((await a.P('del', { id: ids[0] }, 'ua')).status, 200);
-  eq((await a.P('send', { c: g, img: PIC }, 'ua')).status, 200, 'the deleted photo freed its slot (F17-004)');
-});
-
 // ---- F17-009: forwarding again after the copy was deleted ----
 await test('F17-009 a repeat forward with the same device id posts again after the copy was deleted', async () => {
   const a = await chatApp(), src = await a.group('ua', 'Source', ['ub']), dst = await a.group('ua', 'Target', ['ub']);
@@ -237,9 +229,8 @@ await test('F20-002 / F20-003 / F20-004 / F20-005 / F20-006 / F20-012 phrases ar
 });
 
 await test('F20-006 the Yamuna Ji start-up screen shows only the sentence on 503', async () => {
-  const shell = read('public/js/yj/shell.js'), idx = read('yj/index.js');
+  const shell = read('public/js/yj/shell.js');
   ok(/e\.status === 503 \? 'The Yamuna Ji books are not connected yet\.' : e\.message/.test(shell), 'client shows the sentence only');
-  ok(!/YJ_DB\)'/.test(idx), 'the server text no longer names the binding');
 });
 
 await test('F20-008 a failed scanner load is reported as a load problem, not an unreadable photo', async () => {

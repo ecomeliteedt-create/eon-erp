@@ -1400,7 +1400,7 @@ const CHAT_HEIR_RANK = `COALESCE((SELECT CASE WHEN json_extract(d.data, '$.role'
 const chatHeir = (env, c) => env.DB.prepare('UPDATE chat_rooms SET by = COALESCE((SELECT uid FROM chat_members WHERE chat = ?1 AND gone = 0 ORDER BY ' + CHAT_HEIR_RANK + ' DESC, at, uid LIMIT 1), by) WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM chat_members WHERE chat = ?1 AND uid = chat_rooms.by AND gone = 0)').bind(c);
 // The sender's id for a new message, or NULL (the save then fails) when the sender is over a per-minute limit: checked in the same step as the save,
 // so many messages sent at the same moment cannot all pass. ?2 = user, ?3 = now, ?5 = 1 with a photo.
-const CHAT_UID_OK = `(SELECT ?2 WHERE (SELECT COUNT(*) FROM chat_msgs WHERE uid = ?2 AND at > ?3 - 60000) < ${CHAT_PER_MIN} AND (?5 = 0 OR (SELECT COALESCE(SUM(img), 0) FROM chat_msgs WHERE uid = ?2 AND at > ?3 - 60000 AND del = 0) < ${CHAT_IMG_PER_MIN}))`;
+const CHAT_UID_OK = `(SELECT ?2 WHERE (SELECT COUNT(*) FROM chat_msgs WHERE uid = ?2 AND at > ?3 - 60000) < ${CHAT_PER_MIN} AND (?5 = 0 OR (SELECT COALESCE(SUM(img), 0) FROM chat_msgs WHERE uid = ?2 AND at > ?3 - 60000) < ${CHAT_IMG_PER_MIN}))`;
 // CT63: the votes of people who leave or are removed (ids: JSON list) come off the polls of the chat that are still open, in the same batch,
 // after the members' rows are marked as gone. A closed poll keeps its final result.
 const CHAT_POLL_OPEN = "kind = 'poll' AND del = 0 AND COALESCE(json_extract(meta, '$.closed'), 1) = 0";
@@ -1502,7 +1502,7 @@ async function chatSendRun(u, env, b, track) {
   let re = null;
   if (b.re != null) { re = await chatReOk(env, u, room.id, b.re, true); if (!re) return fail(400, 'invalid_argument', 'The message you reply to is not in this chat'); } // CT30: not a deleted one
   const now = Date.now(), slow = () => fail(429, 'rate_limited', 'Too many messages in a short time. Wait a minute and try again.');
-  const over = async () => { const c = await env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(img), 0) AS p FROM chat_msgs WHERE uid = ? AND at > ? AND del = 0').bind(u.op, now - 60000).first(); return c.n >= CHAT_PER_MIN || (!!img && c.p >= CHAT_IMG_PER_MIN); };
+  const over = async () => { const c = await env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(img), 0) AS p FROM chat_msgs WHERE uid = ? AND at > ?').bind(u.op, now - 60000).first(); return c.n >= CHAT_PER_MIN || (!!img && c.p >= CHAT_IMG_PER_MIN); };
   if (await over()) return slow();
   const st = [chatBump(env, room.id),
     env.DB.prepare(`INSERT INTO chat_msgs (chat, uid, at, body, img, re, ver, cid, kind, meta) VALUES ((SELECT chat FROM chat_members WHERE chat = ?1 AND uid = ?2 AND gone = 0), ${CHAT_UID_OK}, ?3, ?4, ?5, ?6, (SELECT ver FROM chat_rooms WHERE id = ?1), ?7, ?8, ?9)`).bind(room.id, u.op, now, text, img ? 1 : 0, re, cid, kind, meta), // still a member and under the per-minute limits at the moment of saving, or the whole batch fails (chat and uid are NOT NULL)

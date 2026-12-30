@@ -62,12 +62,12 @@ await test('fix: refused file uploads do not use up the per-minute file limit', 
 // ---- F01-003: a deleted photo still counts toward the per-minute photo limit ----
 await test('fix: photos that were deleted still count toward the per-minute photo limit', async () => {
   const a = await chatApp(), c = await a.open('ua', 'ub');
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 20; i++) { // med-d F17-004: the allowance is 20 a minute now (was 10)
     const r = await a.P('send', { c, text: 'pic ' + i, img: PIC }, 'ua');
     eq(r.status, 200, 'photo ' + i);
     eq((await a.P('del', { id: r.body.msg.id }, 'ua')).status, 200);
   }
-  eq((await a.P('send', { c, text: 'pic 11', img: PIC }, 'ua')).status, 429, 'the 11th photo in the minute is refused');
+  eq((await a.P('send', { c, text: 'pic 21', img: PIC }, 'ua')).status, 429, 'the 21st photo in the minute is refused');
   eq((await a.P('send', { c, text: 'text is still allowed' }, 'ua')).status, 200, 'a text message is not a photo');
 });
 
