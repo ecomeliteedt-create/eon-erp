@@ -248,4 +248,18 @@ await test('EON-F12-003: an Admin cannot type an invoice record (a number could 
   ok(!a.doc('inv', 'o9'), 'nothing saved');
 });
 
+await test('EON-F15-001: a roll of a godown with an open stock check cannot be transferred out (the book is frozen)', async () => {
+  const [r] = await yj.fx.rolls({ count: 1, mtr: 5000 });            // in Main Godown (GD_MAIN)
+  const gs = (await yj.api('POST', 'godowns', { name: 'Sample Second Store' }, 'acc')).body.id;
+  const rk2 = await yj.api('POST', 'racks', { name: 'Sample Rack Two', godown_id: gs }, 'acc');
+  const ck = await yj.api('POST', 'stock-checks', { godown_id: 'GD_MAIN', checked_by: 'Sample Checker' }, 'acc');
+  eq(ck.status, 200, 'check started');
+  const t = await yj.api('POST', 'finish/transfer', { roll_ids: [r.id], to_godown_id: gs, to_rack_id: rk2.body.id }, 'godown');
+  eq(t.status, 409, 'transfer refused while the check is open: ' + JSON.stringify(t.body));
+  eq(yj.q1('SELECT godown_id FROM yj_rolls WHERE id=?', r.id).godown_id, 'GD_MAIN', 'roll did not move');
+  await yj.api('POST', `stock-checks/${ck.body.id}/finish`, {}, 'acc');
+  const t2 = await yj.api('POST', 'finish/transfer', { roll_ids: [r.id], to_godown_id: gs, to_rack_id: rk2.body.id, date: TODAY }, 'godown');
+  eq(t2.status, 200, 'after the check is finished the transfer is allowed: ' + JSON.stringify(t2.body));
+});
+
 done();

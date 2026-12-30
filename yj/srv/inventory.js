@@ -132,6 +132,9 @@ async function finishTransfer(c) {
   for (const r of rolls) {
     needStatus(r, IN_GODOWN, 'only Free or Booked rolls can be transferred');
     if (r.godown_id === toGd && r.rack_id === toRk) throw err(400, `Roll ${r.roll_no} is already in that rack`);
+    // EON-F15-001: while a physical stock check of either godown is open, the book is frozen: a roll moved now would be posted as missing
+    const openCk = await first(c.db, "SELECT check_no FROM yj_stock_checks WHERE status = 'open' AND godown_id IN (?, ?) LIMIT 1", r.godown_id, toGd);
+    if (openCk) throw err(409, `Roll ${r.roll_no} cannot be moved: stock check ${openCk.check_no} is open for this godown. Finish or cancel that check first.`);
     if (r.finish_date && date < r.finish_date) throw err(400, `Roll ${r.roll_no} came into finish stock on ${r.finish_date}: the transfer cannot be dated before that`);
     stmts.push(upd(c, 'yj_rolls', r.id, { godown_id: toGd, rack_id: toRk }, `status IN ('free','booked')`));
     stmts.push(ins(c, 'yj_roll_transfers', { id: newId('rt'), date, roll_id: r.id, from_godown_id: r.godown_id, from_rack_id: r.rack_id, to_godown_id: toGd, to_rack_id: toRk, note: note || null }));
