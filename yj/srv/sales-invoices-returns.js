@@ -431,6 +431,14 @@ async function prepareCredit(c, b) {
       const amount = V.int(x, 'amount', { req: true, min: 1, label: 'Amount' });
       const lid = V.id(x, 'invoice_line_id');
       if (lid && !invLines.some(l => l.id === lid)) throw err(400, 'That invoice line is not on this invoice');
+      // no line picked and the invoice has more than one GST rate: the amount is shared over the lines by their value, each at its own rate
+      const tot = invLines.reduce((s, l) => s + l.amount, 0);
+      if (!lid && tot > 0 && new Set(invLines.map(l => l.gst_bp)).size > 1) {
+        let left = amount;
+        invLines.forEach((il, i) => { const share = i === invLines.length - 1 ? left : calc.mulDiv(amount, il.amount, tot); left -= share;
+          if (share) out.push({ roll_id: null, roll: null, it: null, invoice_line_id: il.id, challan_id: null, challan_item_id: null, hsn: il.hsn || '', mtr: 0, rate: 0, amount: share, gst_bp: il.gst_bp, grade: null, godown_id: null, rack_id: null }); });
+        continue;
+      }
       const il = (lid && invLines.find(l => l.id === lid)) || invLines[0];
       if (!il) throw err(400, 'The invoice has no lines');
       out.push({ roll_id: null, roll: null, it: null, invoice_line_id: il.id, challan_id: null, challan_item_id: null, hsn: il.hsn || '', mtr: 0, rate: 0, amount, gst_bp: il.gst_bp, grade: null, godown_id: null, rack_id: null });
@@ -534,6 +542,8 @@ async function createCn(c) {
       stm.push(ins(c, 'yj_credit_note_lines', { id: newId('cnl'), cn_id: id, invoice_line_id: l.invoice_line_id, roll_id: l.roll_id, hsn: l.hsn || null, mtr: l.mtr,
         rate: l.rate, amount: l.amount, gst_bp: l.gst_bp, grade: l.grade, godown_id: l.godown_id, rack_id: l.rack_id }));
       if (p.kind === 'return') {
+        // two saves of the same roll at once: the second batch stops here (the roll already left 'sold')
+        stm.push(guard(c, 'yj_rolls', "id=? AND status<>'sold'", l.roll_id));
         stm.push(ins(c, 'yj_credit_note_prev', { id: newId('cnp'), cn_id: id, roll_id: l.roll_id, grade: l.roll.grade, godown_id: l.roll.godown_id, rack_id: l.roll.rack_id, finish_date: l.roll.finish_date }));
         // back in finish stock with no booking: the old customer's (or order's) booking must not hide it from others
         stm.push(upd(c, 'yj_rolls', l.roll_id, { status: 'free', grade: l.grade, godown_id: l.godown_id, rack_id: l.rack_id, sale_challan_id: null, booked_order_id: null, booked_party_id: null, finish_date: p.date }, "status='sold'"));
@@ -562,7 +572,7 @@ async function createCn(c) {
     }
     stm.push(audit(c, { action: 'add', screen: SCREEN_CN, tbl: 'yj_credit_notes', row_id: id, doc_no: no, new: { total: p.total, kind: p.kind, invoice: p.inv.invoice_no } }));
     return stm;
-  });
+  }).catch(e => { if (raced(e)) throw err(409, 'A roll on this credit note was just returned by another save. Open the invoice and check.'); throw e; });
   return { id, cn_no: res.no, total: p.total, on_account: p.total - p.applied };
 }
 
