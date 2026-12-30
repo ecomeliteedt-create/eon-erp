@@ -366,6 +366,8 @@ async function postLines(c) {
         header.on_account = rest > 0 ? 1 : 0;
       } else {
         const L = await ledgerOf(c.db, ledger_id, 'Ledger');
+        // HUNT-YJF-03: a statement line cannot be posted to the bank account it came from (a contra to itself)
+        if (L.id === bankL) throw err(400, 'The line dated ' + calc.dmy(ln.date) + ' cannot be posted to the same bank account it came from. Pick another ledger');
         if (['cash', 'bank'].includes(L.kind)) {
           vtype = 'contra';
           lines = deposit ? [{ ledger_id: bankL, dr: amount, cr: 0 }, { ledger_id: L.id, dr: 0, cr: amount }] : [{ ledger_id: L.id, dr: amount, cr: 0 }, { ledger_id: bankL, dr: 0, cr: amount }];

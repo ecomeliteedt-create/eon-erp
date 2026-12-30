@@ -244,7 +244,8 @@ async function gstr1Json(c) {
     e.txval += r.taxable; e.iamt += r.igst; e.camt += r.cgst; e.samt += r.sgst; b2csMap.set(k, e);
   }
   const b2cs = [...b2csMap.values()].map(e => ({ ...e, txval: rup(e.txval), iamt: rup(e.iamt), camt: rup(e.camt), samt: rup(e.samt) }));
-  const cdnur = g.notes.filter(x => isNote(x) && !x.gstin).map(d => ({ typ: 'B2CS', ntty: ntty(d), nt_num: d.no, nt_dt: dmy(d.date), val: rup(d.total), pos: posOf(d), itms: itmsOf(d) }));
+  // HUNT-YJF-01: the CDNUR type is B2CL (or EXPWP / EXPWOP), never B2CS; the portal refuses B2CS in cdnur
+  const cdnur = g.notes.filter(x => isNote(x) && !x.gstin).map(d => ({ typ: 'B2CL', ntty: ntty(d), nt_num: d.no, nt_dt: dmy(d.date), val: rup(d.total), pos: posOf(d), itms: itmsOf(d) }));
   return {
     gstin: co.gstin || '', period: g.to.slice(5, 7) + g.to.slice(0, 4), note: 'Upload layout for manual filing. Check on the GST portal before you file.',
     gstr1: {
