@@ -836,6 +836,20 @@ async function noClash(env, ops, old) {
 }
 
 // Stock may not go below zero. Checked on the server, so two phones selling the last piece at once cannot both win.
+// EON-F01-001: a size cannot be removed from a product while it has stock (any place, Damaged included) or is on an open order.
+// The app checks this too (js/views.js); the server check stops a second device from removing it.
+async function sizeInUse(env, pid, sizes) {
+  const { results } = await env.DB.prepare("SELECT data FROM docs WHERE col='txns' AND deleted=0 AND EXISTS (SELECT 1 FROM json_each(data,'$.lines') j WHERE json_extract(j.value,'$.pid') = ?1 OR json_extract(j.value,'$.tpid') = ?1)").bind(String(pid)).all();
+  const tot = {};
+  for (const r of results || []) { let t = null; try { t = JSON.parse(r.data); } catch (e) {} if (!t) continue; for (const l of t.lines || []) if (l) for (const [loc, q, sk] of eff(t, l)) if (loc) { const k = (sk || l.pid + '|' + l.size); tot[k] = (tot[k] || 0) + q; } }
+  const onStock = sizes.filter(s => (tot[pid + '|' + s] || 0) !== 0);
+  if (onStock.length) return 'Size ' + onStock.join(', ') + ' still has stock. Move or sell it first, then remove the size.';
+  const { results: od } = await env.DB.prepare("SELECT data FROM docs WHERE col IN ('so','po') AND deleted=0 AND json_extract(data,'$.status')='open' AND EXISTS (SELECT 1 FROM json_each(data,'$.lines') j WHERE json_extract(j.value,'$.pid') = ?1)").bind(String(pid)).all();
+  const onOrder = sizes.filter(s => (od || []).some(r => { let o = null; try { o = JSON.parse(r.data); } catch (e) {} return o && (o.lines || []).some(l => l && String(l.pid) === String(pid) && String(l.size) === String(s)); }));
+  if (onOrder.length) return 'Size ' + onOrder.join(', ') + ' is on an open sales / purchase order. Close or cancel that order first.';
+  return null;
+}
+
 async function stockClash(env, ops) {
   const tx = ops.filter(o => o.col === 'txns'); if (!tx.length) return null;
   const pids = new Set();
@@ -1114,6 +1128,7 @@ async function write(u, env, request) {
       if (low) return fail(400, 'invalid_argument', 'order_below_done: ' + done[low] + ' piece(s) of an item are already ' + (col === 'po' ? 'received' : 'dispatched') + ' on this order. The ordered quantity cannot be less than that.');
     }
     if (col === 'products') { const bad = prodBad(d); if (bad) return fail(400, 'invalid_argument', bad); }
+    if (col === 'products' && !bulk && was) { const gone = (was.sizes || []).map(String).filter(x => !(d.sizes || []).map(String).includes(x)); if (gone.length) { const bad = await sizeInUse(env, o.id, gone); if (bad) return fail(400, 'invalid_argument', bad); } } // EON-F01-001
     if ((col === 'po' || col === 'so') && (!was || JSON.stringify(was.lines) !== JSON.stringify(d.lines))) { const bad = linesBad(d.lines, false); if (bad) return fail(400, 'invalid_argument', bad); }
     if ((col === 'po' || col === 'so') && (!was || was.no !== d.no || was.date !== d.date)) { const bad = orderBad(d); if (bad) return fail(400, 'invalid_argument', bad); }
     if (col === 'pay' && !bulk) { const bad = payBad(d, was); if (bad) return fail(400, 'invalid_argument', bad); }
