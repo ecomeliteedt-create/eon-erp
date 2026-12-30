@@ -1,6 +1,10 @@
 // Tests for the HIGH-severity bug fixes of the bugs-500 round (server side). Made-up data only.
 // Run: node --no-warnings tests/bugfix-high.test.mjs
 import { makeApp, test, eq, ok, done, today } from './harness.mjs';
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 import { makeYj, core, calc, TODAY } from './yj-harness.mjs';
 const T = today();
 const prod = (sizes, x = {}) => ({ id: 'p1', code: 'K-1', name: 'Test Kurta', sizes, sale: Object.fromEntries(sizes.map(s => [s, 500])), mrp: {}, loc: 'Shop North', brand: 'B', cat: 'C', ...x });
@@ -303,6 +307,92 @@ await test('EON-F15-002: the dashboard finish card counts rolls on sample and at
   eq(after.v, base, 'metres on sample still counted in finish stock');
   eq(after.s, before.s, 'the roll count still includes the sample roll: ' + after.s);
   ok(r2 && r2.id, 'second roll kept');
+});
+
+// ---- Client: the bulk product upload (public/js/views.js parseBulk). The browser scripts are loaded into a sandbox (as in tests/batch1-reports.test.mjs).
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const FILES = ['cf-shim.js', 'core.js', 'entry.js', 'views.js', 'reports.js', 'admin.js', 'aging.js', 'autoentry.js', 'store.js'];
+
+// A DOM element stand-in: any property reads as a harmless empty value, methods do nothing.
+function el(store = {}) {
+  const fn = function () { return p; };
+  const p = new Proxy(fn, {
+    get(t, k) { if (k in store) return store[k]; if (k === Symbol.toPrimitive) return () => ''; if (k === 'then') return undefined; if (k === 'dataset') return {}; if (k === 'options') return []; if (k === 'files') return []; if (k === 'value' || k === 'textContent' || k === 'innerHTML') return ''; if (k === 'checked' || k === 'hidden' || k === 'disabled') return false; if (k === 'length') return 0; if (k === 'classList') return { add() {}, remove() {}, contains: () => false, toggle() {} }; return p; },
+    set(t, k, v) { store[k] = v; return true; },
+    apply() { return p; }, construct() { return p; },
+  });
+  return p;
+}
+
+async function load() {
+  const els = {};
+  const ctx = {};
+  const byId = id => (els[id] = els[id] || el({ value: '' }));
+  Object.assign(ctx, {
+    console, setTimeout, clearTimeout, Promise, Map, Set, WeakMap, Intl, JSON, Math, Date, Number, String, Array, Object, RegExp, Error, TypeError, URL, Blob, TextEncoder,
+    document: { getElementById: byId, createElement: () => el({ value: '' }), addEventListener() {}, querySelector: () => el(), querySelectorAll: () => [], body: el(), documentElement: el(), readyState: 'complete' },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    navigator: { language: 'en-IN', userAgent: 'test', clipboard: null, onLine: true },
+    location: { hash: '', href: 'http://localhost/', search: '', origin: 'http://localhost', pathname: '/' },
+    history: { replaceState() {}, pushState() {} },
+    addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
+    Image: class { set src(v) { this._s = v; } },
+    fetch: async () => ({ ok: false, status: 404, json: async () => ({}) }),
+    JsBarcode: (c, code) => { if (!/^[\x20-\x7e]+$/.test(String(code))) throw new Error('Invalid characters'); return c; },
+    qrCanvas: () => el(),
+    toast: () => {},
+    load: async () => {},
+    sessionStorage: { getItem: () => null, setItem() {} },
+  });
+  for (const n of ['HTMLElement', 'HTMLDialogElement', 'HTMLCanvasElement', 'HTMLImageElement', 'Element', 'Node', 'Event', 'CustomEvent', 'FileReader', 'MutationObserver', 'ResizeObserver', 'IntersectionObserver', 'DOMParser']) ctx[n] = class {};
+  Object.assign(ctx, { setInterval: () => 0, clearInterval() {}, queueMicrotask: f => Promise.resolve().then(f), atob, btoa, Uint8Array, ArrayBuffer, Float64Array, Int32Array, Symbol, Proxy, Reflect, crypto: globalThis.crypto, structuredClone, encodeURIComponent, decodeURIComponent });
+  ctx.requestAnimationFrame = f => 0; ctx.cancelAnimationFrame = () => {}; ctx.performance = { now: () => Date.now() };
+  ctx.URL.createObjectURL = b => 'blob:test/' + Math.random().toString(36).slice(2);
+  ctx.URL.revokeObjectURL = () => {};
+  ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  for (const f of FILES) vm.runInContext(readFileSync(path.join(root, 'public/js', f), 'utf8'), ctx, { filename: f });
+  ctx.__els = els;
+  return {
+    ctx, els,
+    run: code => vm.runInContext(code, ctx),
+    api: vm.runInContext(`({
+      lineRates, unitCost, derive, derivePieces, pcAlloc, nextNo, usedNos, aiJson, parseBulk, fromMarket, pSizes, barCanvas, lblCodes,
+      ageOf0, hcUntracked, REPORTS, setV: v => { V = v; }, setD: d => { Object.keys(d).forEach(k => { D[k] = d[k]; }); }, resetD: () => { COLS_ADMIN.forEach(c => { D[c] = {}; }); }
+    })`, ctx),
+  };
+}
+
+const fresh = async () => {
+  const c = await load();
+  c.api.resetD();
+  c.api.setD({ settings: { main: { facs: ['Shop North', 'Shop South'], gstSlab: true, incl: true, company: 'Test Co' } } });
+  c.api.setV({ fac: ['Shop North', 'Shop South'], styleBy: {}, skuBy: {}, prods: [], skus: [], active: new Set() });
+  return c;
+};
+const bRow = (code, extra = {}) => ({ 'Item Code': code, 'Item Name': 'Test Kurta', Size: 'M', 'Buy Price': 100, 'Sale Price': 200, ...extra });
+
+await test('EON-F07-002: opening stock that is not a whole number (text, negative, decimal) is an error row', async () => {
+  const c = await fresh();
+  const rows = [bRow('HB-1', { 'Opening Stock': 'ten' }), bRow('HB-2', { 'Opening Stock': '-4' }), bRow('HB-3', { 'Opening Stock': '2.5' }), bRow('HB-4', { 'Opening Stock': '3' })];
+  const r = c.run(`(rows => parseBulk(rows))(${JSON.stringify(rows)})`);
+  ok(r.errs.some(e => /Row 2: opening stock must be a whole number/.test(e)), 'text: ' + JSON.stringify(r.errs));
+  ok(r.errs.some(e => /Row 3: opening stock must be a whole number/.test(e)), 'negative');
+  ok(r.errs.some(e => /Row 4: opening stock must be a whole number/.test(e)), 'decimal');
+  eq(r.groups.map(g => g.code), ['HB-4'], 'bad rows are skipped, the good one kept');
+  eq(r.groups[0].open.M, 3, 'opening stock of the good row');
+});
+
+await test('EON-F07-001: sizes of one product on two facilities are refused (the later facility is not ignored)', async () => {
+  const c = await fresh();
+  const rows = [bRow('HF-1', { Facility: 'Shop North' }), bRow('HF-1', { Size: 'L', Facility: 'Shop South', 'Opening Stock': 4 })];
+  const r = c.run(`(rows => parseBulk(rows))(${JSON.stringify(rows)})`);
+  ok(r.errs.some(e => /Row 3: HF-1 is on facility Shop North/.test(e)), 'second facility refused: ' + JSON.stringify(r.errs));
+  const same = c.run(`(rows => parseBulk(rows))(${JSON.stringify([bRow('HF-2', { Facility: 'Shop North' }), bRow('HF-2', { Size: 'L', Facility: 'Shop North' })])})`);
+  eq(same.errs, [], 'same facility on every size row is fine');
+  const late = c.run(`(rows => parseBulk(rows))(${JSON.stringify([bRow('HF-3'), bRow('HF-3', { Size: 'L', Facility: 'Shop South' })])})`);
+  eq(late.groups[0].loc, 'Shop South', 'a facility given on a later row is used for the item');
 });
 
 done();
