@@ -1029,6 +1029,9 @@ async function write(u, env, request) {
     const changed = o.del || (o.data && ((o.data.status || 'ok') !== (was.status || 'ok') || key(o.data) !== key(was)));
     if (changed) return fail(400, 'invalid_argument', 'This challan has GST invoice ' + inv.no + ': it cannot be deleted, cancelled or changed here.');
   }
+  // EON-F12-003: an invoice number is given only by POST /api/invoice, also for an Admin (a typed number could repeat another challan's).
+  // A restore (bulk) writes the saved invoice records as they were; deleting a record is still allowed (as before).
+  if (!bulk && ops.some(o => o.col === 'inv' && !o.del)) return fail(403, 'permission_denied', 'Not allowed: invoice numbers are given by the server');
   const no = rightsClash(u, ops, old, ops); if (no) return fail(403, 'permission_denied', no);
   // EON-F14-002: a daily report / morning check saved as a "new day" sends no base. If the day already has a report, that save
   // would replace it unseen: refuse, unless the very same content is sent again (a repeated save after a lost answer).
@@ -1042,7 +1045,7 @@ async function write(u, env, request) {
   }
   // Admin company access: an admin cannot shut the door behind them by mistake.
   // 1. Nobody pauses or removes their own account. 2. At least one active Admin (or Super Admin) always stays.
-  if (!bulk && ops.some(o => o.col === 'ops')) {
+  if (ops.some(o => o.col === 'ops')) { // EON-F12-002: a restore (bulk) keeps these checks too
     const actAdm = o => !!o && ['admin', 'super'].includes(o.role) && o.active !== false && !o.removed;
     const mine = ops.find(o => o.col === 'ops' && o.id === u.op);
     if (mine && O('ops|' + u.op) && (mine.del || mine.data.active === false || mine.data.removed)) return fail(403, 'permission_denied', 'You cannot pause or remove your own account. Ask another admin.');

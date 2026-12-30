@@ -247,7 +247,8 @@ async function withEdp() {
   a.seed('ops', 'e3', { name: 'Edp Three', role: 'edpview' });
   return a;
 }
-const edpW = (a, who, d, x = []) => a.write([{ col: 'edp', id: d.kind + '-' + d.date, data: d }, ...x], who);
+// EON-F14-002: a save of a report that exists sends the base it read (the app does this); a save with no base is a new day.
+const edpW = (a, who, d, x = []) => { const id = d.kind + '-' + d.date, r = a.DB.raw.prepare("SELECT at FROM docs WHERE col='edp' AND id=? AND deleted=0").get(id); return a.write([{ col: 'edp', id, data: d, ...(r ? { base: r.at } : {}) }, ...x], who); };
 
 await test('edp: a user with the EDP right saves and reads both forms', async () => {
   const a = await withEdp();

@@ -626,7 +626,8 @@ $('bkFile').onchange = async () => { const f = $('bkFile').files[0]; $('bkFile')
   if (!(await confirm2('Restore backup?', `${num(n)} records from ${bAt ? fD(bAt) : 'the file'} will be written. Records with the same ID are replaced.${noPin ? ` ${num(noPin)} user(s) in the backup are not in this database: they come back without a PIN (a backup never holds PINs). Give each a new PIN in Users & PIN.` : ''}`, 'Restore'))) return;
   try { await logsReady(); } catch (e) { return toast('Could not read the activity log. Try again.'); }
   // optional: also remove records made after the backup, to get back exactly to the backup
-  const cols = Object.keys(b.data).filter(c => COLS_ADMIN.includes(c)), extra = cols.flatMap(c => Object.keys(D[c] || {}).filter(id => !b.data[c][id]).map(id => [c, id, null]));
+  const selfOp = sess && sess.k === 'op' ? sess.id : null; /* EON-F12-002: never delete the signed-in user's own record with a restore */
+  const cols = Object.keys(b.data).filter(c => COLS_ADMIN.includes(c)), extra = cols.flatMap(c => Object.keys(D[c] || {}).filter(id => !b.data[c][id] && !(c === 'ops' && id === selfOp)).map(id => [c, id, null]));
   const wipeNew = extra.length && await confirm2(`Also delete ${num(extra.length)} newer record(s)?`, 'These records are not in the backup (made after it, or deleted in it). Delete them to get back exactly to the backup, or keep them.', 'Delete them too');
   if (b.counters && typeof window.cfRestoreCounters === 'function') { try { await window.cfRestoreCounters(b.counters); } catch (e) { return toast('Could not restore the number counters. Nothing was restored.'); } } // T79: first, so no number is handed out twice
   let done = 0; window.cfBulk = true; // rows come in any order: the stock check runs when the restore is complete

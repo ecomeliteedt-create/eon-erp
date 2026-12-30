@@ -229,4 +229,23 @@ await test('EON-F16-005: a debit note that a payment adjusted cannot be cancelle
   eq(yj.q1('SELECT cancelled FROM yj_debit_notes WHERE id=?', dnId).cancelled, 0, 'note still live');
 });
 
+await test('EON-F12-002: a restore (bulk write) cannot remove or pause the signed-in admin\'s own account', async () => {
+  const a = await makeApp();
+  a.seed('ops', 'dev', { name: 'Dev admin', role: 'admin', pin: '9999' });
+  a.seed('ops', 'other', { name: 'Other admin', role: 'admin', pin: '8888' });
+  const r = await a.call('POST', 'write', { ops: [{ col: 'ops', id: 'dev', del: true }], bulk: true });
+  eq(r.status, 403, 'own record removal refused in a bulk write: ' + JSON.stringify(r.body));
+  ok(/own account/.test(JSON.stringify(r.body)), 'message says own account');
+  eq(a.doc('ops', 'dev').name, 'Dev admin', 'own record kept');
+  const p = await a.call('POST', 'write', { ops: [{ col: 'ops', id: 'dev', data: { name: 'Dev admin', role: 'admin', pin: '9999', active: false } }], bulk: true });
+  eq(p.status, 403, 'own account cannot be paused in a bulk write');
+});
+
+await test('EON-F12-003: an Admin cannot type an invoice record (a number could repeat another challan\'s)', async () => {
+  const a = await makeApp();
+  const r = await a.write([{ col: 'inv', id: 'o9', data: { no: 'INV/26-27/0001', fy: 2026, n: 1, txn: 'D-1', date: T } }]);
+  eq(r.status, 403, 'admin typed invoice refused: ' + JSON.stringify(r.body));
+  ok(!a.doc('inv', 'o9'), 'nothing saved');
+});
+
 done();
