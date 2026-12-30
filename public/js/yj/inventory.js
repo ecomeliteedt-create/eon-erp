@@ -229,7 +229,7 @@
         || `<tr><td colspan="${mny ? 6 : 5}" class="c note">No rolls yet</td></tr>`;
       const mtr = lines.reduce((s, x) => s + x.mtr, 0), val = lines.reduce((s, x) => s + x.value, 0);
       dd.querySelector('[data-totals]').innerHTML = `<span>${lines.length} rolls</span> <b>${YJ.mtr(mtr)} mtr</b>${mny ? ` <b>Rs ${YJ.rs(val)}</b>` : ''}`;
-      dd.querySelector('[data-ewb]').textContent = mny && val > limit ? 'Above Rs 50,000: keep the e-way bill ready if the goods move by road.' : '';
+      dd.querySelector('[data-ewb]').textContent = mny && val > limit ? 'Above Rs ' + YJ.rs(limit).replace(/\.00$/, '') + ': keep the e-way bill ready if the goods move by road.' : '';
     }
     paint(d);
   }
@@ -640,7 +640,7 @@
         <div class="tool card finfil">${YJ.search('q', st.q, 'Search sample no, customer, broker')}</div>
         <div class="card"><div class="pad finhead"><div><h3>Samples and approvals</h3><p class="note">${rows.length} samples. Rolls on sample are in stock value but not in Free. Return them to finish stock, or convert them to a sale challan.</p></div></div>
           <div class="fintbl">${YJ.table('samp', cols, rows, { max: '62vh', empty: 'No samples yet. Use + Give Sample to send rolls out on approval.', onRow: id => openSampleView(id) })}</div></div>
-        <p class="note" style="margin-top:8px">Rolls are given on sample from Finish Stock (Give Sample). A sample out beyond its expected date shows red; a sample above Rs 50,000 needs an e-way bill.</p>`;
+        <p class="note" style="margin-top:8px">Rolls are given on sample from Finish Stock (Give Sample). A sample out beyond its expected date shows red; a sample above Rs ${YJ.rs((YJ.boot.settings && YJ.boot.settings.eway_limit) || 5000000).replace(/\.00$/, '')} needs an e-way bill.</p>`;
     });
   } });
 

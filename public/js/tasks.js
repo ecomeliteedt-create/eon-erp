@@ -44,7 +44,7 @@ function tkVis() { let L = TK.chip === 'waiting' ? TK.all.filter(t => t.status =
 
 /* ---------- loading ---------- */
 async function tkLoad(silent) {
-  if (TK.busy) { TK.again = true; return; } TK.busy = true; TK.who = tkMe();
+  if (TK.busy) { TK.again = true; return; } TK.busy = true; TK.who = tkMe(); TK.at = Date.now(); // F20-015: when the list was last asked for
   const q = TK.proj ? '&project=' + encodeURIComponent(TK.proj) : '', cv = { mine: 'mine', given: 'given', overdue: 'overdue', done: 'done' }[TK.chip];
   try {
     const reqs = [tkGet('list?view=all' + q), tkGet('projects')]; if (cv) reqs.push(tkGet('list?view=' + cv + q));
@@ -320,6 +320,6 @@ function tkDetOp(el) { /* detail changes: a single field each */
   $('tkNewDlg').addEventListener('close', () => { tkMicStop(true); TK.nw = null; });
   $('tkNewDlg').addEventListener('change', e => { if (e.target.id !== 'tkMicLang') return; try { localStorage.setItem('tkMicLang', e.target.value); } catch (x) { /* kept for this visit only */ } tkMicStop(true); }); // the speaking language is remembered on this device // Escape closes it too: the draft is not kept
   $('tkPplDlg').addEventListener('click', e => { if (e.target === $('tkPplDlg')) $('tkPplDlg').close(); });
-  addEventListener('hashchange', () => { if (tab === 'tasks' && TK.ready) tkLoad(true); tkOpenHash(); }); // CT93: the first visit is loaded by VIEWS.tasks, not twice
+  addEventListener('hashchange', () => { if (tab === 'tasks' && TK.ready && Date.now() - (TK.at || 0) > 5000) tkLoad(true); tkOpenHash(); }); // F20-015: a visit within 5 seconds of the last load does not read everything again // CT93: the first visit is loaded by VIEWS.tasks, not twice
   setInterval(() => { if (tab === 'tasks' && !document.hidden && TK.ready && !TK.busy) tkLoad(true); }, 60000);
 })();

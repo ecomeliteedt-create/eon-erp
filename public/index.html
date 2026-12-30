@@ -417,7 +417,7 @@
 <div class="foot"><span class="note l">Type or scan the SKU code. Enter moves to the next box. Ctrl+S saves.</span><button type="button" id="eCancel">Cancel</button><button id="eSave" class="b-grn">Save challan</button></div>
 </form></dialog>
 
-<dialog id="vDlg" aria-label="vDlg"><div class="dlg"><div id="vBody"></div><p class="err" id="vErr"></p><div class="foot" id="vActs"></div></div></dialog>
+<dialog id="vDlg" aria-label="View entry"><div class="dlg"><div id="vBody"></div><p class="err" id="vErr"></p><div class="foot" id="vActs"></div></div></dialog>
 
 <dialog id="pDlg" aria-label="New product"><form class="dlg" id="pForm" autocomplete="off">
 <h2 id="pTitle">New product</h2>
@@ -444,7 +444,7 @@
 <label class="ck"><input type="checkbox" id="glPrint" checked> After saving, open the label screen for the new labels <span id="glPcs"></span></label>
 <p class="note">✔ Stock, challans, aging and history all stay as they are; no new product is made. ✔ The old code <b id="glOldB"></b> is kept, so old labels still scan. ✖ No other product can take this old number.</p>
 <p class="err" id="glErr"></p><div class="foot"><button type="button" id="glCancel">Cancel</button><button class="b-grn" id="glGo">🚀 Go live</button></div></form></dialog>
-<dialog id="hDlg" aria-label="hDlg"><div class="dlg"><div id="hHead"></div>
+<dialog id="hDlg" aria-label="History"><div class="dlg"><div id="hHead"></div>
 <div class="scroll bordered" tabindex="0"><table id="tHist"><thead></thead><tbody></tbody></table></div>
 <div class="foot"><label class="ck l"><input type="checkbox" id="hAll"> All facilities</label><button id="hClose">Close</button><button class="b-pdf dlw" id="hPdf">Download PDF</button></div></div></dialog>
 
@@ -455,10 +455,10 @@
 <p class="note" id="cSum"></p><p class="err" id="cErr"></p>
 <div class="foot"><button id="cCancel">Cancel</button><button class="b-ind" id="cGo">Post adjustment</button></div></div></dialog>
 
-<dialog id="cfDlg" class="sm" aria-label="cfDlg"><form class="dlg" method="dialog"><h2 id="cfT"></h2><p id="cfX"></p><div class="foot"><button value="no">Cancel</button><button class="b-ind" value="yes" id="cfY">Yes</button></div></form></dialog>
+<dialog id="cfDlg" class="sm" aria-labelledby="cfT"><form class="dlg" method="dialog"><h2 id="cfT"></h2><p id="cfX"></p><div class="foot"><button value="no">Cancel</button><button class="b-ind" value="yes" id="cfY">Yes</button></div></form></dialog>
 <dialog id="rtDlg" aria-label="Return parcel"><form class="dlg" id="rtForm" autocomplete="off"><h2 id="rtDlgT">Return parcel</h2><div id="rtDlgB"></div><p class="err" id="rtErr"></p><div class="foot"><button type="button" class="b-red" id="rtDel" hidden>Delete</button><span style="flex:1"></span><button type="button" id="rtCancel">Close</button><button class="b-ind" id="rtSave">Save</button></div></form></dialog>
-<dialog id="stDlg" aria-label="stDlg"><form class="dlg" id="stForm" autocomplete="off"><h2 id="stDlgT"></h2><div id="stBody"></div><p class="err" id="stErr"></p><div class="foot"><button type="button" class="b-red" id="stDel" hidden>Delete item</button><span style="flex:1"></span><button type="button" id="stCancel">Close</button><button class="b-ind" id="stSave">Save</button></div></form></dialog>
-<dialog id="rsDlg" class="sm" aria-label="rsDlg"><form class="dlg" method="dialog"><h2 id="rsT"></h2><p id="rsX" class="note"></p><label>Reason<input id="rsIn" maxlength="200"></label><div class="foot"><button class="b-red" value="ok">Confirm</button><button type="button" id="rsNo">Back</button></div></form></dialog>
+<dialog id="stDlg" aria-labelledby="stDlgT"><form class="dlg" id="stForm" autocomplete="off"><h2 id="stDlgT"></h2><div id="stBody"></div><p class="err" id="stErr"></p><div class="foot"><button type="button" class="b-red" id="stDel" hidden>Delete item</button><span style="flex:1"></span><button type="button" id="stCancel">Close</button><button class="b-ind" id="stSave">Save</button></div></form></dialog>
+<dialog id="rsDlg" class="sm" aria-labelledby="rsT"><form class="dlg" method="dialog"><h2 id="rsT"></h2><p id="rsX" class="note"></p><label>Reason<input id="rsIn" maxlength="200"></label><div class="foot"><button class="b-red" value="ok">Confirm</button><button type="button" id="rsNo">Back</button></div></form></dialog>
 <dialog id="bDlg" class="bulk" aria-label="Bulk product import"><div class="dlg"><h2>Bulk product import</h2>
 <ol class="bsteps">
 <li><div><b>Download the template</b><span class="note">Excel file with all columns, sample rows and a “How to fill” sheet.</span></div><button id="bTpl">⬇ Template (.xlsx)</button></li>
@@ -494,7 +494,7 @@
 <div class="g2"><label>City<input id="fcCity" maxlength="60"></label><label>Pincode<input id="fcPin" maxlength="6" inputmode="numeric" placeholder="6 digits"></label></div>
 <p class="note" id="fcStat"></p><p class="err" id="fcErr"></p>
 <div class="foot"><button type="button" id="fcArch" class="b-red">Archive</button><span class="sp"></span><button type="button" id="fcCancel">Cancel</button><button class="b-ind">OK</button></div></form></dialog>
-<dialog id="ptDlg" class="sm" aria-label="ptDlg"><div class="dlg" id="ptBody"></div></dialog>
+<dialog id="ptDlg" class="sm" aria-label="Party"><div class="dlg" id="ptBody"></div></dialog>
 <dialog id="ssDlg" aria-label="⚙ Stock settings"><form class="dlg" id="ssForm" autocomplete="off"><h2>⚙ Stock settings</h2>
 <h3>Storage facilities</h3><p class="note">Where stock is kept. Click Edit to set the type, state, GSTIN and address, rename it or archive it. A facility can be archived only when it holds no stock. Changes are saved with “Save”.</p>
 <div id="ssFacs" class="ssfacs"></div><div id="ssUnk"></div>
@@ -528,7 +528,7 @@
 <dialog id="payDlg" class="sm" aria-label="Record vendor payment"><form class="dlg" id="payForm" autocomplete="off"><h2>Record vendor payment</h2>
 <div class="g2"><label>Date<input type="date" id="yDate"></label><label>Vendor<select id="yParty"></select></label><label>Amount ₹<input id="yAmt" type="number" min="0.01" max="100000000" step="0.01"></label><label>Mode<select id="yMode"><option>Bank / UPI</option><option>Cash</option><option>Cheque</option><option>Credit note</option></select></label><label>Ref / UTR / cheque no.<input id="yRef" maxlength="60"></label><label>Note<input id="yNote" maxlength="200"></label></div>
 <p class="err" id="yErr"></p><div class="foot"><button type="button" id="yCancel">Cancel</button><button class="b-ind">Save payment</button></div></form></dialog>
-<dialog id="palDlg" class="pal" aria-label="palDlg"><div class="dlg"><input id="palQ" type="search" placeholder="Search SKU, challan, party, report or action…" aria-label="Search everything" autocomplete="off"><ul id="palList" class="pall"></ul><p class="note">↑ ↓ to move · Enter to open · Esc to close</p></div></dialog>
+<dialog id="palDlg" class="pal" aria-label="Quick search"><div class="dlg"><input id="palQ" type="search" placeholder="Search SKU, challan, party, report or action…" aria-label="Search everything" autocomplete="off"><ul id="palList" class="pall"></ul><p class="note">↑ ↓ to move · Enter to open · Esc to close</p></div></dialog>
 
 <dialog id="rkDlg" class="sm" aria-label="▤ Rack / location"><form class="dlg" id="rkForm" autocomplete="off"><h2>▤ Rack / location</h2><p class="note" id="rkInfo"></p>
 <label>Rack number<input id="rkIn" maxlength="20" placeholder="e.g. R1-B2"></label>
@@ -581,7 +581,7 @@
 <ol data-pane="ios" class="steps" hidden><li>Open the link in <b>Safari</b> (or Chrome) and sign in with your email.</li><li>Tap the <b>Share</b> button (square with arrow ↑).</li><li>Scroll and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open it from the new icon. Tap <b>📷 Scan with phone camera</b> in Quick Scan.</li></ol>
 <p class="note">Camera: if the phone asks, tap <b>Allow</b>. If live camera does not start, use <b>📸 Take photo of code</b>: the phone camera opens, you snap the label and it is read at once. A Bluetooth / USB barcode scanner also works on phones: it types the code into the scan box.</p>
 <div class="foot"><button class="b-ind" id="apClose">Close</button></div></div></dialog>
-<dialog id="mnDlg" class="mn" aria-label="mnDlg"><div class="dlg"><div class="mnh"><b>Menu</b></div><div id="mnGrid" class="mng"></div></div></dialog>
+<dialog id="mnDlg" class="mn" aria-label="Menu"><div class="dlg"><div class="mnh"><b>Menu</b></div><div id="mnGrid" class="mng"></div></div></dialog>
 <nav id="bnav" aria-label="Phone navigation"><a href="#dashboard" data-t="dashboard" data-eon><i>⌂</i>Home</a><a href="#scan" data-t="scan" data-eon><i>📷</i>Quick Scan</a><a href="#overview" data-t="overview" data-eon><i>▦</i>Overview</a><a href="#inward" data-t="inward" data-eon><i>↘</i>Inward</a><a href="#outward" data-t="outward" data-eon><i>↗</i>Outward</a><a href="#edp" data-t="edp" id="bnEdp"><i>📝</i>EDP</a><a href="#yamuna" data-t="yamuna" id="bnYj"><i>🧵</i>Yamuna Ji</a><a href="#chat" data-t="chat" id="bnChat"><i>💬</i>Chat<b class="tcn" id="tcBnN" hidden></b></a><a href="#tasks" data-t="tasks" id="bnTasks"><i><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 12l3 3 5-6"/></svg></i>Tasks</a><a href="#" id="bnMore"><i>☰</i>More</a></nav>
 <datalist id="dlFac"></datalist><datalist id="dlBrand"></datalist><datalist id="dlCat"></datalist><datalist id="dlParty"></datalist><datalist id="dlVen"></datalist><datalist id="dlCus"></datalist><datalist id="dlSku"></datalist>
 <div class="keys" aria-hidden="true"><span><kbd>Alt+1…7</kbd>Menu · <kbd>Alt+8/9</kbd>In / Out</span><span><kbd>Alt+N</kbd>New</span><span><kbd>Ctrl+K</kbd>Search</span><span><kbd>Alt+Q</kbd>Quick scan</span><span><kbd>Enter</kbd>Next field</span><span><kbd>Ctrl+S</kbd>Save</span><span><kbd>Alt+E</kbd>Export PDF</span><span><kbd>Alt+L</kbd>Sign out</span><span><kbd>Esc</kbd>Cancel / Back</span></div>
