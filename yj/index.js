@@ -124,7 +124,7 @@ export async function yjRoute(u, env, request, url, parts, inCompany, early) {
     const hit = match(method, sub);
     if (!hit.r) return hit.pathHit ? failJson(405, 'Wrong method for this address') : failJson(404, 'Unknown Yamuna Ji address');
     const db = env.YJ_DB;
-    if (!db) return failJson(503, 'Yamuna Ji database is not connected yet (binding YJ_DB)');
+    if (!db) { console.error('Yamuna Ji: database binding YJ_DB is missing'); return failJson(503, 'The Yamuna Ji books are not connected yet.'); } // F20-006: the binding name is for the log, not the screen
     try { await ensureSeed(db); } catch (e) { if (/no such table/i.test(String(e && e.message))) return failJson(503, 'Yamuna Ji database is not set up yet (run yj/schema.sql)'); throw e; }
     const fdb = fastDb(db);
     // the early read is taken only when it was made for this very person (and it worked); otherwise the row is read now, as before
