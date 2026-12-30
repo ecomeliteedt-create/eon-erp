@@ -112,8 +112,8 @@ async function roleRow(env, id) {
   return r ? JSON.parse(r.data) : null;
 }
 let superAt = 0, superV = false;
-async function hasSuper(env) {
-  if (Date.now() - superAt < USER_TTL) return superV;
+async function hasSuper(env, fresh) {
+  if (!fresh && Date.now() - superAt < USER_TTL) return superV;
   const r = await env.DB.prepare("SELECT 1 AS x FROM docs WHERE col='ops' AND deleted=0 AND json_extract(data,'$.role')='super' AND COALESCE(json_extract(data,'$.active'),1) != 0 LIMIT 1").first();
   superAt = Date.now(); superV = !!r; return superV;
 }
@@ -1091,7 +1091,10 @@ async function write(u, env, request) {
   // F12-007: the activity log is add-only for every user, Admin included (T108). Restore (bulk) may write it back as before.
   // A client may not send an access line: those are written by the server (kind 'access', in the save that changes company access).
   if (!bulk && ops.some(o => o.col === 'log' && !o.same && (o.del || O('log|' + o.id) || (o.data && o.data.kind === 'access')))) return fail(403, 'permission_denied', 'The activity log can only be added to');
-  const no = rightsClash(u, ops, old, ops); if (no) return fail(403, 'permission_denied', no);
+  // EON-F12-001: no active Super Admin in the database yet: the signed-in active Admin may make themselves Super Admin (this one step only).
+  // Checked on a fresh read (not the cached one), so the rule cannot be used once a Super exists.
+  const selfSuper = u.level === 'admin' && !u.super && ops.length === 1 && ops[0].col === 'ops' && String(ops[0].id) === u.op && !ops[0].del && ops[0].data && ops[0].data.role === 'super' && !(await hasSuper(env, true));
+  const no = selfSuper ? null : rightsClash(u, ops, old, ops); if (no) return fail(403, 'permission_denied', no);
   // EON-F14-002: a daily report / morning check saved as a "new day" sends no base. If the day already has a report, that save
   // would replace it unseen: refuse, unless the very same content is sent again (a repeated save after a lost answer).
   for (const o of ops) { if (o.base != null || o.col !== 'edp' || o.del || !o.data) continue; const r0 = old['edp|' + o.id]; const bare = d => { if (!d) return ''; const { by, op, editedBy, ...x } = d; return JSON.stringify(x); };

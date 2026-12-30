@@ -515,7 +515,9 @@ function computeRole() {
   const rf = admin ? null : prof && sess && sess.k === 'op' ? rightsFor(prof) : rightsFor({ role: r === 'viewer' ? 'viewer' : 'staff', perms: prof && prof.perms });
   myRole = prof && sess && sess.k === 'op' ? prof.role || 'staff' : r === 'viewer' ? 'viewer' : r;
   myWrite = rf ? rf.write : true; myR = rf ? rf.R : null; myCo = admin ? new Set([...COS, 'admin']) : coSet(prof, myR); seeMoney = admin || !!(rf && rf.X.money);
-  isSuper = admin && (myRole === 'super' || !hasSuperNow() || local);
+  // EON-F12-001: with no Super Admin in the database, a user Admin is not Super Admin here (the server refuses role changes for them);
+  // they see only the "Make me Super Admin" button. The old rule (every Admin is Super until one exists) stays for the non-user session.
+  isSuper = admin && (myRole === 'super' || local || (!(sess && sess.k === 'op') && !hasSuperNow()));
   myFacs = r !== 'admin' && prof && prof.facs && prof.facs.length ? prof.facs : null;
   myPerms = { export: admin || !!(rf && rf.X.export), cancel: false, edit: false };
   const gate = r === 'pending' || r === 'paused';
