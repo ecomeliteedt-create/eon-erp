@@ -388,16 +388,18 @@ async function del(col, id) { if (local) { if (D[col]) delete D[col][id]; dirty 
 async function putMany(ops) { if (local) { ops.forEach(([c, i, d]) => d ? put(c, i, d) : del(c, i)); return; } const g = ops.length > 1 ? uid('g') : null; await Promise.all(ops.map(([c, i, d]) => d ? db.collection(c).doc(i).set(d, { g }) : db.collection(c).doc(i).delete({ g }))); }
 async function getDoc(col, id) { if (local) { const l = lsGet('erpAtt', {}); return col === 'att' ? l[id] || null : (D[col] || {})[id] || null; } const g = await db.collection(col).doc(id).get(); return g.exists ? g.data() : null; }
 async function putAtt(id, data) { if (local) { const l = lsGet('erpAtt', {}); if (data) l[id] = data; else delete l[id]; lsSet('erpAtt', l); return; } if (data) await db.collection('att').doc(id).set(data); else await db.collection('att').doc(id).delete(); }
+// F20-007: server text in the user's language (i18n.js lists the messages); English as the server sent it when i18n is not loaded
+const srvT = (m, pre) => window.srvText ? window.srvText(m, pre) : (pre ? pre + ': ' + m : m);
 const failMsg = e => { const c = e && e.code, m = String(e && e.message || '');
   if (/duplicate_code/.test(m)) return 'This item code is already used by another product. Use Products → Duplicates to merge.';
   if (/duplicate_no/.test(m)) return 'This number is already used by another entry (maybe saved from another device just now). Change the number and save again.';
   if (/no_stock: /.test(m)) return m.replace(/^.*no_stock: /, '');
   return c === 'aborted' ? 'Someone else changed this record just now. Close it, open it again and redo your change.'
-    : c === 'permission_denied' ? 'You do not have permission for this' + (m && m !== c && !/^Not allowed$/.test(m) ? ': ' + m.replace(/^Not allowed: /, '') : '.')
+    : c === 'permission_denied' ? (m && m !== c && !/^Not allowed$/.test(m) ? srvT(m.replace(/^Not allowed: /, ''), 'You do not have permission for this') : srvT('You do not have permission for this') + '.')
     : c === 'too_large' ? 'This record is too large (photo or file too big). Use a smaller photo.'
-    : c === 'rate_limited' ? (m && m !== c ? m : 'Too many requests. Wait a minute and try again.')
+    : c === 'rate_limited' ? (m && m !== c ? srvT(m) : srvT('Too many requests. Wait a minute and try again.'))
     : c === 'quota_exceeded' ? 'Storage is full: delete old data and try again.'
-    : c === 'invalid_argument' ? (m && m !== c ? 'Not saved: ' + m : 'Not saved: the data was not accepted.')
+    : c === 'invalid_argument' ? (m && m !== c ? srvT(m, 'Not saved') : srvT('the data was not accepted.', 'Not saved'))
     : c === 'unauthenticated' ? 'You are signed out. Sign in again.'
     : 'Could not save. Check the connection and try again.'; };
 let booting = true, gotData = false; // the page shows Loading until the first data arrives

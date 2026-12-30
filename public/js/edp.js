@@ -5,7 +5,7 @@
                                       ticks:[keys], times:{start,heat,end}, notes, photos:[1..6] }
    Photos are 'att' records named edp-<record id>-<1..6> (fetched when shown, like a challan's bill photo).
    Right: 'edp' (v = view, a = add a new day, e = change a saved day); an admin deletes. The server checks the same.
-   A saved morning check (mc) is view-only for everyone here; the server refuses a change from anyone but an admin.
+   A saved morning check (mc) is view-only for everyone but an admin, who can correct it; the server refuses a change from anyone but an admin.
    Loaded after returns.js. */
 const EDP_MC = [
   ['c1', 'Check the printing room is clean. If not, clean the room.'],
@@ -61,7 +61,7 @@ function edpLoad(kind, date, saved) {
   const d = saved ? JSON.parse(JSON.stringify(saved)) : edpBlank(kind);
   W.d = { ...edpBlank(kind), ...d };
   const dr = edpDrafts()[key];
-  if (dr && dr.d && (dr.base || 0) === base && !(saved && kind === 'mc')) { W.d = { ...edpBlank(kind), ...dr.d, photos: (dr.d.photos || []).filter(n => (W.d.photos || []).includes(n)) }; W.dirty = true; W.restored = true; }
+  if (dr && dr.d && (dr.base || 0) === base && !(saved && kind === 'mc')) { const kept = W.d.photos || []; W.lostPh = (dr.d.photos || []).filter(n => !kept.includes(n)).length; /* F14-007: photos added but never saved are not in the draft: say how many */ W.d = { ...edpBlank(kind), ...dr.d, photos: (dr.d.photos || []).filter(n => kept.includes(n)) }; W.dirty = true; W.restored = true; }
   else if (dr) edpDraftDrop(key);
   if (kind === 'dr') { if (!Array.isArray(W.d.rows) || !W.d.rows.length) W.d.rows = [{}]; if (!Array.isArray(W.d.purchase) || !W.d.purchase.length) W.d.purchase = [{}]; W.d.times = W.d.times || {}; }
   else { W.d.qty = W.d.qty || {}; W.d.extra = Array.isArray(W.d.extra) ? W.d.extra : []; }
@@ -119,7 +119,7 @@ async function edpAddPhotos(files) {
 }
 
 /* ----- the forms ----- */
-const edpCanEdit = W => canWrite && canS('edp', W.isNew ? 'a' : 'e') && !(W.kind === 'mc' && !W.isNew); // a saved morning check is view-only (the server refuses changes too)
+const edpCanEdit = W => canWrite && canS('edp', W.isNew ? 'a' : 'e') && !(W.kind === 'mc' && !W.isNew && !admin); // a saved morning check is view-only for everyone but an admin, who may correct it (the server rule: EDP_MC_LOCKED)
 const edpDis = W => edpCanEdit(W) ? '' : ' disabled';
 const edpTick = (W, k, html, cls = '') => `<label class="edpck ${cls}"><input type="checkbox" data-tick="${k}"${W.d.ticks.includes(k) ? ' checked' : ''}${edpDis(W)}><span>${html}</span></label>`;
 const edpNumIn = (attr, v, label, W) => `<input ${attr} inputmode="decimal" autocomplete="off" maxlength="12" value="${esc(v ?? '')}" aria-label="${esc(label)}"${edpDis(W)}>`;
@@ -164,6 +164,7 @@ function edpDraw() {
   body.innerHTML = `<div class="card pad edpform">
     <div class="head2"><div><h3>${EDP_KIND[W.kind]} · ${esc(fD(W.date))} <small class="note">${edpDayOf(W.date)}</small></h3><p class="note" id="edpState">${st}</p></div><span class="chip" id="edpProg"></span></div>
     <p class="edpwarn" id="edpWarn" hidden></p>
+    <p class="edpwarn" id="edpLost"${W.lostPh ? '' : ' hidden'}>${W.lostPh ? esc(W.lostPh + ' photo(s) not saved: attach them again.') : ''}</p>
     ${!ed ? `<p class="edpwarn ro">${W.kind === 'mc' && !W.isNew ? 'This morning check is saved. It can only be viewed.' : 'You can see this report but you cannot change it.'}</p>` : ''}
     ${W.kind === 'mc' ? edpMcHtml(W) : edpDrHtml(W)}
     <h4 class="edph">Notes</h4>

@@ -36,7 +36,7 @@
       try {
         const r = await fetch('/api/login', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, pin, keep: el.querySelector('#cfKeep').checked }) });
         const j = await r.json().catch(() => ({}));
-        if (!r.ok) { er.textContent = r.status === 401 ? 'Wrong name or PIN.' : (j.error && j.error.message) || 'Could not sign in. Try again.'; el.querySelector('#cfPin').value = ''; b.disabled = false; b.textContent = 'Sign in'; return; }
+        if (!r.ok) { er.textContent = r.status === 401 ? (window.srvText ? window.srvText('Wrong name or PIN') : 'Wrong name or PIN.') : (j.error && j.error.message) ? (window.srvText ? window.srvText(j.error.message) : j.error.message) : 'Could not sign in. Try again.'; el.querySelector('#cfPin').value = ''; b.disabled = false; b.textContent = 'Sign in'; return; }
         try { localStorage.setItem('erpOp', j.op); localStorage.setItem('erpLastName', name); localStorage.setItem('erpLastAct', String(Date.now())); sessionStorage.setItem('erpSess', JSON.stringify({ k: 'op', id: j.op, at: Date.now() })); } catch (x) {}
         location.reload();
       } catch (x) { er.textContent = 'No internet connection. Try again.'; b.disabled = false; b.textContent = 'Sign in'; }

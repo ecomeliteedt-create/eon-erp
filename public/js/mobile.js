@@ -1,14 +1,19 @@
 /* Phone use: camera scanning (live or photo), install-on-phone guide, bottom navigation. Loaded after extras.js. */
 
 /* ---------- camera scanner ---------- */
-const CAM = { inst: null, cb: null, cont: true, seen: {}, gen: 0 };
+const CAM = { inst: null, cb: null, cont: true, held: null, gen: 0 };
+const CAM_GAP = 400; // ms without a frame of the label before it counts as gone (about 5 missed frames at 12 per second)
 const camFmts = () => { const F = window.Html5QrcodeSupportedFormats || {}; return ['QR_CODE', 'CODE_128', 'CODE_39', 'EAN_13', 'EAN_8', 'UPC_A'].map(k => F[k]).filter(v => v != null); };
 function camNorm(t) { t = String(t || '').trim(); if (V.skuBy[t.toLowerCase()] || pcNum(t)) return t; const m = t.match(/[?&](?:sku|code)=([^&#]+)/i); if (m) { try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; } } /* T82: a bad % in a QR code is not a crash */ const last = t.split(/[\/\s]/).filter(Boolean).pop(); return last && V.skuBy[last.toLowerCase()] ? last : t; }
 const camMsg = (m, cls = '') => { $('camMsg').textContent = m; $('camMsg').className = 'qsmsg ' + cls; };
 function camHit(txt) {
-  // A label is counted once for as long as it stays in view: it counts again only after the camera has not seen it for 2 seconds.
-  // (It was added again every 1.6 s, and many times a second with two labels in view.)
-  const code = camNorm(txt), now = Date.now(), was = CAM.seen[code] || 0; CAM.seen[code] = now; if (now - was < 2000 || !$('camDlg').open) return;
+  // A label is counted once for as long as it stays in view. The camera decodes about 12 frames a second while a label is in view,
+  // so a gap of CAM_GAP ms with no frame of that code means the label has gone (or another one was shown). A second physical
+  // label with the same code, shown after that gap, counts again. A different code always counts (and ends the first one's window).
+  // (F13-002: the window used to restart on every frame, so two same-code labels swapped within 2 s were counted once.)
+  const code = camNorm(txt), now = Date.now(), held = CAM.held; CAM.held = { code, t: now };
+  if (held && held.code === code && now - held.t < CAM_GAP) return;
+  if (!$('camDlg').open) return;
   const qm = $('qsMsg'), before = qm ? qm.textContent : ''; let ok = false; try { ok = CAM.cb(code) !== false; } catch (e) { console.error(e); }
   // a known code that was not added (piece already scanned, sold, not in stock …): say why, not "not in catalog"
   const known = !!(V.skuBy[code.toLowerCase()] || pcNum(code)), why = !ok && known ? (qm && qm.textContent !== before && /neg/.test(qm.className) ? qm.textContent : 'Not added.') : '';
@@ -19,7 +24,7 @@ function camHit(txt) {
 }
 async function openCam(title, cb, cont = true) {
   if (CAM.inst) { const old = CAM.inst; CAM.inst = null; try { await old.stop(); } catch (e) {} try { old.clear(); } catch (e) {} } /* R284: a scanner still running is stopped first, so its camera is let go */
-  const g = ++CAM.gen; CAM.cb = cb; CAM.cont = cont; CAM.seen = {}; $('camT').textContent = title; $('camLog').innerHTML = ''; $('camView').hidden = false; $('camView').innerHTML = '';
+  const g = ++CAM.gen; CAM.cb = cb; CAM.cont = cont; CAM.held = null; $('camT').textContent = title; $('camLog').innerHTML = ''; $('camView').hidden = false; $('camView').innerHTML = '';
   if (!$('camDlg').open) $('camDlg').showModal(); camMsg('Starting camera…');
   try { await load('scan'); } catch (e) { $('camView').hidden = true; return camMsg('The scanner could not load. Check the internet connection.', 'neg'); }
   if (CAM.gen !== g) return; // closed while the scanner was loading
