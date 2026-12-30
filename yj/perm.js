@@ -27,7 +27,8 @@ admin('GET admin/backup, GET admin/backup/:table');
 /* ---- masters ---- */
 get('settings/company', 'company');
 add('settings/company', 'e', 'PUT company');
-get('settings/parties', 'parties parties/export parties/:id party-rates');
+get('settings/parties', 'parties parties/:id party-rates');
+get('settings/parties', 'parties/export', true);   // YJR-01: the export has credit limits, brokerage and opening amounts
 get('*', 'parties/search');
 add('settings/parties', 'a', 'POST parties, POST parties/import');
 add('settings/parties', 'e', 'PUT parties/:id, PUT party-rates/:party_id');
@@ -50,7 +51,8 @@ add('settings/ledgers', 'd', 'POST ledgers/:id/active, DELETE ledgers/:id, DELET
 /* ---- grey and purchase ---- */
 get('fabric/grey', 'grey grey/tps grey/form grey/:id');
 add('fabric/grey', 'a', 'POST grey');
-add('fabric/grey', 'e', 'PUT grey/:id, POST grey/:id/rack, POST grey/:id/bill-remove');
+add('fabric/grey', 'e', 'PUT grey/:id, POST grey/:id/rack');
+add('fabric/grey', 'e', 'POST grey/:id/bill-remove', true);   // YJR-05: takes back a posted purchase bill (money)
 add('fabric/grey', 'd', 'POST grey/:id/cancel');
 get('purchase/bills fabric/grey', 'weaver-bills');
 get('purchase/bills', 'weaver-bills/entered weaver-bills/:id');
@@ -73,8 +75,9 @@ add('fabric/mill', 'd', 'POST mill-challans/:id/cancel');
 get('fabric/rfd', 'rfd rfd/open-challans rfd/:id rfd/challan/:id');
 add('fabric/rfd', 'a', 'POST rfd');
 add('fabric/rfd', 'a', 'POST rfd/challan/:id/debit-note', true);
-add('fabric/rfd', 'e', 'PUT rfd/:id, POST rfd/challan/:id/close, POST rfd/challan/:id/reopen');
-add('fabric/rfd', 'd', 'POST rfd/:id/cancel');
+add('fabric/rfd', 'e', 'PUT rfd/:id, POST rfd/challan/:id/close');
+add('fabric/rfd', 'e', 'POST rfd/challan/:id/reopen', true);   // YJR-06: owner / accountant only in the role rules; re-costs the challan (money)
+add('fabric/rfd', 'd', 'POST rfd/:id/cancel', true);   // YJR-06: owner / accountant only in the role rules; cancelling re-costs the challan
 add('fabric/rfd', 'd', 'POST rfd/debit-note/:id/cancel', true);
 get('fabric/mill-bills', 'mill-bills mill-bills/unbilled mill-bills/:id');
 add('fabric/mill-bills', 'ae', 'POST mill-bills/calc');

@@ -406,9 +406,10 @@
       await YJ.lib('xlsx'); const X = window.XLSX, list = (await YJ.get('admin/backup')).tables, wb = X.utils.book_new();
       for (const [i, t] of list.entries()) {
         if (prog) prog.textContent = 'Reading ' + t + ' (' + (i + 1) + ' of ' + list.length + ')…';
-        const r = await YJ.get('admin/backup/' + t);
-        const cols = r.rows.length ? Object.keys(r.rows[0]) : [];
-        const aoa = [cols].concat(r.rows.map(x => cols.map(c => x[c] == null ? '' : x[c])));
+        let r = await YJ.get('admin/backup/' + t), rows = r.rows;   // YJR-03: a big table comes in pages: every page is added
+        for (let off = rows.length; r.more; off = rows.length) { if (prog) prog.textContent = 'Reading ' + t + ' (' + rows.length + ' rows so far)…'; r = await YJ.get('admin/backup/' + t, { offset: off }); rows = rows.concat(r.rows); }
+        const cols = rows.length ? Object.keys(rows[0]) : [];
+        const aoa = [cols].concat(rows.map(x => cols.map(c => x[c] == null ? '' : x[c])));
         X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(aoa.length ? aoa : [['(empty)']]), t.replace(/^yj_/, '').slice(0, 31));
       }
       const out = X.write(wb, { bookType: 'xlsx', type: 'array' });
