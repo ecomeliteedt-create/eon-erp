@@ -61,7 +61,7 @@ function seed(txns) {
 }
 const gst = (c, fac = '') => c.run(`REPORTS.find(r => r.id === 'gst')`).run(['2026-12-01', '2026-12-31'], fac);
 const tr = (id, to, o = {}) => ({ id, type: 'tr', no: 'TR-' + id, date: '2026-12-05', lines: [{ pid: 'p1', size: 'M', qty: 10, loc: 'Shop North', to, ...(o.rate ? { rate: o.rate } : {}) }], ...(o.status ? { status: o.status } : {}) });
-const LABEL = 'Inter-state transfers without tax value: ';
+const LABEL = 'Transfers between facilities without tax value (inter-state and same-state): ';
 
 await test('inter-state transfer with a stored value is counted as outward with IGST', async () => {
   const res = gst(seed({ t1: tr('t1', 'Shop West', { rate: 400 }) }));
