@@ -184,7 +184,7 @@ async function reversalRows(c, asOn) {
 async function gstSummary(c) {
   const { from, to } = range(c);
   // every part of the summary is asked for together (was one after the other: about ten trips)
-  const [{ docs, s }, pBooks, eBooks, cmp, rev] = await Promise.all([salesDocs(c, from, to), purchaseBooks(c.db, from, to), expenseBooks(c.db, from, to), twoBCompare(c.db, from, to), reversalRows(c, c.today)]);
+  const [{ docs, s }, pBooks, eBooks, cmp, rev] = await Promise.all([salesDocs(c, from, to), purchaseBooks(c.db, from, to), expenseBooks(c.db, from, to), twoBCompare(c.db, from, to), reversalRows(c, to)]);   // YJX: as on the period end, like the 180-day tab
   const out = outTotals(docs), books = pBooks.concat(eBooks);
   const itc = { taxable: sumBy(books, r => r.taxable), cgst: sumBy(books, r => r.cgst), sgst: sumBy(books, r => r.sgst), igst: sumBy(books, r => r.igst) };
   itc.gst = itc.cgst + itc.sgst + itc.igst;
@@ -237,14 +237,24 @@ async function gstr1Json(c) {
   for (const d of g.b2c.filter(b2clOk)) { const pos = posOf(d); if (!b2clMap.has(pos)) b2clMap.set(pos, []);
     b2clMap.get(pos).push({ inum: d.no, idt: dmy(d.date), val: rup(d.total), itms: d.rates.map(r => ({ num: r.gst_bp + 1, itm_det: { rt: r.gst_bp / 100, txval: rup(r.taxable), iamt: rup(r.igst), csamt: 0 } })) }); }
   const b2cl = [...b2clMap].map(([pos, inv]) => ({ pos, inv }));
+  // F03-002: CDNUR takes only B2CL notes (typ 'B2CL': inter-state, original invoice over Rs 2.5 lakh). Any other note to an unregistered buyer
+  // is not a CDNUR row (typ B2CS is not a CDNUR type): it reduces the B2CS line of its place of supply and rate (netted below).
+  const invTot = new Map(g.rows.filter(x => x.kind === 'Invoice').map(x => [x.no, x.total]));
+  const b2clNote = d => posOf(d) !== String(co.state_code || '24') && (invTot.get(d.ref) || d.total) > 25000000;
   const b2csMap = new Map();
   for (const d of g.b2c) if (!b2clOk(d)) for (const r of d.rates) {
     const pos = posOf(d), rt = r.gst_bp / 100, k = pos + '|' + rt;
     const e = b2csMap.get(k) || { sply_ty: pos === (co.state_code || '24') ? 'INTRA' : 'INTER', typ: 'OE', pos, rt, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
     e.txval += r.taxable; e.iamt += r.igst; e.camt += r.cgst; e.samt += r.sgst; b2csMap.set(k, e);
   }
+  for (const d of g.notes.filter(x => isNote(x) && !x.gstin && !b2clNote(x))) for (const r of d.rates) {   // F03-002: notes to unregistered buyers net off B2CS
+    const pos = posOf(d), rt = r.gst_bp / 100, k = pos + '|' + rt;
+    const e = b2csMap.get(k) || { sply_ty: pos === (co.state_code || '24') ? 'INTRA' : 'INTER', typ: 'OE', pos, rt, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
+    const sg = d.kind === 'Credit Note' ? -1 : 1;   // a credit note reduces the line, a debit note (interest) adds to it
+    e.txval += sg * r.taxable; e.iamt += sg * r.igst; e.camt += sg * r.cgst; e.samt += sg * r.sgst; b2csMap.set(k, e);
+  }
   const b2cs = [...b2csMap.values()].map(e => ({ ...e, txval: rup(e.txval), iamt: rup(e.iamt), camt: rup(e.camt), samt: rup(e.samt) }));
-  const cdnur = g.notes.filter(x => isNote(x) && !x.gstin).map(d => ({ typ: 'B2CS', ntty: ntty(d), nt_num: d.no, nt_dt: dmy(d.date), val: rup(d.total), pos: posOf(d), itms: itmsOf(d) }));
+  const cdnur = g.notes.filter(x => isNote(x) && !x.gstin && b2clNote(x)).map(d => ({ typ: 'B2CL', ntty: ntty(d), nt_num: d.no, nt_dt: dmy(d.date), val: rup(d.total), pos: posOf(d), itms: itmsOf(d) }));
   return {
     gstin: co.gstin || '', period: g.to.slice(5, 7) + g.to.slice(0, 4), note: 'Upload layout for manual filing. Check on the GST portal before you file.',
     gstr1: {
@@ -332,7 +342,8 @@ async function reversal(c) {
 
 /* ================= TDS ================= */
 async function tdsSummary(c) {
-  const fy = fyParam(c), [a, b] = fyBounds(fy), { from, to } = range(c);
+  // YJX: the financial year follows the period (the screen sends no fy); it was always the year of today, so a past period showed 0 payable
+  const { from, to } = range(c), fy = c.q.fy ? fyParam(c) : calc.fyOf(to), [a, b] = fyBounds(fy);
   // (the four sums are asked for together: one trip)
   const [ded, dedFy, paid, rec] = await Promise.all([
     first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=?", from, to),
