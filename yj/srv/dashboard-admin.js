@@ -66,7 +66,7 @@ async function dashboard(c) {
   const recDue30 = sum(recToday.filter(r => r.due_date <= end30), r => r.pending);
   const payDue30 = sum(payToday.filter(r => r.due_date <= end30), r => r.pending);
   const recPend = sum(recAll, r => r.pending), payPend = sum(payAll, r => r.pending);
-  const overdueRows = recAll.filter(r => r.over_days > 0 && r.pending > 0);
+  const overdueRows = recAll.filter(r => r.over_days > 0 && r.pending > 0 && r.doc_type !== 'interest_note');   // a note is never an overdue bill (YJE-01)
   const overdueParties = new Set(overdueRows.map(r => r.party_id)).size;
   const lotsMtr = sum(lotsIn, r => r.total_mtr);
   const pendEst = sum(pendLots, r => calc.amt(r.total_mtr, r.rate));

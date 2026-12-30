@@ -292,7 +292,7 @@ D('profit-lot', 'Sales', 'Profit per lot', { roles: FIN, money: true, totals: ['
 // ===== Outstanding =====
 const ageCols = [{ k: 'b0', l: '0-30', t: 'rs' }, { k: 'b1', l: '31-60', t: 'rs' }, { k: 'b2', l: '61-90', t: 'rs' }, { k: 'b3', l: '90+', t: 'rs', red: true }];
 // an interest debit note is a receivable but never an overdue bill (same rule as the Outstanding list)
-const billRows = async (x, side, extra) => (await outstanding(x.db, { side, asOn: x.asOn, ...extra })).filter(b => !(extra && extra.overdueOnly && b.doc_type === 'interest_note')).map(b => ({ ...b, balance: b.pending, age: days(b.doc_date, x.asOn) }));
+const billRows = async (x, side, extra) => (await outstanding(x.db, { side, asOn: x.asOn, ...extra })).filter(b => !(extra && extra.overdueOnly && b.doc_type === 'interest_note')).map(b => ({ ...b, balance: b.pending, age: days(b.doc_date, x.asOn), over_days: b.doc_type === 'interest_note' ? 0 : b.over_days }));   // a note: no days over (YJE-03)
 const withBuckets = rows => rows.map(r => ({ ...r, b0: r.age <= 30 ? r.balance : 0, b1: r.age > 30 && r.age <= 60 ? r.balance : 0, b2: r.age > 60 && r.age <= 90 ? r.balance : 0, b3: r.age > 90 ? r.balance : 0 }));
 const recvCards = rows => { const od = rows.filter(r => r.over_days > 0); return [{ l: 'Total Receivable', v: sum(rows, 'balance'), t: 'rs', s: rows.length + ' bills', c: 'c-ind' }, { l: 'Overdue beyond धारा', v: sum(od, 'balance'), t: 'rs', s: od.length + ' bills past due date', c: 'c-red' }, { l: 'Not Due Yet', v: sum(rows.filter(r => !(r.over_days > 0)), 'balance'), t: 'rs', s: 'inside credit days', c: 'c-grn' }, { l: '90+ days', v: sum(rows, 'b3'), t: 'rs', s: 'age from invoice date', c: 'c-org' }]; };
 D('recv-bill', 'Outstanding', 'Receivable bill-wise with ageing', { asOn: true, filters: ['party_id', 'broker_id'], totals: ['balance', 'b0', 'b1', 'b2', 'b3'],
@@ -305,7 +305,7 @@ D('recv-bill', 'Outstanding', 'Receivable bill-wise with ageing', { asOn: true, 
 D('pay-bill', 'Outstanding', 'Payable bill-wise', { asOn: true, roles: FIN, money: true, filters: ['party_id'], totals: ['amount', 'paid', 'pending'],
   cols: [{ k: 'doc_no', l: 'Bill No', t: 't', link: true }, { k: 'doc_date', l: 'Bill Date', t: 'd' }, { k: 'party', l: 'Party', t: 't' }, { k: 'kind', l: 'Type', t: 't' }, { k: 'amount', l: 'Bill Rs', t: 'rs' }, { k: 'paid', l: 'Paid Rs', t: 'rs' }, { k: 'pending', l: 'Balance Rs', t: 'rs' }, { k: 'due_date', l: 'Due Date', t: 'd' }, { k: 'over_days', l: 'Days over धारा', t: 'i' }, { k: 'msme', l: 'MSME', t: 'chip' }],
   rows: async x => (await billRows(x, 'P')).map(b => ({ doc_no: b.doc_no, doc_date: b.doc_date, party: b.party_name, party_id: b.party_id, kind: b.doc_type.replace(/_/g, ' '), amount: b.amount, paid: b.paid, pending: b.pending, due_date: b.due_date, over_days: b.over_days, msme: b.msme ? 'MSME' : '', msme_c: 'rt-amb', _doc: { type: b.doc_type, id: b.doc_id } })),
-  cards: rows => [{ l: 'Total Payable', v: sum(rows, 'pending'), t: 'rs', s: rows.length + ' bills', c: 'c-red' }, { l: 'Overdue', v: sum(rows.filter(r => r.over_days > 0), 'pending'), t: 'rs', s: 'past due date', c: 'c-amb' }, { l: 'Due in 7 days', v: sum(rows.filter(r => r.over_days <= 0 && r.due_date <= calc.addDays(calc.todayIST(), 7)), 'pending'), t: 'rs', s: 'next week', c: 'c-blu' }] });
+  cards: (rows, x) => [{ l: 'Total Payable', v: sum(rows, 'pending'), t: 'rs', s: rows.length + ' bills', c: 'c-red' }, { l: 'Overdue', v: sum(rows.filter(r => r.over_days > 0), 'pending'), t: 'rs', s: 'past due date', c: 'c-amb' }, { l: 'Due in 7 days', v: sum(rows.filter(r => r.over_days <= 0 && r.due_date <= calc.addDays(x.asOn, 7)), 'pending'), t: 'rs', s: 'next week', c: 'c-blu' }] });   // from the report's as-on date (YJE-02)
 
 D('os-ageing', 'Outstanding', 'Ageing', { asOn: true, filters: ['party_id'], totals: ['n', 'balance', 'b0', 'b1', 'b2', 'b3'],
   cmp: { key: 'party_id', val: 'balance', t: 'rs', l: 'Balance Rs last year', bad: true },
@@ -623,7 +623,8 @@ D('cashflow', 'MIS', 'Cash-flow next 30 days', { asOn: true, roles: FIN, money: 
     const ch = await all(x.db, "SELECT direction, cheque_date, amount, status FROM yj_cheques WHERE status IN ('in_hand','deposited') AND cheque_date<=?", calc.addDays(x.asOn, 30));
     const cash = await first(x.db, "SELECT COALESCE(SUM(g.dr),0)-COALESCE(SUM(g.cr),0)+COALESCE((SELECT SUM(opening_dr-opening_cr) FROM yj_ledgers WHERE kind IN ('cash','bank')),0) AS b FROM yj_gl g JOIN yj_ledgers l ON l.id=g.ledger_id WHERE l.kind IN ('cash','bank') AND g.date<=?", x.asOn);
     // Overdue (0), Week 1..5 = days 1-35 after the as-on date; later dates are outside the window (-1) and are left out
-    const wk = d => { const n = days(x.asOn, d); return n <= 0 ? 0 : n > 35 ? -1 : Math.ceil(n / 7); };
+    // due on the as-on date is not overdue (the Outstanding rule): it falls in week 1 (YJE-04)
+    const wk = d => { const n = days(x.asOn, d); return n < 0 ? 0 : n > 35 ? -1 : Math.max(1, Math.ceil(n / 7)); };
     const rows = [0, 1, 2, 3, 4, 5].map(i => ({ week: i === 0 ? 'Overdue' : 'Week ' + i, recv: 0, pdcIn: 0, pay: 0, pdcOut: 0 }));
     for (const b of rec) if (b.pending > 0 && wk(b.due_date) >= 0) rows[wk(b.due_date)].recv += b.pending;
     for (const b of pay) if (b.pending > 0 && wk(b.due_date) >= 0) rows[wk(b.due_date)].pay += b.pending;
@@ -683,8 +684,9 @@ function applyFilters(rows, f) {
 }
 function periodOf(c) {
   const q = c.q || {};
-  let from = q.from, to = q.to;
-  if (!from || !to) { [from, to] = calc.periodRange(q.period || 'This Year', c.today); }
+  // a date given on its own is kept; the other end comes from the period (YJE-06: a To date alone was dropped)
+  const [pf, pt] = calc.periodRange(q.period || 'This Year', c.today);
+  const from = q.from || pf, to = q.to || pt;
   if (!calc.isDate(from) || !calc.isDate(to)) throw err(400, 'Dates must be YYYY-MM-DD');
   if (from > to) throw err(400, 'The From date is after the To date');
   return { from, to };

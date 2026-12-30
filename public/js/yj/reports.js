@@ -98,7 +98,7 @@
   }
 
   // ---------- export text ----------
-  const cardText = cards => (cards || []).map(k => `${k.l}: ${k.t === 'rs' ? 'Rs ' + YJ.rs(k.v) : k.t === 'm' ? YJ.mtr(k.v) + ' mtr' : k.t === 'p' ? YJ.pct(k.v) : String(k.v)}`).join('\n');
+  const cardText = cards => (cards || []).map(k => `${k.l}: ${k.t === 'rs' ? 'Rs ' + YJ.rs(k.v) : k.t === 'm' ? YJ.mtr(k.v) + ' mtr' : k.t === 'p' ? YJ.pct(k.v) : k.t === 'x' ? (k.v / 100).toFixed(2) + ' x' : String(k.v)}`).join('\n');
   function download(name, mime, text) {
     const url = URL.createObjectURL(new Blob([text], { type: mime }));
     const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click();
