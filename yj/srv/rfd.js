@@ -48,7 +48,9 @@ async function costFigures(db, ch, o = {}) {
     est_rate: calc.finishCostRate({ greyValue: ch.grey_value, charges: ci.plus + expected, debitNotes, goodMtr }) };
 }
 // statement: put the cost per metre on the rolls of the challan that are still with us and not yet sold / sent on
-const costStmt = (c, challanId, rate) => stmt(c.db, "UPDATE yj_rolls SET cost_rate=?, updated_by=?, updated_at=? WHERE mill_challan_id=? AND src_type='rfd' AND status IN ('checking','free','booked')", rate, c.u.id, c.now, challanId);
+// EON-F15-005: the same roll set as the mill-bill refresh (mill-bills-checking.js refreshCost): sample rolls are in stock and re-costed too;
+// rolls that went to a jobber (or came back with a job charge) keep the charge the job owns.
+const costStmt = (c, challanId, rate) => stmt(c.db, "UPDATE yj_rolls SET cost_rate=?, updated_by=?, updated_at=? WHERE mill_challan_id=? AND src_type='rfd' AND status IN ('checking','free','booked','sample') AND NOT EXISTS (SELECT 1 FROM yj_job_challan_items j WHERE j.roll_id=yj_rolls.id)", rate, c.u.id, c.now, challanId);
 
 /* statements that close a challan: the metres that did not come go mill -> shortage (a gain comes in first), status closed.
    The moves carry doc_id = the challan id, so a reopen removes exactly these. */

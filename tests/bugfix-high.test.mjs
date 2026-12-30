@@ -278,4 +278,18 @@ await test('EON-F15-003: a roll in godown stock but not in its book is posted wi
   eq(yj.q1('SELECT mtr FROM yj_rolls WHERE id=?', r.id).mtr, 2500, 'roll now holds the metres found');
 });
 
+await test('EON-F15-005: a receipt at the mill re-costs the sample rolls of the challan too (same roll set as the mill bill)', async () => {
+  const lot = await yj.fx.lot({ tps: [50000, 50000, 50000], rate: 3200 });
+  const ch = await yj.fx.millChallan({ lot, rate: 800, allowed_bp: 600 });
+  const r1 = await yj.api('POST', 'rfd', { challan_id: ch.id, date: TODAY, rolls: [{ mtr: 5000, colour_text: 'Sample Blue' }] }, 'acc');
+  eq(r1.status, 200, 'first receipt: ' + JSON.stringify(r1.body));
+  const sampleRoll = yj.q1("SELECT id FROM yj_rolls WHERE mill_challan_id=? AND status='checking' LIMIT 1", ch.id);
+  yj.db.raw.prepare("UPDATE yj_rolls SET status='sample', cost_rate=1 WHERE id=?").run(sampleRoll.id); // an old cost, as a sample roll would keep
+  const r2 = await yj.api('POST', 'rfd', { challan_id: ch.id, date: TODAY, rolls: [{ mtr: 2000, colour_text: 'Sample Blue' }] }, 'acc');
+  eq(r2.status, 200, 'second receipt: ' + JSON.stringify(r2.body));
+  const live = yj.q("SELECT status, cost_rate FROM yj_rolls WHERE mill_challan_id=? AND status IN ('checking','sample')", ch.id);
+  ok(live.length > 1, 'there are rolls to compare');
+  eq(new Set(live.map(x => x.cost_rate)).size, 1, 'sample and checking rolls carry the same cost per metre: ' + JSON.stringify(live));
+});
+
 done();
