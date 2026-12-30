@@ -120,6 +120,7 @@ async function expenseInput(c, b) {
   await checkLock(c, date);
   const sets = await c.settings(), creditDays = p && p.credit_days > 0 ? p.credit_days : sets.default_credit_days;
   const g = await gstFor(c, party_id, taxable, gst_bp), tds_section = V.str(b, 'tds_section', { max: 20 }), warnings = [];
+  if (tds_section && !p) throw err(400, 'Pick the party to deduct TDS from, or clear the TDS section'); // F09-004: no silent under-deduction
   let tds = 0, tdsInfo = null;
   if (tds_section && p) {
     tdsInfo = await tdsFor(c, { party_id, section: tds_section, base: taxable, date, exclude_src_id: (c.p && c.p.id) || '' });   // an edit does not count itself in the year base

@@ -155,6 +155,7 @@ const TONE_EN = { soft: (n, d) => `Sharing your account statement from *${n}* (a
 function partyText(st, tone, lang) {
   const t = st.totals, hi = lang === 'hi', co = st.company ? st.company.name : '', d = calc.dmy(st.asOn), name = st.party.name;
   const bank = st.bank;
+  const noteAmt = sum(st.bills.filter(r => r.is_note), r => r.amount); // F10-005: interest already on a debit note; t.interest is only what is not billed yet
   const lines = st.bills.filter(r => r.pending > 0).map((r, i) => {
     const tail = r.overdue ? (hi ? `*${r.over} दिन ऊपर*` : `*${r.over} days over*`) : (hi ? `धारा बाकी (${-r.over} दिन)` : `not due (${-r.over} days left)`);
     return `${i + 1}) ${r.doc_no} · ${calc.dmy(r.doc_date)} · ${hi ? 'बाकी' : 'pending'} ${RS(r.pending)} · ${tail}`;
@@ -167,7 +168,8 @@ function partyText(st, tone, lang) {
     if (t.onacc) L.push(`On account जमा (बिल से नहीं जुड़ा): ${RS(t.onacc)}`);
     L.push('', 'बिल की सूची:', ...lines, '');
     if (tone === 'soft') L.push('समय मिलने पर payment भेजने की कृपा करें। अगर payment हो चुका है तो UTR / cheque की जानकारी भेज दें।');
-    if (tone === 'due') L.push(`कृपया overdue रकम ${RS(t.overdue)} इसी हफ़्ते भेज दें।`, `ब्याज ${calc.fmtPct(st.rate_bp || 0)} महीना के हिसाब से आज तक ${RS(t.interest)} बनता है।`);
+    if (tone === 'due') { if (t.overdue > 0) L.push(`कृपया overdue रकम ${RS(t.overdue)} इसी हफ़्ते भेज दें।`); else if (noteAmt > 0) L.push(`Byaj ka debit note ${RS(noteAmt)} payable hai.`); // F10-003: the "send this week" line only for an overdue amount
+      if (noteAmt > 0) L.push(`Byaj ${RS(noteAmt)} ka debit note ban chuka hai; abhi bina bill ka byaj ${RS(t.interest)} hai.`); else L.push(`ब्याज ${calc.fmtPct(st.rate_bp || 0)} महीना के हिसाब से आज तक ${RS(t.interest)} बनता है।`); }
     if (tone === 'final') L.push(`कृपया ${RS(t.overdue)} *3 दिन में* जमा कर दें।`, `ब्याज ${RS(t.interest)} का debit note बनेगा और payment आने तक नया माल नहीं भेज पाएँगे।`);
     if (bank) L.push('', 'बैंक की जानकारी:', bank.name, `A/c नं: ${bank.ac}`, `IFSC: ${bank.ifsc}`);
     L.push('', 'Statement PDF साथ में भेजा है।', '', 'धन्यवाद,', `${co}, Surat`);
@@ -178,7 +180,8 @@ function partyText(st, tone, lang) {
     if (t.onacc) L.push(`On account (not adjusted against a bill): ${RS(t.onacc)}`);
     L.push('', 'Bill list:', ...lines, '');
     if (tone === 'soft') L.push('Kindly arrange the payment at your convenience. If it is already paid, please share the UTR / cheque details.');
-    if (tone === 'due') L.push(`Please send the overdue amount of ${RS(t.overdue)} this week.`, `Interest at the agreed rate comes to ${RS(t.interest)} till today.`);
+    if (tone === 'due') { if (t.overdue > 0) L.push(`Please send the overdue amount of ${RS(t.overdue)} this week.`); else if (noteAmt > 0) L.push(`The interest debit note of ${RS(noteAmt)} is payable.`); // F10-003: the "send this week" line only for an overdue amount
+      if (noteAmt > 0) L.push(`Interest of ${RS(noteAmt)} is on the debit note; interest not yet billed: ${RS(t.interest)}.`); else L.push(`Interest at the agreed rate comes to ${RS(t.interest)} till today.`); }
     if (tone === 'final') L.push(`Please pay ${RS(t.overdue)} *within 3 days*.`, `An interest debit note of ${RS(t.interest)} will be raised and new goods will be on hold until payment.`);
     if (bank) L.push('', 'Bank details:', bank.name, `A/c no: ${bank.ac}`, `IFSC: ${bank.ifsc}`);
     L.push('', 'Statement PDF is attached.', '', 'Thank you,', `${co}, Surat`);

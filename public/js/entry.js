@@ -264,7 +264,8 @@ async function saveEntry(src) {
   if (ord) {
     // T116: an order cannot go below what is already received / dispatched against it (the server checks the same)
     if (old) { const dn = (V.orderState[old.id] || {}).done || {}, now = {}; out.forEach(l => { const k = l.pid + '|' + l.size; now[k] = (now[k] || 0) + l.qty; });
-      const low = Object.keys(dn).find(k => dn[k] > 0 && (now[k] || 0) < dn[k]); if (low) { const [pid, sz] = low.split('|'); return `${skuCode(D.products[pid], sz)}: ${num(dn[low])} ${type === 'po' ? 'already received' : 'already dispatched'} on this order. The ordered quantity cannot be less than that.`; } }
+      const oldQ = {}; (old.lines || []).forEach(l => { if (l) { const k = l.pid + '|' + l.size; oldQ[k] = (oldQ[k] || 0) + (+l.qty || 0); } }); // only a line this save lowers (as the server does)
+      const low = Object.keys(dn).find(k => dn[k] > 0 && (now[k] || 0) < dn[k] && (now[k] || 0) < (oldQ[k] || 0)); if (low) { const [pid, sz] = low.split('|'); return `${skuCode(D.products[pid], sz)}: ${num(dn[low])} ${type === 'po' ? 'already received' : 'already dispatched'} on this order. The ordered quantity cannot be less than that.`; } }
     if (type === 'po' && !seeMoney) out.forEach(l => { delete l.rate; });
     await put(type, id, { ...base, due: src.due || '', status: old ? old.status : 'open' });
     if (old) logIt(`Edited ${cfg.n.toLowerCase()} ${src.no}`);
@@ -312,7 +313,7 @@ function pcLineInfo(l, type) {
   const r = pcPick({}, l.pid + '|' + l.size + '|' + l.loc, Math.abs(q), sc.length ? sc : ((E.id && D.txns[E.id] && D.txns[E.id].lines) || []).flatMap(x => x.pid === l.pid && x.size === l.size ? x.ser || [] : []));
   if (r.err) return `<small class="pcl neg">${esc(r.err)}</small>`;
   const g = r.got.map(n => V.pc[n]).filter(Boolean); if (!g.length) return '';
-  const d = g.reduce((m, p) => Math.max(m, pcDays(p)), 0), it = g.reduce((a, p) => a + ipd(p.buy) * pcDays(p), 0);
+  const d = g.reduce((m, p) => Math.max(m, pcDays(p)), 0), it = g.reduce((a, p) => a + pcInt(p), 0); /* F10-001: each day at its own rate */
   return `<small class="pcl">🏷 ${g.slice(0, 3).map(p => pcCode(p.n)).join(' ')}${g.length > 3 ? ' +' + (g.length - 3) : ''} · <span class="${agCls(d)}">${d} days</span>${seeMoney && it ? ' · interest ' + inr(it) : ''}</small>`;
 }
 let eBusy = false;
@@ -340,7 +341,7 @@ $('eForm').onsubmit = async e => {
 /* ---------- view, cancel, approve, delete, print ---------- */
 let vRef = null, apBusy = false;
 function lineTable(t, kind) {
-  const isIn = t.type === 'in' || t.type === 'pret' || kind === 'po', rates = t.type === 'in' || t.type === 'pret' ? lineRates(t) : null, sr = !TYPE[kind || t.type].rate ? false : isIn ? seeMoney : t.type === 'tr' ? seeMoney && (t.lines || []).some(l => +l.rate > 0) : true /* damage, adjustment, SKU change have no rate; a transfer value is cost */, st = kind ? V.orderState[t.id] || {} : null, left = kind ? { ...(st.done || {}) } : null; /* done qty is shared out line by line, so the same SKU on two lines is not counted twice */
+  const isIn = t.type === 'in' || t.type === 'pret' || kind === 'po', rates = t.type === 'in' || t.type === 'pret' ? lineRates(t) : null, sr = !TYPE[kind || t.type].rate ? false : isIn ? seeMoney : t.type === 'tr' ? seeMoney && (t.lines || []).some(l => +l.rate > 0) : kind === 'so' ? seeMoney /* F06-006: a sales order's rate is money, as a purchase order's is */ : true /* damage, adjustment, SKU change have no rate; a transfer value is cost */, st = kind ? V.orderState[t.id] || {} : null, left = kind ? { ...(st.done || {}) } : null; /* done qty is shared out line by line, so the same SKU on two lines is not counted twice */
   return `<table><thead><tr><th>Item</th><th>SKU</th><th>Size</th>${kind ? '<th class="n">Ordered</th><th class="n">Done</th><th class="n">Pending</th>' : `<th>Facility</th>${t.type === 'tr' || t.type === 'dmg' ? '<th>To</th>' : ''}${t.type === 'conv' ? '<th>New SKU</th>' : ''}${t.type === 'in' ? '<th>Lot</th>' : ''}<th class="n">Qty</th>`}${sr ? '<th class="n">Rate</th><th class="n">Amount</th>' : ''}</tr></thead><tbody>${(t.lines || []).map((l, i) => {
     const p = D.products[l.pid] || { name: '(deleted)', code: '?' }, r = rates ? rates[i] : +l.rate || 0, k = l.pid + '|' + l.size, dn = kind ? Math.min(+l.qty || 0, Math.max(0, left[k] || 0)) : 0; if (kind) left[k] = (left[k] || 0) - dn;
     return `<tr><td><div class="it">${thumb(p, 's')}${esc(p.name)}</div></td><td><span class="chip ch-sku">${esc(skuCode(p, l.size))}</span></td><td>${esc(l.size)}</td>${kind ? `<td class="n">${num(l.qty)}</td><td class="n">${num(dn)}</td><td class="n">${num(Math.max(0, (+l.qty || 0) - dn))}</td>` : `<td>${esc(l.loc)}${l.cond === 'Damaged' ? ' <span class="note">(damaged)</span>' : ''}</td>${t.type === 'conv' ? `<td><span class="chip ch-sku">${esc(D.products[l.tpid] ? skuCode(D.products[l.tpid], l.tsize) : '(deleted)')}</span></td>` : ''}${t.type === 'tr' || t.type === 'dmg' ? `<td>${esc(l.to)}</td>` : ''}${t.type === 'in' ? `<td>${esc(l.lot || '')}</td>` : ''}<td class="n">${num(l.qty)}</td>`}${sr ? t.type === 'tr' && !(r > 0) ? '<td class="n">—</td><td class="n">—</td>' /* a transfer line saved without a value */ : `<td class="n">${inr(r)}</td><td class="n">${inr(r * Math.abs(l.qty))}</td>` : ''}</tr>`; }).join('')}</tbody></table>`;
@@ -361,7 +362,7 @@ function openView(id, kind) {
   const A = [];
   if (kind) {
     if (t.status === 'open' && canWrite && canS(kind, 'e') && canS(kind === 'po' ? 'in' : 'out', 'a')) A.push(['recv', kind === 'po' ? 'Receive stock (inward)' : 'Dispatch from order', kind === 'po' ? 'b-grn' : 'b-org']);
-    if (kind === 'so') A.push(['pick', 'Pick list PDF', 'b-pdf']);
+    if (kind === 'so' && t.status === 'open') A.push(['pick', 'Pick list PDF', 'b-pdf']); // F06-004: no pick list for a cancelled or closed order
     if (t.status === 'open' && canWrite && canS(kind, 'e')) A.push(['oedit', 'Edit', ''], ['oclose', 'Close order', '']); if (t.status === 'open' && canWrite && canS(kind, 'd')) A.push(['ocancel', 'Cancel order', 'b-red']);
     if (admin || (canWrite && canS(kind, 'd'))) A.push(['odel', 'Delete', 'b-red']);
   } else {
@@ -424,6 +425,7 @@ function printDoc(t, kind) {
     [`${SET().company || ''}`, `Date: ${fD(t.date)} ${fT(t.at)}${t.status && t.status !== 'ok' ? '   Status: ' + t.status.toUpperCase() : ''}`, `${cfg.party ? cfg.party + ': ' + (t.party || '—') + '    ' : ''}${cfg.ref ? cfg.ref + ': ' + (t.ref || '—') : ''}${t.reason ? '    Reason: ' + t.reason : ''}`].concat(t.note ? ['Note: ' + t.note] : []), { portrait: true, sign: true, ...(tail.length ? { tail } : {}) });
 }
 function pickList(o) {
+  if (o.status !== 'open') return toast('Only an open order has a pick list. This order is ' + (o.status || 'not open') + '.'); // F06-004
   const st = V.orderState[o.id], rows = [], seen = new Set();
   (o.lines || []).forEach(l => { const k = l.pid + '|' + l.size, q = (st.pend || {})[k] || 0; if (q <= 0 || seen.has(k)) return; seen.add(k); /* pend is the whole SKU: one row for it, even when it is on two order lines */ const p = D.products[l.pid] || {}; const facs = myFacList().map(f => [f, V.stock[k + '|' + f] || 0]).filter(x => x[1] > 0).map(x => `${x[0]} (${x[1]})`).join(', ');
     rows.push([skuCode(p, l.size), p.name || '', l.size, rackOf(p, l.size), facs || 'NO STOCK', q, '']); });
