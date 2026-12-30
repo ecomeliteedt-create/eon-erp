@@ -257,7 +257,7 @@ const TC_PH_MAX = 10; // photos per send: the most the composer holds
 const tcPhs = () => TC.ph ? [TC.ph, ...(TC.phx || [])] : [];
 const tcPhSet = list => { TC.ph = list[0] || ''; TC.phx = list.slice(1); };
 function tcOpen(id) {
-  if (TC.ed) { TC.ed = null; $('tcIn').value = TC.edKeep || ''; TC.edKeep = ''; }
+  if (TC.ed) { TC.ed = null; $('tcIn').value = TC.edKeep || ''; TC.edKeep = ''; TC.re = TC.edRe || null; TC.edRe = null; }
   if (TC.open && $('tcIn')) { TC.draft[TC.open] = $('tcIn').value; TC_DR.re[TC.open] = TC.re; TC_DR.ph[TC.open] = TC.ph; TC_DR.phx[TC.open] = TC.phx || []; }
   TC.open = Object.prototype.hasOwnProperty.call(TC.chats, id) ? id : ''; TC.sel = 0; TC.re = TC_DR.re[TC.open] || null; TC.ph = TC_DR.ph[TC.open] || ''; TC.phx = TC_DR.phx[TC.open] || []; TC.sigM = null; $('tcDown').hidden = true;
   const c = TC.chats[TC.open]; TC.mark = c && c.unread ? c.seen || 0 : -1; // -1: no "New messages" line (0 = nothing of this chat was read yet: the line goes above its first message)
@@ -296,7 +296,7 @@ function tcResend() {
 }
 addEventListener('online', () => { tcResend(); }); // the poll that follows (bottom of this file) is the one that asks
 // Edit chat: the composer holds the text of the message being edited; Send saves it (the server checks the rules). Cancel restores the draft.
-function tcEdEnd() { TC.ed = null; $('tcIn').value = TC.edKeep || ''; TC.edKeep = ''; tcGrow(); tcDraw(); }
+function tcEdEnd() { TC.ed = null; $('tcIn').value = TC.edKeep || ''; TC.edKeep = ''; TC.re = TC.edRe || null; TC.edRe = null; tcGrow(); tcDraw(); } // F17-007: the draft and the reply the user had before editing come back
 async function tcEditSend(c) {
   const m = TC.ed, text = $('tcIn').value.replace(/\r\n?/g, '\n').trim();
   if (!text) return toast('Write a message. To remove it, use Delete.');
@@ -341,7 +341,7 @@ $('tcFile').onchange = async () => {
   const take = files.slice(0, room), left = files.length - take.length, got = []; let skip = 0, why = '';
   for (const f of take) {
     let d = ''; try { d = await imgToData(f, 1400, 1400, .7); if (d.length > TC_IMG) d = await imgToData(f, 1000, 1000, .6); } catch (e) { d = ''; why = 'This file is not a photo the app can read.'; }
-    if (TC.open !== c0) return; // the chat was left while the photos were being made small: none of them is put into another chat
+    if (TC.open !== c0) return toast('The photos were not added: you left the chat while they were read. Open that chat and add them again.'); // F17-008: say so, do not drop them silently; none of them goes into another chat
     if (!d) { skip++; continue; }
     if (d.length > TC_IMG || !safeImg(d)) { skip++; why = 'Photo is too large. Try a smaller photo.'; continue; }
     got.push(d);
@@ -366,7 +366,7 @@ $('tcMsgs').addEventListener('click', async e => {
     if (k.startsWith('x:')) { const x = TC_ACT.find(y => y.id === k.slice(2)); tcDraw(); return x && x.run(c, m); }
     if (k === 'reply') { if (TC.ed) tcEdEnd(); TC.re = m; tcDraw(); return $('tcIn').focus(); } // F17-006: Reply leaves Edit mode
     if (k === 'copy') { try { await navigator.clipboard.writeText(m.t); toast('Copied'); } catch (x) { toast('Could not copy.'); } return tcDraw(); }
-    if (k === 'edit') { TC.edKeep = $('tcIn').value; TC.ed = m; TC.re = null; $('tcIn').value = m.t || ''; tcGrow(); tcDraw(); $('tcIn').focus(); return; }
+    if (k === 'edit') { if (!TC.ed) { TC.edKeep = $('tcIn').value; TC.edRe = TC.re; } /* F17-007: a second Edit keeps the first draft */ TC.ed = m; TC.re = null; $('tcIn').value = m.t || ''; tcGrow(); tcDraw(); $('tcIn').focus(); return; }
     if (k === 'retry') return tcPost(c.id, m);
     if (k === 'drop') { S.list = S.list.filter(x => x !== m); return tcDraw(); }
     if (k === 'del') { if (!(await confirm2('Delete this message?', 'It is removed for everyone in the chat. They will see “Message deleted”.', 'Delete'))) return tcDraw();

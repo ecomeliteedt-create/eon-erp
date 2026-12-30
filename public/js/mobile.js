@@ -107,6 +107,6 @@ if (!location.hash && phone()) location.hash = 'scan';
 /* ---------- turning the phone: some phones (iPhone) keep the page zoomed in after a turn to the side and back.
    The page's own scale is set again after every turn, so it always comes back to fit the screen. ---------- */
 { const vp = document.querySelector('meta[name="viewport"]'), base = vp && vp.content;
-  const fit = () => { if (!vp) return; vp.content = base + ',minimum-scale=1'; setTimeout(() => { vp.content = base; scrollTo(scrollX ? 0 : scrollX, scrollY); dispatchEvent(new Event('resize')); }, 350); };
+  const fit = () => { if (!vp) return; vp.content = base + ',minimum-scale=1'; setTimeout(() => { vp.content = base; scrollTo(scrollX, scrollY); /* F20-010: keep the horizontal position too (the old conditional always reset x to 0) */ dispatchEvent(new Event('resize')); }, 350); };
   addEventListener('orientationchange', fit);
   if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', fit); }

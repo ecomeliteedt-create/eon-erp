@@ -243,10 +243,14 @@ async function login(env, request, url) {
   { const cnt = await env.DB.batch([keys[0], keys[2]].map(k => env.DB.prepare(`INSERT INTO fails (k, n, t) VALUES (?, 1, ?)
       ON CONFLICT(k) DO UPDATE SET n = CASE WHEN ? - t > ${win} THEN 1 ELSE n + 1 END, t = ? RETURNING n`).bind(k, now, now, now)));
     if (cnt.some((c, i) => ((c.results && c.results[0]) || {}).n > lim[[keys[0], keys[2]][i][0]])) return fail(429, 'rate_limited', 'Too many wrong PINs. Wait 10 minutes.'); }
-  const { results } = await env.DB.prepare("SELECT id, data FROM docs WHERE col='ops' AND deleted=0 AND lower(trim(json_extract(data,'$.name')))=?").bind(name).all();
+  // F11-011: the name is compared in JavaScript (lower-cases accented capitals too; SQLite lower() folds only ASCII letters).
+  const { results: all } = await env.DB.prepare("SELECT id, data FROM docs WHERE col='ops' AND deleted=0").all();
+  const results = (all || []).filter(r => String((JSON.parse(r.data) || {}).name || '').trim().toLowerCase() === name);
+  let ran = false; // F11-012: every try does one PBKDF2, whether or not the name exists, so the timing does not tell which names exist
   for (const r of results) {
     const o = JSON.parse(r.data);
-    if (o.active === false || o.active === 0 || !o.pin || !o.salt) continue;
+    ran = true;
+    if (o.active === false || o.active === 0 || !o.pin || !o.salt) { await pbk(pin, 'erp-no-user'); continue; }
     if (await pinOk(o, pin)) {
       const st = [env.DB.prepare('DELETE FROM fails WHERE k IN (?, ?)').bind(keys[0], keys[2])]; // a right PIN clears this name's count
       if (!String(o.pin).startsWith('p3$')) { // upgrade the stored hash; the session tag stays the same
@@ -260,6 +264,7 @@ async function login(env, request, url) {
       return json({ ok: true, op: r.id, name: o.name, keep: b.keep === true }, 200, { 'set-cookie': await cookieFor(env, u, url, { k: b.keep === true }) });
     }
   }
+  if (!ran) await pbk(pin, 'erp-no-user'); // F11-012: an unknown name costs the same PBKDF2 as a known one
   // A wrong PIN (or an unknown name) is counted against the network too, after the check.
   await env.DB.prepare(`INSERT INTO fails (k, n, t) VALUES (?, 1, ?)
       ON CONFLICT(k) DO UPDATE SET n = CASE WHEN ? - t > ${win} THEN 1 ELSE n + 1 END, t = ?`).bind(keys[1], now, now, now).run();
@@ -967,15 +972,18 @@ function edpBad(d, id) {
 // The save itself is the same as the write queue's (same checks); only the route and the body are dedicated.
 async function opsPin(u, env, request) {
   let b; try { b = await request.json(); } catch (e) { return fail(400, 'invalid_argument', 'Bad JSON'); }
-  const d = b && b.data && typeof b.data === 'object' && !Array.isArray(b.data) ? { ...b.data } : null;
-  if (!d) return fail(400, 'invalid_argument', 'Send the user and the PIN');
+  const sent = b && b.data && typeof b.data === 'object' && !Array.isArray(b.data) ? { ...b.data } : null;
+  if (!sent) return fail(400, 'invalid_argument', 'Send the user and the PIN');
   if (u.level !== 'admin') return fail(403, 'permission_denied', 'Only an admin can set a PIN');
-  const pin = String(d.pin || '');
+  const pin = String(sent.pin || '');
   if (!/^\d{4,8}$/.test(pin)) return fail(400, 'invalid_argument', 'PIN must be 4 to 8 digits');
-  delete d.salt; delete d.ptag; delete d.outs; // the server makes the salt and keeps these
+  const id = typeof b.id === 'string' && b.id ? b.id : 'op' + hex(crypto.getRandomValues(new Uint8Array(8)));
+  // F12-006: the save replaces the whole user record, so the fields not sent (role, active, facilities, companies, phone...) are kept from the saved record.
+  const { results: saved } = await env.DB.prepare("SELECT data FROM docs WHERE col='ops' AND id=? AND deleted=0").bind(id).all();
+  const d = saved && saved[0] ? { ...JSON.parse(saved[0].data), ...sent } : sent;
   // F12-005: the copy's saved time goes along, so a PIN saved from an old copy is refused when someone changed the user since (as a normal save is)
   const base = b.base; delete d._at;
-  const id = typeof b.id === 'string' && b.id ? b.id : 'op' + hex(crypto.getRandomValues(new Uint8Array(8)));
+  delete d.salt; delete d.ptag; delete d.outs; // the server makes the salt and keeps these
   const req = new Request(request.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: [{ col: 'ops', id, data: d, base: base == null ? undefined : base }] }) });
   return write(u, env, req);
 }
@@ -1060,7 +1068,9 @@ async function write(u, env, request) {
   }
   // b1.3: a save whose answer was lost is sent again by the app. For add-only staff the second try was refused ("no edit right",
   // "can only be added") although the record was saved. The user's own record, sent again unchanged, is now simply kept as saved.
-  if (!bulk && u.level === 'staff') for (const o of ops) { const w = O(o.col + '|' + o.id); if (!o.del && w && (w.by == null || w.by === u.id || w.editedBy === u.id) && sameRec(w, o.data)) { o.data = w; o.same = true; } }
+  // F11-010: a staff save that asks for approval on a pending record (a live status sent, and the base is the current one or absent) is not the same record: it reaches the approval check.
+  // A save sent again after a lost answer carries the base from before the first save (stale), so it is still kept as saved.
+  if (!bulk && u.level === 'staff') for (const o of ops) { const w = O(o.col + '|' + o.id), cur = old[o.col + '|' + o.id]; const apprTry = !!w && w.status === 'pending' && liveT(o.data) && (o.base == null || !cur || +o.base === +cur.at); if (!o.del && w && !apprTry && (w.by == null || w.by === u.id || w.editedBy === u.id) && sameRec(w, o.data)) { o.data = w; o.same = true; } }
   // b1.4: one challan, one GST invoice number. A second number for the same challan (two people pressing at once) replaced the first,
   // so an invoice already printed carried a number that belonged to nothing.
   if (!bulk) for (const o of ops) { const w = o.col === 'inv' && !o.del && !o.same ? O('inv|' + o.id) : null; if (w && w.no && String(w.no) !== String(o.data.no)) return fail(400, 'invalid_argument', 'This challan already has invoice number ' + w.no + '. Open the invoice again.'); }
@@ -1250,6 +1260,14 @@ async function write(u, env, request) {
       else if (d.yj == null) delete d.yj;
       else if (typeof d.yj !== 'object' || Array.isArray(d.yj)) return fail(400, 'invalid_argument', 'Yamuna Ji rights must be a list of screens');
       else d.yj = YJR.clean(d.yj);
+      // F12-009: a role's name must be free (case ignored) and not be Admin or Super Admin, as the Roles screen checks. Built-in roles are not checked.
+      const RNAME_BUILT = { super: 1, admin: 1, staff: 1, viewer: 1 };
+      if (!RNAME_BUILT[o.id] && typeof d.name === 'string' && d.name.trim() && (!was || String(was.name || '').trim().toLowerCase() !== d.name.trim().toLowerCase())) {
+        const key = d.name.trim().toLowerCase();
+        const { results: rs } = await env.DB.prepare("SELECT data FROM docs WHERE col='roles' AND deleted=0 AND id != ?").bind(o.id).all();
+        const taken = ['admin', 'super admin'].includes(key) || (rs || []).some(r => String((JSON.parse(r.data) || {}).name || '').trim().toLowerCase() === key) || ops.some(x => x !== o && x.col === 'roles' && !x.del && x.data && String(x.data.name || '').trim().toLowerCase() === key);
+        if (taken) return fail(400, 'invalid_argument', 'A role with this name already exists.');
+      }
     }
     if (col === 'ops' && !bulk) { // company access: a known list in one fixed shape; a save that carries no list keeps the saved one
       if (d.cos != null) { const bad = cosBad(d.cos); if (bad) return fail(400, 'invalid_argument', bad); d.cos = cosNorm(d.cos); }
@@ -1497,7 +1515,7 @@ const CHAT_HEIR_RANK = `COALESCE((SELECT CASE WHEN json_extract(d.data, '$.role'
 const chatHeir = (env, c) => env.DB.prepare('UPDATE chat_rooms SET by = COALESCE((SELECT uid FROM chat_members WHERE chat = ?1 AND gone = 0 ORDER BY ' + CHAT_HEIR_RANK + ' DESC, at, uid LIMIT 1), by) WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM chat_members WHERE chat = ?1 AND uid = chat_rooms.by AND gone = 0)').bind(c);
 // The sender's id for a new message, or NULL (the save then fails) when the sender is over a per-minute limit: checked in the same step as the save,
 // so many messages sent at the same moment cannot all pass. ?2 = user, ?3 = now, ?5 = 1 with a photo.
-const CHAT_UID_OK = `(SELECT ?2 WHERE (SELECT COUNT(*) FROM chat_msgs WHERE uid = ?2 AND at > ?3 - 60000) < ${CHAT_PER_MIN} AND (?5 = 0 OR (SELECT COALESCE(SUM(img), 0) FROM chat_msgs WHERE uid = ?2 AND at > ?3 - 60000) < ${CHAT_IMG_PER_MIN}))`;
+const CHAT_UID_OK = `(SELECT ?2 WHERE (SELECT COUNT(*) FROM chat_msgs WHERE uid = ?2 AND at > ?3 - 60000) + (SELECT COALESCE(SUM(n), 0) FROM chat_rate WHERE uid = ?2 AND k = 'edit' AND slot >= (?3 - 60000) / 60000) < ${CHAT_PER_MIN} AND (?5 = 0 OR (SELECT COALESCE(SUM(img), 0) FROM chat_msgs WHERE uid = ?2 AND at > ?3 - 60000) < ${CHAT_IMG_PER_MIN}))`;
 // CT63: the votes of people who leave or are removed (ids: JSON list) come off the polls of the chat that are still open, in the same batch,
 // after the members' rows are marked as gone. A closed poll keeps its final result.
 const CHAT_POLL_OPEN = "kind = 'poll' AND del = 0 AND COALESCE(json_extract(meta, '$.closed'), 1) = 0";
@@ -1599,7 +1617,8 @@ async function chatSendRun(u, env, b, track) {
   let re = null;
   if (b.re != null) { re = await chatReOk(env, u, room.id, b.re, true); if (!re) return fail(400, 'invalid_argument', 'The message you reply to is not in this chat'); } // CT30: not a deleted one
   const now = Date.now(), slow = () => fail(429, 'rate_limited', 'Too many messages in a short time. Wait a minute and try again.');
-  const over = async () => { const c = await env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(img), 0) AS p FROM chat_msgs WHERE uid = ? AND at > ?').bind(u.op, now - 60000).first(); return c.n >= CHAT_PER_MIN || (!!img && c.p >= CHAT_IMG_PER_MIN); };
+  // F17-003: message edits count toward the same per-minute limit as sends (see chatMsgEdit)
+  const over = async () => { const c = await env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(img), 0) AS p FROM chat_msgs WHERE uid = ? AND at > ?').bind(u.op, now - 60000).first(); const eds = await env.DB.prepare("SELECT COALESCE(SUM(n), 0) AS n FROM chat_rate WHERE uid = ? AND k = 'edit' AND slot >= ?").bind(u.op, Math.floor((now - 60000) / 60000)).first(); return c.n + eds.n >= CHAT_PER_MIN || (!!img && c.p >= CHAT_IMG_PER_MIN); };
   if (await over()) return slow();
   const st = [chatBump(env, room.id),
     env.DB.prepare(`INSERT INTO chat_msgs (chat, uid, at, body, img, re, ver, cid, kind, meta) VALUES ((SELECT chat FROM chat_members WHERE chat = ?1 AND uid = ?2 AND gone = 0), ${CHAT_UID_OK}, ?3, ?4, ?5, ?6, (SELECT ver FROM chat_rooms WHERE id = ?1), ?7, ?8, ?9)`).bind(room.id, u.op, now, text, img ? 1 : 0, re, cid, kind, meta), // still a member and under the per-minute limits at the moment of saving, or the whole batch fails (chat and uid are NOT NULL)
@@ -1708,7 +1727,7 @@ const chatHeirIdle = (env, c) => env.DB.prepare("UPDATE chat_rooms SET by = COAL
 async function chatEdit(u, env, b) {
   let room = await chatRoom(env, u, b.c); if (!room) return chatGone();
   await chatHeirIdle(env, room.id).run(); room = await chatRoom(env, u, b.c) || room; // F04-002
-  if (!(await chatbRate(env, u, 'edit', CHATB_EDIT_PER_MIN))) return chatbBusy(); // CT73
+  if (!(await chatbRate(env, u, 'gedit', CHATB_EDIT_PER_MIN))) return chatbBusy(); // CT73 (F18-010: its own key, so group changes do not use up the message-edit limit)
   if (room.kind !== 'g') return fail(400, 'invalid_argument', 'Only a group can be changed');
   if (room.by !== u.op && u.level !== 'admin') return fail(403, 'permission_denied', 'Only the person who made the group, or an admin in it, can change it');
   const add = b.add == null ? [] : chatList(b.add, CHAT_GROUP), rem = b.remove == null ? [] : chatList(b.remove, CHAT_GROUP), now = Date.now();
@@ -1788,7 +1807,12 @@ const CHATA_EXT = { pdf: '%PDF', xlsx: 'P', docx: 'P', pptx: 'P', odt: 'P', ods:
 // CT60: a text file has no NUL or other control bytes; an Office file (OOXML) holds its [Content_Types].xml entry, an OpenDocument file its mimetype entry
 const CHATA_BODY = { csv: 'text', txt: 'text', xlsx: 'ooxml', docx: 'ooxml', pptx: 'ooxml', odt: 'odf', ods: 'odf', odp: 'odf' };
 const chataBodyOk = (ext, data) => { const k = Object.prototype.hasOwnProperty.call(CHATA_BODY, ext) ? CHATA_BODY[ext] : null; if (!k) return true; const bin = atob(data);
-  if (k === 'text') return !/[\x00-\x08\x0b\x0e-\x1f]/.test(bin);
+  if (k === 'text') { // F17-005: a UTF-16 text file (Notepad 'Unicode') has a byte order mark and NUL bytes: check its characters instead
+    if (bin.length >= 2 && ((bin.charCodeAt(0) === 0xff && bin.charCodeAt(1) === 0xfe) || (bin.charCodeAt(0) === 0xfe && bin.charCodeAt(1) === 0xff))) {
+      const be = bin.charCodeAt(0) === 0xfe; if ((bin.length - 2) % 2) return false;
+      for (let i = 2; i < bin.length; i += 2) { const c = be ? (bin.charCodeAt(i) << 8) | bin.charCodeAt(i + 1) : (bin.charCodeAt(i + 1) << 8) | bin.charCodeAt(i); if (c < 0x20 && c !== 9 && c !== 10 && c !== 13) return false; }
+      return true; }
+    return !/[\x00-\x08\x0b\x0e-\x1f]/.test(bin); }
   if (k === 'ooxml') return bin.includes('[Content_Types].xml');
   return bin.includes('mimetype') && bin.includes('application/vnd.oasis.opendocument.'); };
 const CHATA_AUDIO = { 'audio/webm': '\x1a\x45\xdf\xa3', 'audio/ogg': 'OggS', 'audio/mp4': 'ftyp' };
@@ -3061,7 +3085,8 @@ export async function onRequest(context) {
       const held = (await env.DB.prepare("SELECT v FROM counters WHERE k = ?").bind('lock:' + k).first());
       return json({ ok: !!held && held.v === expiry });
     }
-    if (m === 'POST' && a === 'ai') return coOk(u, 'eon') ? await ai(u, env, request, context) : fail(403, 'permission_denied', 'Not in the EON company');
+    // F11-013: the assistant is for users with at least one screen right (chat alone does not count), so a chat-only role cannot spend the Claude budget.
+    if (m === 'POST' && a === 'ai') return !coOk(u, 'eon') ? fail(403, 'permission_denied', 'Not in the EON company') : (u.level === 'admin' || Object.keys(u.R || {}).some(k => k !== 'chat' && has(u, k, 'v')) || ['store', 'returns'].some(k => has(u, k, 'v'))) ? await ai(u, env, request, context) : fail(403, 'permission_denied', 'Your role has no screen right for the assistant');
     return fail(404, 'not_found', 'Unknown address');
   }
 }
