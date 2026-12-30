@@ -161,9 +161,12 @@ const gstOf = (p, rate, incl) => { const S = SET(); if (p && p.gst != null && p.
 const valMethod = () => SET().val || 'last';
 const saleCost = (t, i, l) => { const c = V.cogs && V.cogs[t.id + '|' + i]; return c != null ? c : unitCost(l.pid, l.size); };
 /* A transfer between facilities: 'i' = different states (a supply, IGST), 'c' = same state under another GSTIN (CGST+SGST), '' = same state and same GSTIN (no GST). */
-const trSupply = (a, b) => { const S = SET(), st = n => String(facInfo(n).state || S.state || '').trim().toLowerCase(), gn = n => String(facInfo(n).gstin || S.gstin || '').trim().toUpperCase(), sa = st(a), sb = st(b), ga = gn(a), gb = gn(b); return sa && sb && sa !== sb ? 'i' : ga && gb && ga !== gb ? 'c' : ''; };
+// EON-F05-002: the state and GSTIN of each facility are stored on a transfer line when it is saved (line.trs); the split uses them, so a later
+// change of a facility in Settings does not re-tax an old transfer. A line saved before that is worked out from the facilities as before.
+const trStateOf = n => { const S = SET(); return { s: String(facInfo(n).state || S.state || '').trim().toLowerCase(), g: String(facInfo(n).gstin || S.gstin || '').trim().toUpperCase() }; };
+const trSupply = (a, b, l) => { const v = l && l.trs, A = v ? { s: v.fs, g: v.fg } : trStateOf(a), B = v ? { s: v.ts, g: v.tg } : trStateOf(b); return A.s && B.s && A.s !== B.s ? 'i' : A.g && B.g && A.g !== B.g ? 'c' : ''; };
 /* Tax on transfer lines [{ pid, qty, rate, loc, to }]. The value on a transfer line is always before tax, whatever the sales "rates include GST" setting says. */
-const trTax = lines => { const o = { tx: 0, c: 0, i: 0, sup: 0, noVal: 0, g: new Set() }; (lines || []).forEach(l => { const k = trSupply(l.loc, l.to); if (!k) return; o.sup++; if (!(+l.rate > 0)) { o.noVal++; return; } const g = gstOf(D.products[l.pid], +l.rate, false), tx = Math.abs(+l.qty || 0) * +l.rate; o.g.add(g); o.tx += tx; if (k === 'i') o.i += tx * g / 100; else o.c += tx * g / 200; }); o.total = o.tx + 2 * o.c + o.i; return o; };
+const trTax = lines => { const o = { tx: 0, c: 0, i: 0, sup: 0, noVal: 0, g: new Set() }; (lines || []).forEach(l => { const k = trSupply(l.loc, l.to, l); if (!k) return; o.sup++; if (!(+l.rate > 0)) { o.noVal++; return; } const g = gstOf(D.products[l.pid], +l.rate, false), tx = Math.abs(+l.qty || 0) * +l.rate; o.g.add(g); o.tx += tx; if (k === 'i') o.i += tx * g / 100; else o.c += tx * g / 200; }); o.total = o.tx + 2 * o.c + o.i; return o; };
 const unitCost = (pid, s) => { const k = pid + '|' + s, m = valMethod(); if (m === 'fifo' && V.fifoUnit[k] != null) return V.fifoUnit[k]; /* a layer at 0 is a real cost: no fallback to the catalog */ const v = m === 'wavg' ? V.wavg[k] : m === 'fifo' ? undefined : V.last[k]; return v || buyOf(pid, s); };
 
 function derive() {

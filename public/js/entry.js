@@ -245,7 +245,8 @@ async function saveEntry(src) {
   if ([...Object.values(D.txns), ...Object.values(D.po), ...Object.values(D.so)].some(t => noKey(t.no) === noKey(src.no) && t.id !== src.id)) return 'This number is already used.';
   const out = lines.map(l => { const o = { pid: l.pid, size: l.size, qty: +String(l.qty).trim() };
     if (!ord) o.loc = (type === 'sret' && l.cond === 'Damaged') ? DMG : String(l.loc || (facMode(type) === 'input' ? src.fac || (facAll().includes((D.products[l.pid] || {}).loc) ? D.products[l.pid].loc : '') : src.fac || '')).trim();
-    if (type === 'tr') o.to = (l.to || src.to).trim(); if (type === 'dmg') o.to = DMG; if (type === 'conv') { o.tpid = l.tpid; o.tsize = l.tsize; }
+    if (type === 'tr') { o.to = (l.to || src.to).trim(); const A = trStateOf(o.loc), B = trStateOf(o.to); o.trs = { fs: A.s, fg: A.g, ts: B.s, tg: B.g }; } // EON-F05-002: the facilities' state and GSTIN as they are now
+    if (type === 'tr') {} if (type === 'dmg') o.to = DMG; if (type === 'conv') { o.tpid = l.tpid; o.tsize = l.tsize; }
     if (type === 'in' && l.lot) o.lot = String(l.lot).trim().slice(0, 30); if (type === 'sret') { o.cond = l.cond; if (o.loc === DMG) { const rf = l.loc && l.loc !== DMG ? l.loc : src.fac || l.rf || ''; if (rf) o.rf = String(rf).trim(); } } // rf: the facility a damaged return came back to (for facility-wise reports)
     if (rateKind(type) === 'sale' || ord) o.rate = +l.rate || 0;
     if (rateKind(type) === 'value' && seeMoney && String(l.rate ?? '').trim() !== '') o.rate = +l.rate || 0; // transfer value: optional, before tax. Without the "see prices" right nothing is sent: the server keeps what the line had

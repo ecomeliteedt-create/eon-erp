@@ -416,4 +416,14 @@ await test('EON-F05-001: a transfer to or from a facility with a GSTIN but no st
   ok(typeof msg === 'string' && /Set the state of Shop South in Stock settings/.test(msg), 'refused with the message: ' + JSON.stringify(msg));
 });
 
+await test('EON-F05-002: an old transfer keeps its GST split when a facility\'s state changes later (the state is stored on the line)', async () => {
+  const c = await fresh();
+  c.api.setD({ settings: { main: { facs: ['Shop North', 'Shop South'], company: 'Test Co', state: 'Gujarat', facInfo: { 'Shop North': { gstin: '24AAAAA0000A1Z5', state: 'Gujarat' }, 'Shop South': { gstin: '27AAAAA0000A1Z5', state: 'Maharashtra' } } } } });
+  const line = { loc: 'Shop North', to: 'Shop South', trs: { fs: 'gujarat', fg: '24AAAAA0000A1Z5', ts: 'maharashtra', tg: '27AAAAA0000A1Z5' } };
+  eq(c.run('trSupply("Shop North", "Shop South", ' + JSON.stringify(line) + ')'), 'i', 'split at save time: inter-state');
+  c.api.setD({ settings: { main: { facs: ['Shop North', 'Shop South'], company: 'Test Co', state: 'Gujarat', facInfo: { 'Shop North': { gstin: '24AAAAA0000A1Z5', state: 'Gujarat' }, 'Shop South': { gstin: '24AAAAA0000A1Z5', state: 'Gujarat' } } } } });
+  eq(c.run('trSupply("Shop North", "Shop South", ' + JSON.stringify(line) + ')'), 'i', 'the stored state still decides after Settings changed');
+  eq(c.run('trSupply("Shop North", "Shop South")'), '', 'a line without stored states follows the facilities as now');
+});
+
 done();
