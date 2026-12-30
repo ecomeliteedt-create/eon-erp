@@ -97,4 +97,17 @@ await test('EON-F02-002: an unchanged inward (same rates and charges) is not sen
   eq(a.doc('txns', 'i1').status || 'ok', 'ok', 'no approval needed for an unchanged entry');
 });
 
+await test('EON-F19-001: a facility-limited user is refused an invoice number that already exists for another facility\'s dispatch', async () => {
+  const a = await makeApp();
+  a.seed('settings', 'main', { facs: ['Main', 'Second'] });
+  a.seed('roles', 'packer', { name: 'Packer', rights: { in: 'vaed', out: 'vaed', sret: 'vae', catalog: 'vae', so: 'vae', po: 'vae', ledger: 'v', finance: 'v' }, money: false });
+  a.seed('ops', 'pkf', { name: 'Packer Fac', role: 'packer', facs: ['Main'] });
+  await a.write([{ col: 'txns', id: 'i0', data: { type: 'in', no: 'CH-0', date: T, party: 'Test Vendor', lines: [{ pid: 'p1', size: 'M', qty: 5, loc: 'Second', rate: 100 }] } }]);
+  await a.write([{ col: 'txns', id: 'o1', data: { type: 'out', no: 'D-1', date: T, party: 'Test Party', lines: [{ pid: 'p1', size: 'M', qty: 1, loc: 'Second', rate: 100 }] } }]);
+  eq((await a.call('POST', 'invoice', { id: 'o1', fy: 2026, txn: 'D-1', date: T })).status, 200, 'admin takes the number');
+  const r = await a.call('POST', 'invoice', { id: 'o1', fy: 2026, txn: 'D-1', date: T }, 'pkf');
+  eq(r.status, 403, 'restricted user gets no invoice details of another facility');
+  ok(!/INV\//.test(JSON.stringify(r.body)), 'no invoice number in the answer');
+});
+
 done();

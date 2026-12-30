@@ -336,7 +336,14 @@ async function invoiceNo(u, env, request) {
   // GST invoice numbers are used up for good: only Dispatch writers (or admins) may take one; a ledger viewer may not.
   if (u.level === 'view' || !(['a', 'e'].some(a => has(u, 'out', a)))) return fail(403, 'permission_denied', 'Not allowed');
   const read = () => env.DB.prepare("SELECT data FROM docs WHERE col='inv' AND id=? AND deleted=0").bind(id).first();
-  const have = await read(); if (have) return json(JSON.parse(have.data));
+  const have = await read();
+  if (have) { // EON-F19-001: the same facility and lock-date rules as for a new number, before the saved one is shown
+    const hv = await env.DB.prepare("SELECT data FROM docs WHERE col='txns' AND id=? AND deleted=0").bind(id).first(), ht = hv ? (() => { try { return JSON.parse(hv.data); } catch (e) { return null; } })() : null;
+    if (u.facs && (!hv || !facsTouch(u, hv.data))) return fail(403, 'permission_denied', 'Not allowed: this dispatch is at another facility');
+    if (u.level !== 'admin' && ht) { const sr = await env.DB.prepare("SELECT json_extract(data,'$.lockDate') AS l FROM docs WHERE col='settings' AND id='main' AND deleted=0").first(), lockDate = String((sr && sr.l) || '');
+      if (lockDate && ht.date <= lockDate) return fail(403, 'permission_denied', 'Entries up to ' + lockDate + ' are locked by the admin'); }
+    return json(JSON.parse(have.data));
+  }
   // The challan itself decides, not the request: it must be a saved dispatch that is live; its date gives the invoice date and the
   // series year (April to March), its number the challan number. (Any id, year or date was taken: numbers could be used up
   // for nothing, leaving gaps, or land in another year's series.)
