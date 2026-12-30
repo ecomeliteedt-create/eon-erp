@@ -42,9 +42,9 @@ function rtRate(pid, size, order) { let last = 0, hit = 0; const ord = String(or
   V.txns.forEach(t => { if (t.type !== 'out' || !live(t)) return; (t.lines || []).forEach(l => { if (l.pid !== pid || l.size !== size || !(+l.rate > 0)) return; last = +l.rate; if (ord && (t.ref === ord || t.no === ord)) hit = +l.rate; }); });
   return hit || last || saleOf(pid, size) || 0; }
 // Put the piece back into stock: one sales-return entry of 1 piece. Returns its id, or { err }.
-async function rtStock(r, item, fac) {
+async function rtStock(r, item, fac, fromRp) {
   if (!canS('sret', 'a')) return { err: 'you do not have the right to add sales returns' };
-  if (r.cond === 'worn') return { err: 'a worn or tried piece goes to Repacking first' }; // it is in no stock until it is received back from repacking (Repacking tab)
+  if (r.cond === 'worn' && !fromRp) return { err: 'a worn or tried piece goes to Repacking first' }; // it is in no stock until it is received back from repacking (Repacking tab)
   if (r.type === 'wrong') return { err: 'a Wrong RTO goes back to the courier' };
   if (!fac) return { err: 'no facility was chosen' };
   // the number can be taken by another device in the same moment: try the next one (as Quick Scan does)
@@ -126,9 +126,12 @@ function rtRepPane(all) {
    Adding uses the same steps as the scan form and the edit window: rtItem, rtStock, then the entry's id on the return. */
 RT.pq = ''; RT.pv = {}; RT.pt = {}; RT.pfac = null;
 const rtPendVal = r => r.pc ? pcCode(r.pc) : r.sku || '';
+// F04-001: a worn or tried parcel back from repacking in full, with no SKU and no piece ID, is listed here so its SKU can be chosen (the worn rule is kept for all others)
+const rtRpBack = r => { const p = rpOf(r); return !!p && (p.l.back || 0) >= p.l.sent; };
+const rtWornNoSku = r => r.cond === 'worn' && !r.sku && !r.pc && rtRpBack(r);
 function rtPend(all) {
   const nm = [], rd = [];
-  all.forEach(r => { if (r.type === 'wrong' || (r.cond !== 'good' && r.cond !== 'dmg') || rtTxn(r)) return;
+  all.forEach(r => { if (r.type === 'wrong' || ((r.cond !== 'good' && r.cond !== 'dmg') && !rtWornNoSku(r)) || rtTxn(r)) return;
     const p = r.pc && V.pc && V.pc[r.pc]; if (p && (p.st === 'in' || p.st === 'dmg')) return; // this piece is in stock already, by another entry
     const it = rtItem(rtPendVal(r)); (it && !it.err ? rd : nm).push(r); });
   const by = (a, b) => cmp(b.date, a.date) || (b.at || 0) - (a.at || 0);
@@ -145,7 +148,7 @@ function rtPendPane(all) {
   const p = rtPend(all), hit = rtPendHit;
   const nm = p.nm.filter(hit), rd = p.rd.filter(hit), may = rtMay('e');
   Object.keys(RT.pt).forEach(k => { if (!p.rd.some(r => r.id === k)) delete RT.pt[k]; }); Object.keys(RT.pv).forEach(k => { if (!p.nm.some(r => r.id === k)) delete RT.pv[k]; });
-  if (!$('rtPq')) { $('rtBody').innerHTML = `<div class="card pad"><div class="head2"><div><h3>Pending stock</h3><p class="note">Good or damaged returns that are not in stock yet. Wrong RTO, wrong item and worn or tried parcels are not listed here.</p></div></div>
+  if (!$('rtPq')) { $('rtBody').innerHTML = `<div class="card pad"><div class="head2"><div><h3>Pending stock</h3><p class="note">Good or damaged returns that are not in stock yet. Wrong RTO and wrong item parcels are not listed here. A worn or tried parcel is listed once it is back from repacking, if it has no SKU.</p></div></div>
     <div class="rtfil"><label>Search<input id="rtPq" type="search" placeholder="AWB, order ID, SKU" value="${esc(RT.pq)}"></label>${may ? `<label>Stock goes to${rtFacSel('rtPfac')}</label>` : ''}</div>
     ${may ? '' : '<p class="note">You can see returns but not add them.</p>'}
     <h3 style="margin-top:14px" id="rtPnmH"></h3><p class="note">The SKU of these parcels is not known. Type the piece ID or SKU, then add the piece to stock.</p>
@@ -175,7 +178,7 @@ async function rtPendAdd(id, val, fac) {
   if (!fac) return { stop: 'Choose the facility the piece goes back to.', fac: 1 };
   const doc = { ...strip(r), sku: item.code }; delete doc.txn; if (item.n) doc.pc = item.n; else delete doc.pc; if (item.order && !doc.order) doc.order = String(item.order).slice(0, 80);
   if (doc.sku !== r.sku || doc.pc !== r.pc || doc.order !== r.order) await put('returns', id, doc); // the SKU that was typed is kept on the return first, as the edit window does
-  const res = await rtStock(doc, item, fac);
+  const res = await rtStock(doc, item, fac, rtRpBack(r));
   if (res.err) return { err: 'Return saved, but the piece was not added to stock: ' + res.err };
   lsSet('erpRtFac', fac); await put('returns', id, { ...strip(D.returns[id] || doc), txn: res.id });
   return { ok: 1, pending: !!res.pending, msg: res.pending ? 'Saved. The stock entry waits for approval.' : r.cond === 'dmg' ? 'Saved. Piece is in Damaged.' : 'Saved. Piece is back in ' + fac + '.' };
