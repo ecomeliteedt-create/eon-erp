@@ -328,7 +328,7 @@
     d.addEventListener('change', e => { if (e.target.name === 'challan_id') load(e.target.value); });
     d.addEventListener('change', e => { if (e.target.name === 'mode' || e.target.name === 'godown_id') { if (e.target.name === 'godown_id') { const rk = d.querySelector('[data-rk]'); rk.innerHTML = gsel(racks(e.target.value), '', r => r.name, '— keep —'); } draw(d); } });
     function rowHtml(r, i) {
-      return `<tr data-roll="${esc(r.roll_id)}"><td class="c">${i + 1}</td><td><b>${esc(r.roll_no)}</b></td><td>${esc(YJ.qualityName(r.quality_id))}</td><td class="n">${mt(r.sent_mtr)}</td><td><input name="mtr" data-t="mtr" value="${mtrIn(r.sent_mtr)}" style="width:110px;text-align:right" inputmode="decimal"></td><td class="c"><input type="checkbox" name="recheck" value="1" title="Send to re-check"></td><td class="c"><input type="checkbox" name="have" checked title="Received"></td></tr>`;
+      return `<tr data-roll="${esc(r.roll_id)}" data-sent="${Number(r.sent_mtr) || 0}"><td class="c">${i + 1}</td><td><b>${esc(r.roll_no)}</b></td><td>${esc(YJ.qualityName(r.quality_id))}</td><td class="n">${mt(r.sent_mtr)}</td><td><input name="mtr" data-t="mtr" value="${mtrIn(r.sent_mtr)}" style="width:110px;text-align:right" inputmode="decimal"></td><td class="c"><input type="checkbox" name="recheck" value="1" title="Send to re-check"></td><td class="c"><input type="checkbox" name="have" checked title="Received"></td></tr>`;
     }
     function mtrIn(m) { return C.plain2(m); }
     function draw(dd) {
@@ -343,7 +343,10 @@
       set('this', mt(this_)); set('tot', mt(total)); set('bal', mt(Math.max(0, bal)));
       const sh = mode === 'close' ? C.shortage({ sentMtr: sent, receivedMtr: total, allowedBp: cur.allowed_shortage_bp, sentValue: 0, closed: true }) : null;
       set('short', sh ? mt(sh.shortMtr) + ' mtr · ' + YJ.pct(sh.shortBp) + (sh.over ? ' · above allowed' : ' · within allowed') : 'open');
-      const warn = []; rows.forEach(tr => { const v = C.toMtr((tr.querySelector('[name="mtr"]') || {}).value) || 0, s = Number(tr.dataset.sent || 0); });
+      const warn = [];
+      // YJU-01: a roll that comes back with more metres than it was sent with is flagged (the row's own sent mtr)
+      const overRolls = got.filter(tr => (C.toMtr((tr.querySelector('[name="mtr"]') || {}).value) || 0) > Number(tr.dataset.sent || 0));
+      if (overRolls.length) warn.push(overRolls.length + ' roll(s) came back with more metres than sent.');
       if (total > sent) warn.push('Received is more than sent (' + mt(sent) + ' mtr).');
       if (mode === 'close' && !got.length) warn.push('Nothing received: pick the rolls that came back.');
       set('warn', warn.join(' '));
