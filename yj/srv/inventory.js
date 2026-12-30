@@ -152,7 +152,8 @@ async function finishGrade(c) {
   const rolls = await rollsOf(c.db, ids), stmts = [];
   for (const r of rolls) {
     needStatus(r, ['free', 'booked', 'sample'], 'its grade cannot be changed while it is at the jobber');
-    stmts.push(upd(c, 'yj_rolls', r.id, { grade }, `status <> 'job'`));
+    const cost_rate = calc.rollCostFor(grade, r.cost_rate); // F15-008: a piece changed to damage is valued 0, the same rule as a cut damage piece
+    stmts.push(upd(c, 'yj_rolls', r.id, { grade, cost_rate }, `status <> 'job'`));
     stmts.push(audit(c, { action: 'edit', screen: 'Finish Stock', tbl: 'yj_rolls', row_id: r.id, doc_no: r.roll_no, old: { grade: r.grade }, new: { grade }, note: 'Change grade' }));
   }
   await batch(c.db, stmts);

@@ -523,7 +523,7 @@ async function cutRoll(c) {
   const r = await withNo(c, 'roll', date, async no => [
     upd(c, 'yj_rolls', roll.id, { mtr: keep }, "status='free' AND mtr=" + roll.mtr),
     ins(c, 'yj_rolls', { id, roll_no: no, barcode: no, src_type: roll.src_type === 'rfd' ? 'rfd' : 'cut', receipt_id: roll.receipt_id, mill_challan_id: roll.mill_challan_id, rfd_lot_no: roll.rfd_lot_no, parent_roll_id: roll.id,
-      quality_id: roll.quality_id, colour_id: roll.colour_id, colour_text: roll.colour_text, design_id: roll.design_id, grade, received_mtr: rest, mtr: rest, cost_rate: grade === 'damage' ? 0 : roll.cost_rate,
+      quality_id: roll.quality_id, colour_id: roll.colour_id, colour_text: roll.colour_text, design_id: roll.design_id, grade, received_mtr: rest, mtr: rest, cost_rate: calc.rollCostFor(grade, roll.cost_rate),
       godown_id: roll.godown_id, rack_id: roll.rack_id, status: 'free', finish_date: roll.finish_date || date }),
     move(c, { date, item_type: 'roll', item_id: roll.id, from: 'finish', to: 'adjust', mtr: rest, quality_id: roll.quality_id, ref_type: 'roll', ref_id: id, doc_type: 'checking', doc_id: id, doc_no: no }),
     move(c, { date, item_type: 'roll', item_id: id, from: 'adjust', to: 'finish', mtr: rest, quality_id: roll.quality_id, ref_type: 'roll', ref_id: roll.id, doc_type: 'checking', doc_id: id, doc_no: no }),

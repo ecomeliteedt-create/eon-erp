@@ -21,6 +21,8 @@ export function parseDec(v, dec = 2) {
   if (Number(frac[dec]) >= 5) n += 1;
   return m[1] ? -n : n;
 }
+/* F15-008: ONE rule for the cost of a roll by its grade: a damaged piece is not usable, so its cost is 0 (used by cut, grade change and the server) */
+export const rollCostFor = (grade, rate) => (grade === 'damage' ? 0 : (+rate || 0));
 export const toPaise = v => parseDec(v, 2);   // rupees (text or number) -> paise
 export const toMtr = v => parseDec(v, 2);     // metres -> mtr x 100
 export const toBp = v => parseDec(v, 2);      // percent -> basis points
