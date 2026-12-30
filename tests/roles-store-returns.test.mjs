@@ -136,10 +136,11 @@ function cut(text, name) {
   return text.slice(ci + 1, text.indexOf('\n', ci + 1));
 }
 const hcBox = (pieces, hold, td = '2026-03-10') => {
-  const box = vm.createContext({ D: { costs: { _holding: { hold } } }, V: { pc: pieces, vt: {}, pcPool: {} }, srvToday: () => td, agRate: () => 0, ipd: () => 0, hcC: null,
+  const box = vm.createContext({ D: { costs: { _holding: { hold } }, settings: {} }, V: { pc: pieces, vt: {}, pcPool: {} }, srvToday: () => td, agRate: () => 0, ipd: () => 0, hcC: null,
     dayNo: s => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d) / 864e5; } });
   const a = src('aging.js');
   for (const n of ['HC', 'HC_K', 'hcDay', 'mDays', 'HC_MOVE', 'hcBill', 'hcRent', 'hcUntracked', 'hcCalc', 'hcPart']) vm.runInContext(cut(a, n).replace(/^(const|let) /, 'var '), box);
+  for (const n of ['AG', 'agRates', 'intFac']) vm.runInContext(cut(src('core.js'), n).replace(/^(const|let) /, 'var '), box); // holding interest (F10-001) is read from core.js
   return box;
 };
 const piece = (n, since, extra = {}) => ({ n, st: 'in', since, first: since, buy: 0, ev: [[since, 'in', 't']], ...extra });
