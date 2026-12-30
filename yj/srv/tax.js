@@ -184,7 +184,7 @@ async function reversalRows(c, asOn) {
 async function gstSummary(c) {
   const { from, to } = range(c);
   // every part of the summary is asked for together (was one after the other: about ten trips)
-  const [{ docs, s }, pBooks, eBooks, cmp, rev] = await Promise.all([salesDocs(c, from, to), purchaseBooks(c.db, from, to), expenseBooks(c.db, from, to), twoBCompare(c.db, from, to), reversalRows(c, c.today)]);
+  const [{ docs, s }, pBooks, eBooks, cmp, rev] = await Promise.all([salesDocs(c, from, to), purchaseBooks(c.db, from, to), expenseBooks(c.db, from, to), twoBCompare(c.db, from, to), reversalRows(c, to)]);   // YJX: as on the period end, like the 180-day tab
   const out = outTotals(docs), books = pBooks.concat(eBooks);
   const itc = { taxable: sumBy(books, r => r.taxable), cgst: sumBy(books, r => r.cgst), sgst: sumBy(books, r => r.sgst), igst: sumBy(books, r => r.igst) };
   itc.gst = itc.cgst + itc.sgst + itc.igst;
@@ -341,7 +341,8 @@ async function reversal(c) {
 
 /* ================= TDS ================= */
 async function tdsSummary(c) {
-  const fy = fyParam(c), [a, b] = fyBounds(fy), { from, to } = range(c);
+  // YJX: the financial year follows the period (the screen sends no fy); it was always the year of today, so a past period showed 0 payable
+  const { from, to } = range(c), fy = c.q.fy ? fyParam(c) : calc.fyOf(to), [a, b] = fyBounds(fy);
   // (the four sums are asked for together: one trip)
   const [ded, dedFy, paid, rec] = await Promise.all([
     first(c.db, "SELECT COALESCE(SUM(amount),0) AS v FROM yj_tds_entries WHERE direction='payable' AND date>=? AND date<=?", from, to),
