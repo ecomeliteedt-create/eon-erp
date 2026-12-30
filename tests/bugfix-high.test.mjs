@@ -395,4 +395,16 @@ await test('EON-F07-001: sizes of one product on two facilities are refused (the
   eq(late.groups[0].loc, 'Shop South', 'a facility given on a later row is used for the item');
 });
 
+await test('EON-F20-001: Back (hash change) closes an empty dialog, but keeps a dialog whose form has data', async () => {
+  const c = await fresh();
+  const dialog = (id, fields) => ({ id, dataset: { openAt: 0 }, closed: false, close() { this.closed = true; }, querySelectorAll: () => fields });
+  const emptyD = dialog('nDlg', [{ type: 'text', value: '', defaultValue: '' }, { type: 'button', value: 'OK', defaultValue: 'OK' }]);
+  const typedD = dialog('pDlg', [{ type: 'text', value: 'New kurta', defaultValue: '' }]);
+  c.ctx.__open = [emptyD, typedD];
+  c.run('document.querySelectorAll = sel => __open;');
+  c.run('closeDialogsOnHash();');
+  eq(emptyD.closed, true, 'empty dialog closed');
+  eq(typedD.closed, false, 'dialog with typed data stays open');
+});
+
 done();

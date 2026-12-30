@@ -676,7 +676,10 @@ function setTitle() {
 { const sm = HTMLDialogElement.prototype.showModal; HTMLDialogElement.prototype.showModal = function () { this.dataset.openAt = Date.now(); return sm.apply(this, arguments); }; }
 /* N19: rows that open something also work with Enter / Space */
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('[role=button][tabindex]')) { e.preventDefault(); e.target.click(); } });
-addEventListener('hashchange', () => { document.querySelectorAll('dialog[open]').forEach(d => { if (Date.now() - (+d.dataset.openAt || 0) > 600 && !['eDlg'].includes(d.id)) d.close(); }); route(); });
+// EON-F20-001: a dialog with a form that has data typed in (or filled in) is not closed by Back or a link that changes the hash: the data would be lost
+function dialogHasData(d) { return [...d.querySelectorAll('input, textarea, select')].some(f => !/^(button|submit|reset|hidden|file|checkbox|radio|image)$/.test(f.type || '') && f.value !== f.defaultValue && String(f.value ?? '').trim() !== ''); }
+function closeDialogsOnHash() { document.querySelectorAll('dialog[open]').forEach(d => { if (Date.now() - (+d.dataset.openAt || 0) > 600 && !['eDlg'].includes(d.id) && !dialogHasData(d)) d.close(); }); }
+addEventListener('hashchange', () => { closeDialogsOnHash(); route(); });
 const HOOKS = [];
 const DLC = {}; // last HTML put in each datalist
 let dlSkuT = 0;
