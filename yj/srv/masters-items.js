@@ -323,6 +323,8 @@ async function ledgerIn(c, old) {
   if (party && (b.opening_dr || b.opening_cr)) throw err(400, 'This ledger is the total of the parties. Give the opening balance party-wise (opening bills).');
   // a save that does not send the opening figures keeps the ones the ledger has (only a sent figure changes it)
   const op = old && b.opening_dr === undefined && b.opening_cr === undefined ? { opening_dr: old.opening_dr, opening_cr: old.opening_cr } : openingIn(b);
+  // F09-005: an income or expense ledger has no opening: the P&L and the balance sheet do not carry one (a figure already there stays until it is changed)
+  if ((group.nature === 'income' || group.nature === 'expense') && (op.opening_dr || op.opening_cr) && (!old || group_id !== old.group_id || op.opening_dr !== old.opening_dr || op.opening_cr !== old.opening_cr)) throw err(400, 'An income or expense ledger cannot have an opening balance. Its figures come from the vouchers of the year.');
   return { name, group_id, kind, ...op, gst_on: V.bool(b, 'gst_on') ? 1 : 0, tds_on: V.bool(b, 'tds_on') ? 1 : 0 };
 }
 const L_COLS = ['name', 'group_id', 'opening_dr', 'opening_cr', 'gst_on', 'tds_on', 'kind'];
