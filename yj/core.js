@@ -438,11 +438,13 @@ export async function interestNoteTax(db, notes) {
 }
 
 /* ---------- small shared reads ---------- */
+// F03-005: the seller's state decides IGST or CGST+SGST. An empty company state is refused, not taken as Gujarat ('24').
+export const sellerState = co => { if (!co || !co.state_code) throw err(400, 'Set the company state in Settings before you make a bill, invoice or credit note (the GST split needs it).'); return co.state_code; };
 export const company = db => first(db, "SELECT * FROM yj_company WHERE id='YJ'");
 export const party = (db, id) => first(db, 'SELECT * FROM yj_parties WHERE id=?', id);
 export const ROLE_COL = { customer: 'is_customer', weaver: 'is_weaver', mill: 'is_mill', jobber: 'is_jobber', broker: 'is_broker', transport: 'is_transport', supplier: 'is_supplier' };
 export const rolesOf = p => Object.keys(ROLE_COL).filter(r => p[ROLE_COL[r]]);
 // gstFor(c, partyId, taxable, gstBp) -> { cgst, sgst, igst, tax, inter } using the company state and the party state
-export async function gstFor(c, partyId, taxable, gstBp) { const [co, p] = await Promise.all([company(c.db), party(c.db, partyId)]); return calc.gstSplit({ taxable, gstBp, fromState: (co && co.state_code) || '24', toState: (p && (p.state_code || calc.stateOfGstin(p.gstin))) || (co && co.state_code) || '24' }); }
+export async function gstFor(c, partyId, taxable, gstBp) { const [co, p] = await Promise.all([company(c.db), party(c.db, partyId)]); return calc.gstSplit({ taxable, gstBp, fromState: sellerState(co), toState: (p && (p.state_code || calc.stateOfGstin(p.gstin))) || sellerState(co) }); }
 // saveFile(c, { name, mime, data (base64 or data: URL), ref_type, ref_id }) -> { id, stmt }
 export function saveFile(c, f) { let d = String(f.data || ''), mime = f.mime || ''; const m = /^data:([^;,]+);base64,/.exec(d); if (m) { mime = mime || m[1]; d = d.slice(m[0].length); } if (!d) throw err(400, 'File is empty'); if (d.length > 1900000) throw err(400, 'File is too big (max about 1.4 MB). Take a smaller photo or scan.'); if (!/^[A-Za-z0-9+/=\s]+$/.test(d)) throw err(400, 'File is not valid'); { const clean = d.replace(/\s/g, ''); let ok = clean.length % 4 !== 1; if (ok) try { atob(clean); } catch (e) { ok = false; } if (!ok) throw err(400, 'File is not valid'); } const id = newId('f'); return { id, stmt: ins(c, 'yj_files', { id, name: String(f.name || 'file').slice(0, 120), mime: mime.slice(0, 80), size: Math.floor(d.length * 3 / 4), data: d, ref_type: f.ref_type || null, ref_id: f.ref_id || null }) }; }

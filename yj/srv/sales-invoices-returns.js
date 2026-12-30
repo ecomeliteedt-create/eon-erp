@@ -17,7 +17,7 @@
    (yj_credit_note_broker; posted Dr Creditors+broker, Dr TDS payable = Cr Brokerage; the broker bill is reduced). Old notes are not changed.
    A rate-difference note (kind rate_diff) on an invoice with a broker takes back its pro-rata share the same way (owner decision, 26-Dec-2026).
    IRN and e-way bill are manual number fields with a status: no external call is made. */
-import { err, V, all, first, batch, ins, upd, insMany, audit, checkLock, need, calc, withNo, move, unmove, post, unpost, bill, alloc, unalloc, cancelBill, tdsFor, tdsEntry, untds, company, party, creditCheck, billPending, newId, allIn, mustGet, LED, guard, raced } from '../core.js';
+import { err, V, all, first, batch, ins, upd, insMany, audit, checkLock, need, calc, withNo, move, unmove, post, unpost, bill, alloc, unalloc, cancelBill, tdsFor, tdsEntry, untds, company, sellerState, party, creditCheck, billPending, newId, allIn, mustGet, LED, guard, raced } from '../core.js';
 
 const READ = ['owner', 'accountant', 'sales', 'viewer'];
 const WRITE = ['owner', 'accountant', 'sales'];
@@ -60,7 +60,7 @@ const stateOf = (p, fallback) => (p && (p.state_code || (p.gstin ? calc.stateOfG
 /* priceInvoice: the ONE pricing function (preview and save both use it).
    groups: from buildGroups; overrides: Map key -> { rate?, discount? }; co, cu: company and customer rows; toState: place of supply. */
 function priceLines(groups, overrides, co, toState) {
-  const fromState = (co && co.state_code) || '24', lines = [], tot = { mtr: 0, rolls: 0, gross: 0, discount: 0, taxable: 0, cgst: 0, sgst: 0, igst: 0, cost: 0 };
+  const fromState = sellerState(co), lines = [], tot = { mtr: 0, rolls: 0, gross: 0, discount: 0, taxable: 0, cgst: 0, sgst: 0, igst: 0, cost: 0 };
   for (const g of groups) {
     const o = overrides.get(g.key) || {}, rate = o.rate == null ? g.rate : o.rate, discount = o.discount || 0;
     const gross = calc.amt(g.mtr, rate);
@@ -99,6 +99,7 @@ async function prepareInvoice(c, b) {
   const cu = await party(c.db, chs[0].customer_id);
   if (!cu) throw err(404, 'Customer not found');
   const co = await company(c.db), chById = new Map(chs.map(x => [x.id, x]));
+  sellerState(co); // F03-005: no invoice is priced without the company state
   const groups = buildGroups(items, chById), keys = new Set(groups.map(g => g.key));
   const overrides = new Map();
   for (const x of V.arr(b, 'groups', { max: 500, label: 'Item lines' })) {
@@ -126,7 +127,7 @@ async function prepareInvoice(c, b) {
   const bank_id = V.id(b, 'bank_id'), transport_id = V.id(b, 'transport_id');
   if (transport_id) { const tr = await party(c.db, transport_id); if (!tr || !tr.is_transport) throw err(400, 'Transport is not valid (mark it in Party Master first)'); if (!tr.active) throw err(400, tr.name + ' is switched off in Party Master'); }
   if (bank_id) { const bk = await first(c.db, 'SELECT id, active FROM yj_banks WHERE id=?', bank_id); if (!bk) throw err(400, 'Bank not found'); if (!bk.active) throw err(400, 'This bank account is switched off'); }
-  const toState = stateOf(cu, co ? co.state_code : '24');
+  const toState = stateOf(cu, sellerState(co));
   const p = priceLines(groups, overrides, co, toState);
   if (p.taxable <= 0) throw err(400, 'Invoice amount must be more than zero');
   const brokerage = broker_id ? calc.pctOf(p.taxable, brokerage_bp) : 0;
@@ -393,7 +394,7 @@ async function prepareCredit(c, b) {
   const remarks = V.str(b, 'remarks', { max: 500, label: 'Remarks' });
   const lines = V.arr(b, 'lines', { req: true, max: 200, label: kind === 'return' ? 'Rolls' : 'Amount' });
   const co = await company(c.db), cu = await party(c.db, inv.customer_id);
-  const toState = inv.pos_state_code || stateOf(cu, co ? co.state_code : '24'), fromState = (co && co.state_code) || '24';
+  const fromState = sellerState(co), toState = inv.pos_state_code || stateOf(cu, fromState);
   const invLines = await all(c.db, 'SELECT * FROM yj_invoice_lines WHERE invoice_id=? ORDER BY rowid', inv.id);
   const out = [];
   if (kind === 'return') {
