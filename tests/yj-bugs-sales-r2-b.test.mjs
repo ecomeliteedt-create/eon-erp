@@ -4,7 +4,8 @@ import { makeYj, openYj, core, calc, test, eq, ok, done, TODAY } from './yj-harn
 
 const yj = await makeYj();
 const { api, S } = yj;
-const D = calc.addDays(TODAY, -1);
+// today, not yesterday: on the 1st of a month yesterday is in the last month, which the list does not show by default
+const D = TODAY;
 
 // a challan for customer Y that names broker P (the broker is on the challan, not on the customer)
 const [r1] = await yj.fx.rolls({ count: 1, mtr: 10000, cost_rate: 4444, date: D });

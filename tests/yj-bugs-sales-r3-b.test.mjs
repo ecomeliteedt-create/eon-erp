@@ -7,7 +7,8 @@ const SHOTS = '/tmp/claude-0/s/969272132411/scratchpad/yj-hunt/sales-r3';
 mkdirSync(SHOTS, { recursive: true });
 const yj = await makeYj();
 const { api, S } = yj;
-const D = calc.addDays(TODAY, -1);
+// today, not yesterday: on the 1st of a month yesterday is in the last month, which the list does not show by default
+const D = TODAY;
 
 // seed: a free roll for the picker, an order of custX (booked roll set up for the scan test)
 const rolls = await yj.fx.rolls({ count: 3, mtr: 10000, cost_rate: 4444, date: D });
