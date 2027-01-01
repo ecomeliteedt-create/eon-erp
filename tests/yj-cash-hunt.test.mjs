@@ -32,15 +32,18 @@ await test('YJC-01 receipt: a bank-import receipt is changed or cancelled in Ban
   eq(q1('SELECT status FROM yj_bank_lines WHERE id=?', ln.id).status, 'posted');
 });
 
-await test('YJC-02 cheque: a PDC returned before it was deposited books no bank charges to the bank', async () => {
+await test('YJC-02 cheque: a PDC returned before it was deposited posts its bank charges to Bank Charges / Suspense, the bank is not credited', async () => {
   const p = await pdcReceipt(1000000, 'CHQ-YJC02');
   const ck = q1('SELECT id FROM yj_cheques WHERE voucher_id=?', p.id);
   const b0 = bankBal();
+  const bc0 = q1('SELECT COALESCE(SUM(dr),0) AS v FROM yj_gl WHERE ledger_id=?', LED.BANK_CHARGES).v;
   const r = await api('POST', 'cheques/' + ck.id + '/return', { return_date: '2026-12-20', reason: 'funds short', bank_charges: 10000 });
-  // not deposited: nothing reached the bank, so no charges can be booked to it
-  eq(r.status, 400);
-  eq(bankBal(), b0);
-  eq(q1('SELECT status FROM yj_cheques WHERE id=?', ck.id).status, 'in_hand');
+  eq(r.status, 200);
+  // owner rule (EON-F09-006): the cheque never reached the bank, so the bank is not credited; the charges go to Bank Charges / Suspense
+  eq(bankBal(), b0, 'bank ledger not credited');
+  eq(q1('SELECT COALESCE(SUM(dr),0) AS v FROM yj_gl WHERE ledger_id=?', LED.BANK_CHARGES).v - bc0, 10000);
+  eq(q1('SELECT status FROM yj_cheques WHERE id=?', ck.id).status, 'returned');
+  balanced('cheque', ck.id);
 });
 
 await test('YJC-02 cheque: a deposited PDC returned with bank charges books the charges to the bank', async () => {

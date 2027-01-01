@@ -5,6 +5,7 @@ import { makeYj, core, test, eq, ok, done } from './yj-harness.mjs';
 const yj = await makeYj();
 const { api, S } = yj;
 const BANK_CHARGES = () => yj.q1("SELECT COALESCE(SUM(dr),0) AS v FROM yj_gl WHERE ledger_id=?", core.LED.BANK_CHARGES).v;
+const SUSPENSE = () => yj.q1('SELECT COALESCE(SUM(dr),0)-COALESCE(SUM(cr),0) AS b FROM yj_gl WHERE ledger_id=?', core.LED.SUSPENSE).b;
 const BANK_BAL = () => yj.q1('SELECT COALESCE(SUM(dr),0)-COALESCE(SUM(cr),0) AS b FROM yj_gl WHERE ledger_id=?', core.LED.BANK).b;
 
 await test('HUNT-YJF-01 GSTR-1 JSON: a credit note to an unregistered buyer with no linked invoice is listed in cdnur; Rs 2.1 lakh is under the limit, so typ B2CS', async () => {
@@ -18,7 +19,7 @@ await test('HUNT-YJF-01 GSTR-1 JSON: a credit note to an unregistered buyer with
   eq(note.typ, 'B2CS', 'no linked invoice: the note itself (Rs 2.1 lakh) is under the limit, so typ B2CS (owner rule)');
 });
 
-await test('HUNT-YJF-02 cheque return: a PDC returned before it was deposited books no bank charges to the bank', async () => {
+await test('HUNT-YJF-02 cheque return: a PDC returned before it was deposited posts its bank charges to Bank Charges / Suspense, the bank is not credited', async () => {
   const inv = await yj.fx.invoice({ customer_id: S.custX, taxable: 4000000, date: '2026-11-01' });
   const r = await api('POST', 'receipts', { date: '2026-12-10', party_id: S.custX, mode: 'cheque', amount: inv.total, bank_id: S.bank, cheque_no: 'CHQ-HUNT-2',
     cheque_date: '2026-12-20', bills: [{ bill_id: inv.bill_id, adj: inv.total }] });
@@ -26,13 +27,12 @@ await test('HUNT-YJF-02 cheque return: a PDC returned before it was deposited bo
   const ck = yj.q1('SELECT * FROM yj_cheques WHERE voucher_id=?', r.body.id);
   eq(ck.status, 'in_hand', 'the cheque is in hand, not deposited');
   const bc0 = BANK_CHARGES(), bank0 = BANK_BAL();
-  const refused = await api('POST', 'cheques/' + ck.id + '/return', { return_date: '2026-12-12', reason: 'Sample: returned', bank_charges: 50000 });
-  eq(refused.status, 400, 'bank charges on an undeposited PDC are refused');
-  eq(BANK_CHARGES(), bc0, 'no bank charges posted');
-  eq(BANK_BAL(), bank0, 'bank ledger untouched by the refused return');
-  const ok0 = await api('POST', 'cheques/' + ck.id + '/return', { return_date: '2026-12-12', reason: 'Sample: returned', bank_charges: 0 });
-  eq(ok0.status, 200, 'the same return with 0 charges is accepted');
-  eq(BANK_CHARGES(), bc0, 'still no bank charges');
+  const sus0 = SUSPENSE();
+  const ret = await api('POST', 'cheques/' + ck.id + '/return', { return_date: '2026-12-12', reason: 'Sample: returned', bank_charges: 50000 });
+  eq(ret.status, 200, 'the return is accepted (owner rule: charges posted, not to the bank)');
+  eq(BANK_CHARGES() - bc0, 50000, 'Bank Charges is debited with the charges');
+  eq(SUSPENSE() - sus0, -50000, 'Suspense is credited with the charges (dr minus cr is -50000)');
+  eq(BANK_BAL(), bank0, 'bank ledger not credited: the cheque never reached the bank');
 });
 
 await test('HUNT-YJF-03 bank import: a statement line cannot be posted to the bank account it came from', async () => {
