@@ -24,10 +24,14 @@
   const yesNo = (v) => (v ? 1 : 0);
 
   // GSTR-2B (portal JSON): data.docdata.b2b[] -> inv[] -> items[]
+  // F20-001: the return month the file is for (data.rtnprd, MMYYYY), as YYYY-MM. '' when the file does not say.
+  let file2bPeriod = '';
   function parse2b(text) {
     let j; try { j = JSON.parse(text); } catch (e) { throw new Error('This file is not a GSTR-2B JSON file'); }
     const b2b = (j.data && j.data.docdata && j.data.docdata.b2b) || j.b2b || [];
     if (!Array.isArray(b2b) || !b2b.length) throw new Error('No B2B invoices found in this file');
+    const rp = /^(\d{2})(\d{4})$/.exec(String((j.data && j.data.rtnprd) || '').trim());
+    file2bPeriod = rp ? rp[2] + '-' + rp[1] : '';
     const rows = [];
     for (const sup of b2b) for (const inv of sup.inv || []) {
       const it = (inv.items || []).map(x => x.itm_det || x.itc || x);
@@ -102,7 +106,8 @@
           const f = fileIn.files && fileIn.files[0]; if (!f) return;
           try {
             const rows = parse2b(await readFile(f));
-            const r = await YJ.post('gst/2b/import', { period: ctx.period.to.slice(0, 7), rows }); flush();
+            // F20-001: import under the file's own return month. The screen's end month replaced another month's lines when both were imported in the same month.
+            const r = await YJ.post('gst/2b/import', { period: file2bPeriod || ctx.period.to.slice(0, 7), rows }); flush();
             YJ.toast('GSTR-2B imported: ' + r.lines + ' invoices. Press Match.'); ctx.reload();
           } catch (er) { YJ.error(er); }
           fileIn.value = '';

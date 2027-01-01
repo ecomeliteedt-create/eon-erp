@@ -11,7 +11,7 @@
    Fixed assets: purchase = journal (Dr Fixed Assets, Cr bank/cash); depreciation = journal per FY (Dr Depreciation, Cr Fixed Assets);
    sale / scrap = journal (bank Dr, Fixed Assets Cr the written-down value, loss on L_LOSS_SALE, gain on L_GAIN_SALE; scrap writes off the whole value, so it is a loss too). Old entries are not moved. */
 import { guard, raced, err, V, all, first, batch, ins, upd, audit, checkLock, need, withNo, takeNo, giveBack, post, unpost, uncost, costItem,
-  bill, alloc, unalloc, cancelBill, outstanding, billPending, tdsFor, tdsEntry, untds, gstFor, party, rolesOf, ledgerBalance, allIn, mustGet, newId, LED, calc, stmt } from '../core.js';
+  bill, alloc, unalloc, cancelBill, outstanding, billPending, tdsFor, tdsEntry, untds, tdsInChallan, gstFor, party, rolesOf, ledgerBalance, allIn, mustGet, newId, LED, calc, stmt } from '../core.js';
 
 const SCREEN_V = 'Journal / Contra / Expense', SCREEN_B = 'Bank Import', SCREEN_A = 'Fixed Assets';
 const WRITE = ['owner', 'accountant'];
@@ -78,6 +78,7 @@ function voucherRow(id, no, vtype, d, header) {
 }
 // reversal of everything a voucher posted (ledger, cost, TDS, bill, allocations); the rows stay (documents are never deleted)
 async function reverseStmts(c, v) {
+  await tdsInChallan(c.db, 'voucher', v.id); // F19-003: TDS already in a deposited challan
   const out = [unpost(c, 'voucher', v.id), uncost(c, 'voucher', v.id), untds(c, 'voucher', v.id), unalloc(c, 'voucher', v.id)];
   if (v.vtype === 'expense') {
     const b = await first(c.db, "SELECT id, amount FROM yj_bills WHERE doc_type='expense' AND doc_id=? AND cancelled=0", v.id);

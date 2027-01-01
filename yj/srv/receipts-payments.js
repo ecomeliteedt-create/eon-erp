@@ -2,7 +2,7 @@
    Screens: Receipts, Payments, PDC / Cheque Register.
    API path prefixes owned by this file (under /api/yj/): receipts, payments, cheques
    Read yj/CONTRACT.md first. Import helpers ONLY from '../core.js'. Never edit yj/index.js, yj/core.js or another area's file. */
-import { err, V, all, first, batch, ins, upd, audit, checkLock, need, withNo, post, unpost, alloc, unalloc, billPending, outstanding, tdsFor, tdsEntry, untds, rolesOf, getSettings, mustGet, newId, LED, calc, company as companyRow } from '../core.js';
+import { err, V, all, first, batch, ins, upd, audit, checkLock, need, withNo, post, unpost, alloc, unalloc, billPending, outstanding, tdsFor, tdsEntry, untds, tdsInChallan, rolesOf, getSettings, mustGet, newId, LED, calc, company as companyRow } from '../core.js';
 
 const WRITE = ['owner', 'accountant'];
 const READ = ['owner', 'accountant', 'sales', 'viewer'];
@@ -141,6 +141,7 @@ async function plan(c, vt, b, ex) {
   const dn = await checkDn(c, V.id(b, 'debit_note_id'), party.id, dnT, ex ? ex.id : null);
   let oldCheque = null;
   if (ex) {
+    await tdsInChallan(c.db, 'voucher', ex.id); // F19-003: TDS already in a deposited challan
     if (!LIVE.includes(ex.status)) throw err(409, 'This ' + LABEL[vt].toLowerCase() + ' is ' + ex.status + ' and cannot be changed');
     // money adjusted later from the on-account part (Adjust) is dated on the day it was made: an edit would wipe it, so refuse
     // EON-F16-001: an Adjust made on the same day is dated like the entry, so it is counted by the amount: the payment allocations
@@ -239,6 +240,7 @@ async function cancel(c, vt) {
   const ch = await first(c.db, 'SELECT * FROM yj_cheques WHERE voucher_id=?', v.id);
   if (ch && ch.status === 'cleared') throw err(409, 'The cheque is already cleared. Use Cheque Return instead');
   if (ch && ch.deposit_date) await checkLock(c, ch.deposit_date);
+  await tdsInChallan(c.db, 'voucher', v.id); // F19-003
   const st = reverse(c, v, ch);
   st.push(upd(c, 'yj_vouchers', v.id, { status: 'cancelled', on_account: 0 }));
   if (ch) st.push(upd(c, 'yj_cheques', ch.id, { status: 'returned', return_date: c.today, return_reason: 'Voucher cancelled: ' + reason }));
@@ -318,6 +320,7 @@ async function returnCheque(c) {
   // the reversal takes the receipt's own postings back: its date and the deposit date must be open too
   await checkLock(c, v.date);
   if (ch.deposit_date) await checkLock(c, ch.deposit_date);
+  await tdsInChallan(c.db, 'voucher', v.id); // F19-003
   const reason = V.str(b, 'reason', { req: true, max: 200, label: 'Reason' });
   const charges = V.int(b, 'bank_charges', { min: 0, label: 'Bank charges' });
   const st = reverse(c, v, ch);

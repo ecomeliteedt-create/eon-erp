@@ -393,6 +393,11 @@ async function tdsYearBase(c, partyId, section, date, exclude, p) {
 }
 export const tdsEntry = (c, t) => ins(c, 'yj_tds_entries', { id: newId('td'), date: t.date, fy: calc.fyOf(t.date), direction: t.direction || 'payable', section: t.section, party_id: t.party_id, pan: t.pan || null, base: t.base, rate_bp: t.rate_bp, amount: t.amount, src_type: t.src_type, src_id: t.src_id, doc_no: t.doc_no || null });
 export const untds = (c, src_type, src_id) => c.db.prepare('DELETE FROM yj_tds_entries WHERE src_type=? AND src_id=?').bind(src_type, src_id);
+// F19-003: TDS already paid in a deposited challan cannot be removed by cancelling or editing the entry (the challan would no longer match the register).
+export const tdsInChallan = async (db, src_type, src_id) => {
+  const r = await first(db, 'SELECT COUNT(*) AS n FROM yj_tds_entries WHERE src_type=? AND src_id=? AND tds_challan_id IS NOT NULL', src_type, src_id);
+  if (r && r.n > 0) throw err(409, 'The TDS on this entry is already in a deposited TDS challan. Cancel that challan first');
+};
 
 /* ---------- GST of interest debit notes ----------
    Interest on late payment is part of the value of supply (CGST Act Sec 15(2)(d)): it is taxed at the rate of the goods it is for.

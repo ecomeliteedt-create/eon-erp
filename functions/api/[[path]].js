@@ -1084,6 +1084,8 @@ async function write(u, env, request) {
     }
     return json({ ok: true, seq: ((await env.DB.prepare('SELECT COALESCE(MAX(seq),0) AS m FROM docs').first()) || {}).m || 0, at, saved });
   };
+  // F07-001: "same" is set only by the server (below, for staff, after checking the record is unchanged). A value sent by the device is dropped, so it cannot skip the rights checks.
+  for (const o of ops) if (o && typeof o === 'object') delete o.same;
   if (rid) { const w = await env.DB.prepare('SELECT at FROM write_ids WHERE id = ?').bind(rid).first(); if (w) return replay(w.at); }
   for (const o of ops) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return fail(400, 'invalid_argument', 'Bad change');
